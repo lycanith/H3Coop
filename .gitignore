@@ -1,0 +1,27 @@
+# Never commit the game or keys
+*.apk
+*.hdog
+*.idsig
+*.pk8
+*.pem
+*.jks
+*.key
+.dev.vars*
+.env*
+h3coop-*.txt
+my-setup.json
+
+# Built or downloaded
+/source/out/
+/installer/out/
+/installer/kit/clean/
+/installer/kit/install/
+/installer/kit/old/
+/installer/kit/build/
+/installer/kit/python/
+node_modules/
+.wrangler/
+__pycache__/
+*.pyc
+*.build.txt
+*.log
