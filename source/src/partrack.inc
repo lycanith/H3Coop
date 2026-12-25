@@ -624,9 +624,13 @@ struct MyRack {  // your hand on theirs
     float most = 0, theirMost = 0;     // how far your hand had it back in this hold; how far theirs was seen to come
     uint32_t leftGun = 0;              // your hand is off it, and theirs hasn't caught up yet: it's still shown as you left it
     double left = 0, fades = -1;       // since when; since when it goes over to theirs
+    bool runs = false;                 // let go, it runs forward by its own springs
 };
 static MyRack g_myRack[2];
 static uint32_t g_holdNo = 0;
+static void KickSlide(MyRack& r, int hand, NetItem& n, Il2CppObject* h, Il2CppObject* b, const SlideHits& s);  // rackkick.inc
+static bool KickOn();
+static Pose LeverRef(NetItem& n, Il2CppObject* ref);  // partstate.inc
 
 // Where an AnimationTransform is on its way, from its place `lp`
 static bool AnimPos(Il2CppObject* an, Vec3 dir, float len, Vec3 lp, float* pos) {
@@ -729,7 +733,7 @@ static void SlideHeld(NetItem& gun, PartHold& p, int hand, double now) {
     if (g_myRack[!hand].gun == gun.id && PartnerHolding(!hand)) return PartnerLetGo(hand);  // one hand at a time
     Il2CppObject* ref = RefAt(h, RK.hRef);
     if (!UAlive(ref)) ref = CallObj0(H.mCompTransform, RefAt(h, RK.hGun));
-    Vec3 in = InPose(ReadPose(ref), to);
+    Vec3 in = InPose(KickOn() ? LeverRef(gun, ref) : ReadPose(ref), to);  // what the gun jerks by isn't your hand's pull
     const float end = HandleEnd(h, b);
     if (p.user == 1) {
         p.user = 2, r.spot = in;
@@ -746,7 +750,9 @@ static void SlideHeld(NetItem& gun, PartHold& p, int hand, double now) {
     const float theirs = TheirPull(gun, r, h, b, now);
     if (r.feel && SaneF(pull)) {  // it runs after the hand, held back by its springs; the hand may go on past the end
         if (r.stuck) r.mv.pos = theirs, r.mv.vel = 0;
-        SlideStep(r.mv, pull, (float)(now - r.stepped), r.cfg);
+        SlideHits hits;
+        SlideStep(r.mv, pull, (float)(now - r.stepped), r.cfg, &hits);
+        KickSlide(r, hand, gun, h, b, hits);
         r.stepped = now, r.ahead = fmaxf(r.ahead, (pull - r.mv.pos) * r.cfg.len);
         pull = r.cfg.pullsOnly && pull < r.mv.pos ? pull : r.mv.pos;  // a charging handle comes back with the hand, the bolt by itself
     }
@@ -786,14 +792,22 @@ static bool SlideLeftOn() {
     return !off;
 }
 static void SlideLeftEnd(MyRack& r) { FreeHandle(r.handle), r.handle = 0, r.leftGun = 0, r.fades = -1; }
-static void SlideLeft(MyRack& r, double now) {  // a frame
+static void SlideLeft(MyRack& r, int hand, double now) {  // a frame
     NetItem* n = NetById(r.leftGun);
     Il2CppObject *h = r.handle ? il2cpp_gchandle_get_target(r.handle) : nullptr, *b = UAlive(h) ? BoltOfHandle(h) : nullptr;
     if (!n || n->mine || !b || OwnerRacking(*n)) return SlideLeftEnd(r);
     const float dt = (float)fmin(fmax(now - r.stepped, 0.0), 0.03), theirs = TheirPull(*n, r, h, b, now);
     r.stepped = now, r.theirMost = fmaxf(r.theirMost, theirs);
-    r.mv.vel -= 100.f / fmaxf(FloatAt(b, RK.bLen), 0.01f) * dt;  // a pistol's spring: 30 N at 300 g
-    r.pull = fmaxf(0.f, r.pull + r.mv.vel * dt);
+    if (r.runs && now - r.left < 0.25) {  // by the gun's own springs: RACKKICK_OFF as below
+        SlideHits hits;
+        r.mv.pos = r.pull;
+        SlideFree(r.mv, dt, r.cfg, &hits);
+        r.pull = r.mv.pos;
+        KickSlide(r, hand, *n, h, b, hits);
+    } else {
+        r.mv.vel -= 100.f / fmaxf(FloatAt(b, RK.bLen), 0.01f) * dt;  // a pistol's spring: 30 N at 300 g
+        r.pull = fmaxf(0.f, r.pull + r.mv.vel * dt);
+    }
     RackView v = ViewOf(h, b);
     float is = theirs;
     if (v.tr) AnimPos(v.anim, v.dir, FloatAt(b, RK.bLen), LocalPos(v.tr), &is);  // as ApplyParts has just put it: a moment behind the word
@@ -819,6 +833,7 @@ static void SlideLetGo(NetItem* gun, PartHold&, int hand, int, double now) {
     if (gun && !gun->mine && b) ShowRack(h, b, leads ? r.pull : TheirPull(*gun, r, h, b, now), true);  // this picture too
     if (r.seq) r.ends = 3;
     if (r.feel && r.times) NLOG("the slide pulled back at your hand: the hand was %.0f mm ahead of it at most; it weighs %.0f g (120)", r.ahead * 1000, r.cfg.kg * 1000);
+    r.runs = r.feel && KickOn() && SlideRuns(r.cfg);
     r.feel = false;
     if (leads) return void((r.leftGun = r.gun, r.gun = 0, r.left = r.stepped = now, r.mv.vel = 0, r.fades = -1));
     FreeHandle(r.handle);
@@ -846,7 +861,7 @@ static void RackFrame(double now) {  // from ActionsFrame, before PartnerFrame; 
         if (now - i->second.at > 5.0) ForgetHandles(i->second), i = g_ownHandles.erase(i);
         else ++i;
     }
-    for (auto& r : g_myRack) if (r.leftGun) SlideLeft(r, now);
+    for (int h = 0; h < 2; h++) if (g_myRack[h].leftGun) SlideLeft(g_myRack[h], h, now);
     for (auto& r : g_myRack) {
         if (r.ends <= 0 || now - r.sentAt < 1.0 / 30) continue;
         r.ends--, r.sentAt = now;

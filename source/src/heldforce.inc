@@ -68,7 +68,8 @@ struct HeldPacket {
     uint32_t seen;               // ...from where that hand was at this moment of YOUR clock, for the newest place below
     float hand[2][3];            // where the hands are on it (as wanted)
     int16_t handTurn[2][4];
-    HeldSay say[kHeldSaid];
+    HeldSay say[kHeldSaid];      // as many as `count` says; with 128 in it, after them: how much of each is recoil, 0.1 mm and 1/10000 rad
+    int16_t kick[kHeldSaid][6];
 };
 #pragma pack(pop)
 static_assert(sizeof(HeldPacket) <= 512, "it goes 30 times a second");
@@ -85,12 +86,15 @@ static uint8_t PuppetSteers(uint32_t gun, uint32_t* seen);  // puppet.inc
 static uint8_t PuppetLed(uint32_t gun);
 static bool PuppetFrom(uint32_t gun);
 static Pose PartnerHandPose(int hand);                      // partner.inc
+struct HeldOut;
+static void KickFind(HeldOut& o, Il2CppObject* go);         // rackkick.inc
+static void KickTold(HeldOut& o, HeldAt& a);
 
 // ==== what you hold: told to the friend ====
 
 struct HeldOut {
     uint32_t id = 0, epoch = 0;
-    Pin in, thr, rb, tr;         // the Interactable in the hand, its Throwable, body and the transform the game moves
+    Pin in, thr, rb, tr, recoil; // the Interactable in the hand, its Throwable, body and the transform the game moves
     uint8_t hands = 0;
     Pose rel = {};               // the item in that transform's space
     float resp = 1, mass = 1;
@@ -98,7 +102,7 @@ struct HeldOut {
     Pose handAt[2] = {}, handNow[2] = {};
     Pose drawn = {};             // the thing as it was drawn in the last picture
     uint8_t handSeen = 0;        // handAt was measured that way (bits)
-    bool drawnHave = false;
+    bool drawnHave = false, stock = false;
     bool have = false;           // `was` is of the last step
     Pose was = {};
     std::vector<HeldAt> said;    // newest last, a 60th of a second apart
@@ -147,6 +151,7 @@ static void HeldOutStep(HeldOut& o, double at, float step) {  // before the game
         Pose want = HeldWant(o.was, v, w, walk, step, o.resp);
         if (!SanePose(&want) || HrLen({want.px - o.was.px, want.py - o.was.py, want.pz - o.was.pz}) > 5.f) want = is;
         HeldAt a = {FrameClock(at), PoseMul(want, o.rel), PoseMul(is, o.rel), walk, false};
+        KickTold(o, a);
         o.last = a, o.walk = walk;
         uint32_t seen = 0;
         const float far = HrLen({want.px - is.px, want.py - is.py, want.pz - is.pz}), turn = HrLen(HrTurn(is, want)) * 57.29578f;
@@ -171,7 +176,7 @@ static size_t HeldFill(const HeldOut& o, HeldPacket& p) {  // for g_who, if a ha
     memcpy(p.magic, kHeldMagic, 4);
     p.session = g_mySession, p.level = g_netLevel, p.id = o.id, p.epoch = o.epoch, p.hands = o.hands;
     uint32_t seen = 0;
-    p.hands |= PuppetSteers(o.id, &seen) << 2 | PuppetLed(o.id) << 4 | (PuppetFrom(o.id) ? 64 : 0), p.seen = seen;
+    p.hands |= PuppetSteers(o.id, &seen) << 2 | PuppetLed(o.id) << 4 | (PuppetFrom(o.id) ? 64 : 0) | (o.stock ? 128 : 0), p.seen = seen;
     const float w[3] = {o.walk.x, o.walk.y, o.walk.z};
     for (int i = 0; i < 3; i++) p.walk[i] = (int16_t)(fmaxf(-300, fminf(300, w[i])) * 100);
     p.resp = o.resp, p.step = g_time.step, p.mass = o.mass, p.grip[0] = o.grip.x, p.grip[1] = o.grip.y, p.grip[2] = o.grip.z;
@@ -180,7 +185,11 @@ static size_t HeldFill(const HeldOut& o, HeldPacket& p) {  // for g_who, if a ha
         p.hand[h][0] = q.px, p.hand[h][1] = q.py, p.hand[h][2] = q.pz;
         p.handTurn[h][0] = Q16(q.qx), p.handTurn[h][1] = Q16(q.qy), p.handTurn[h][2] = Q16(q.qz), p.handTurn[h][3] = Q16(q.qw);
     }
+    int16_t kick[kHeldSaid][6];
+    bool kicks = false;
     auto add = [&](const HeldAt& a) {
+        const Vec3 c[2] = {a.kick, a.kickTurn};
+        for (int i = 0; i < 6; i++) kick[p.count][i] = (int16_t)fmaxf(-32000.f, fminf(32000.f, (&c[i / 3].x)[i % 3] * 1e4f)), kicks |= abs(kick[p.count][i]) > (i < 3 ? 3 : 20);  // less than that is their arm's own trembling
         HeldSay& s = p.say[p.count++];
         auto small = [](float v) { return (int16_t)fmaxf(-32000.f, fminf(32000.f, v * 1e4f)); };
         s.t = (uint32_t)(int64_t)(a.t * 1e4);
@@ -192,7 +201,10 @@ static size_t HeldFill(const HeldOut& o, HeldPacket& p) {  // for g_who, if a ha
     };
     for (auto& a : o.said) add(a);
     if (o.last.t > o.said.back().t) add(o.last);
-    return offsetof(HeldPacket, say) + p.count * sizeof(HeldSay);
+    size_t n = offsetof(HeldPacket, say) + p.count * sizeof(HeldSay);
+    if (!kicks) return n;
+    memcpy((char*)&p + n, kick, p.count * sizeof(kick[0])), n += p.count * sizeof(kick[0]), p.count |= 128;
+    return n;
 }
 static void HeldOutFrame(double now, float dt) {
     for (int h = 0; h < 2; h++) {
@@ -211,6 +223,7 @@ static void HeldOutFrame(double now, float dt) {
             if (!UAlive(thr) || !UAlive(rb) || !UAlive(tr)) continue;
             o.id = n->id, o.in = in, o.thr = thr, o.rb = rb, o.tr = tr;
             o.felt.name = NN(*n), o.felt.since = NowSec();
+            KickFind(o, go);
         }
         o.epoch = n->epoch, o.hands = (uint8_t)(1 << h);
         if (UAlive(g_held[1 - h].vrb) && KeyVrb(g_held[1 - h].vrb) == KeyVrb(n->key)) o.hands = 3;
@@ -266,6 +279,9 @@ struct HeldIn {
     Pin rb, tr;
     Pose rel = {};                 // the body, in the item's space
     float hadMass = 1;
+    Vec3 middle = {};              // its own, in the body's space; and how hard it is to turn by weight (rackkick.inc)
+    float turns = 0.005f;
+    bool stock = false;
     int hadInter = 0;
     bool hadGrav = true;
     Vec3 v = {}, w = {};           // as it was last pulled: goes over to another body (HeldRebody)
@@ -280,6 +296,8 @@ struct HeldIn {
 };
 static PerFriend<HeldIn[4]> g_heldInOf;
 #define g_heldIn g_heldInOf[g_who]  // two hands, and what comes next
+static void KickWeigh(HeldIn& k, Il2CppObject* rb);  // rackkick.inc
+static void KickHeld(HeldIn& k, HeldAt& want, HeldAt& then, double at, float step);
 static HeldIn* HeldOf(uint32_t id) {  // whoever has it
     for (int s = 0; id && s < kMaxPlayers; s++) for (auto& k : g_heldInOf[s]) if (k.id == id) return &k;
     return nullptr;
@@ -317,7 +335,9 @@ static void OnHeldPacket(const char* buf, size_t n) {
     HeldPacket p;
     if (n < offsetof(HeldPacket, say) || n > sizeof(p)) return;
     memcpy(&p, buf, n);
-    if (!HF.ok || p.count < 1 || p.count > kHeldSaid || n != offsetof(HeldPacket, say) + p.count * sizeof(HeldSay)) return void(g_heldNo.size++);
+    const bool kicks = p.count & 128;
+    p.count &= 127;
+    if (!HF.ok || p.count < 1 || p.count > kHeldSaid || n != offsetof(HeldPacket, say) + p.count * (sizeof(HeldSay) + (kicks ? sizeof(p.kick[0]) : 0))) return void(g_heldNo.size++);
     if (!E.peerSession || p.session != E.peerSession || p.level != g_netLevel || !g_haveRemote) return void(g_heldNo.place++);
     if (!(p.resp > 0.05f && p.resp <= 4.f) || !(p.step > 0.003f && p.step < 0.1f) || !(p.mass > 0.001f && p.mass < 1000.f)) return void(g_heldNo.numbers++);
     for (float g : p.grip) if (!(fabsf(g) < 5.f)) return void(g_heldNo.numbers++);
@@ -333,6 +353,10 @@ static void OnHeldPacket(const char* buf, size_t n) {
         Pose is = {w.px + s.off[0] * 1e-4f, w.py + s.off[1] * 1e-4f, w.pz + s.off[2] * 1e-4f, w.qx, w.qy, w.qz, w.qw};
         HrTurnBy(is, {s.offTurn[0] * 1e-4f, s.offTurn[1] * 1e-4f, s.offTurn[2] * 1e-4f});
         a[i] = {g_trackBase + (int32_t)(s.t - g_trackWas) * 1e-4, w, is, {p.walk[0] * 0.01f, p.walk[1] * 0.01f, p.walk[2] * 0.01f}, false};
+        if (!kicks) continue;
+        int16_t c[6];
+        memcpy(c, buf + offsetof(HeldPacket, say) + p.count * sizeof(HeldSay) + i * sizeof(c), sizeof(c));
+        a[i].kick = {c[0] * 1e-4f, c[1] * 1e-4f, c[2] * 1e-4f}, a[i].kickTurn = {c[3] * 1e-4f, c[4] * 1e-4f, c[5] * 1e-4f};
     }
     HeldIn* k = HeldOf(p.id);
     if (!k) {
@@ -341,7 +365,7 @@ static void OnHeldPacket(const char* buf, size_t n) {
         *k = HeldIn(), k->id = p.id;
     }
     for (int h = 0; h < 2; h++) if (!(k->hands >> h & 1)) k->ring[h].n = 0;  // a hand that's new on it
-    k->epoch = p.epoch, k->heard = NowSec(), k->hands = p.hands & 3, k->steers = p.hands >> 2 & 15, k->from = p.hands >> 6 & 1, k->resp = p.resp, k->step = p.step, k->mass = p.mass, k->grip = {p.grip[0], p.grip[1], p.grip[2]};
+    k->epoch = p.epoch, k->heard = NowSec(), k->hands = p.hands & 3, k->steers = p.hands >> 2 & 15, k->from = p.hands >> 6 & 1, k->stock = p.hands >> 7, k->resp = p.resp, k->step = p.step, k->mass = p.mass, k->grip = {p.grip[0], p.grip[1], p.grip[2]};
     k->seen = g_time.frames + (int32_t)(p.seen - (uint32_t)(int64_t)(g_time.frames * 1e4)) * 1e-4, k->seenOf = a[p.count - 1].t;
     for (int h = 0; h < 2; h++) {
         k->hand[h] = {p.hand[h][0], p.hand[h][1], p.hand[h][2], FromQ16(p.handTurn[h][0]), FromQ16(p.handTurn[h][1]), FromQ16(p.handTurn[h][2]), FromQ16(p.handTurn[h][3])};
@@ -401,6 +425,7 @@ static bool HeldRebody(NetItem& n, HeldIn& k) {
             SafeInvoke(HF.mResetCom, k.rb, nullptr, "putting a thing's middle back");
         }
         k.hadMass = RbFloat(HF.mMass, rb), k.hadInter = RbInt(HF.mInter, rb), k.hadGrav = CallBool0(HF.mGrav, rb);
+        KickWeigh(k, rb);
     }
     k.rb = rb, k.tr = tr;
     k.rel = PoseRel(GoPose(KeyGo(n.key)), ReadPose(tr));
@@ -422,6 +447,7 @@ static void HeldBegin(NetItem& n, HeldIn& k, double now) {
     if (!UAlive(rb) || !UAlive(tr)) return;
     k.free = true, k.rb = rb, k.tr = tr, k.since = now, k.worst = k.turned = 0, k.puts = 0, k.seatAt = -1e9, k.body = HeldBody();
     k.hadMass = RbFloat(HF.mMass, rb), k.hadInter = RbInt(HF.mInter, rb), k.hadGrav = CallBool0(HF.mGrav, rb);
+    KickWeigh(k, rb);
     RbSetInt(HF.mSetInter, rb, 1);
     const bool again = now - k.goneAt < 0.5;  // made anew in their hand: it goes on as fast as the one before
     k.v = again ? k.goneV : Vec3{0, 0, 0}, k.w = again ? k.goneW : Vec3{0, 0, 0};
@@ -502,6 +528,7 @@ static void HeldInStep(HeldIn& k, double at, float step) {
     want.want = ShareTheirs(k.id, want.want, m, aim, k.steers, k.seen + (t + step - k.seenOf), k.from), then.want = ShareTheirs(k.id, then.want, m, aim, k.steers, k.seen + (t - k.seenOf), k.from);
     const Pose seat = PoseMul(want.want, off);
     k.seatWas = NowSec() - k.seatAt < 0.1 ? k.seat : seat, k.seat = seat, k.seatAt = NowSec();
+    KickHeld(k, want, then, FrameClock(at), step);  // after the seat: your hand on it is measured without the jerk
     then.is = PoseMul(then.is, k.rel), then.want = PoseMul(then.want, k.rel);
     const Pose is = ReadPose(k.tr), &theirs = then.is;
     want.want = PoseMul(want.want, k.rel);

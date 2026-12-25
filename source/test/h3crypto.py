@@ -134,7 +134,7 @@ def blake2b(data, key=b"", size=32):
 import os
 import time
 
-PROTO = 64
+PROTO = 65
 NT_INIT, NT_REPLY, NT_DATA = 0xC1, 0xC2, 0xC3
 INIT_LEN, REPLY_LEN, HDR, OVER = 88, 76, 16, 32
 ZERO24 = bytes(24)

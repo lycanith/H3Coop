@@ -38,7 +38,7 @@ import time
 
 import h3crypto  # the mod's encryption (net.inc), in plain Python
 
-VERSION = 64
+VERSION = 65
 FMT = "<4sBBHII" + "7f" * 3 + "q" + ("B" + "104h") * 2 + "fI"  # must match StatePacket in h3coop.cpp
 NO_FINGERS = [0] + [0] * 104  # count + 26 bones x 4
 SIZE = struct.calcsize(FMT)

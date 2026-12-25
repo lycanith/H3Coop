@@ -32,6 +32,7 @@ enum { NF_LOCKED = 1 };  // (in an item) seated: the gun feeds from it
 #include <algorithm>
 #include "nudge_rules.h"
 #include "held_rules.h"
+#include "kick_rules.h"
 #include "hold_rules.h"
 #include "loose_rules.h"
 // A thing as the level made it, in both games: where it lay, or whose it was
@@ -1052,6 +1053,8 @@ static void SendSpawnOrState(NetItem& n, uint8_t type, const Pose* origin) {
 
 // Yours, and in your hand or on your body (or in something that is)
 static bool KeptHere(const NetItem& n);
+static bool VendoKeeps(const NetItem& n);      // vendo.inc
+static bool VendoKeepsMine(const NetItem& n);
 
 static void WatchNade(NetItem& n, double now);  // grenades.inc
 static void FollowNade(NetItem& n);
@@ -3345,7 +3348,7 @@ static void ReadMessage(const std::string& msg) {
                 return;
             }
             // Nobody takes what the other holds or wears
-            if (n->mine && ((KeptHere(*n) && !ClipForTheirGun(*n) && !MagGiven(*n) && !AttachGiven(*n) && !GripGiven(*n)) || NadeGoingOff(*n))) {
+            if (n->mine && ((KeptHere(*n) && !ClipForTheirGun(*n) && !MagGiven(*n) && !AttachGiven(*n) && !GripGiven(*n)) || NadeGoingOff(*n) || VendoKeepsMine(*n))) {
                 n->epoch = epoch + 1;
                 SendSmall(NM_KEEP, n->id, n->epoch);
                 n->bagTold = -1;  // they may have opened or shut theirs
@@ -5059,7 +5062,7 @@ static void FriendItems(double now, float dt) {
     for (auto& n : g_net) {  // what's in their hands or on them can't be grabbed (only changed when that changes)
         if (n.mine || n.lookalike) continue;
         Who who(n.who);
-        bool off = UAlive(n.key) && KeptByPeer(n);
+        bool off = UAlive(n.key) && (KeptByPeer(n) || VendoKeeps(n));
         // a scope joined to it a moment after it was made: there's a group now that can be grabbed
         bool regrouped = (off || (g_netFrameNo + n.id) % 16 == 0) && GroupLedBy(n) != n.grabGroup;
         if (regrouped || PartnerStale(n) || off != n.noGrab || (off && n.noGrabKey != n.key) || (!off && UAlive(n.key) && n.reachKey != n.key)) SetGrabbable(n, !off, true);

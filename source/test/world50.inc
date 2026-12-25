@@ -198,6 +198,27 @@ static void Lock50(const std::function<void(bool, const char*)>& check) {
         say(false); const bool none = g_vendoMsgs.size() == 1 && g_vendoMsgs[0].no && g_vendoScrollMsgs.empty(); g_inHub.is = false; say(false); const bool level = !g_vendoMsgs.back().no && g_vendoScrollMsgs.size() == 1; g_inHub.is = true; say(true);
         check(none && level && !g_vendoMsgs.back().no && g_vendoScrollMsgs.size() == 2, "3320: the host: a page turned and a button pressed by a guest who may not count for nothing in the Hub; in a level, or allowed, they do (134)");
         g_vendoMsgs = msgWas, g_vendoScrollMsgs = scrWas, HG.offAt = offAtWas, VD.offOs = osWas; HG.on = false; }
+    {   // the tray and the chute
+        auto netWas = g_net; auto vendosWas = g_vendos; auto scaleWas = H.mGetLocalScale; auto linWas = H.mRbLinVel, angWas = H.mRbAngVel; const double offAtWas = HG.offAt; const bool onWas2 = HG.on; g_net.clear(), g_net.reserve(8); HG.offAt = -1e9;
+        H.mGetLocalScale = MI(+[](Il2CppObject* o, const MethodInfo*) { return FLD((FObj*)o, 0x40, Vec3); }); H.mRbLinVel = H.mRbAngVel = nullptr;
+        FObj *vd = New(&kObj), *sen[2] = {New(&kObj), New(&kObj)}, *tray = New(&kObj), *door = New(&kObj), *back = New(&kObj);
+        VD.offBoxOf[0] = 0x20, VD.offBoxOf[1] = 0x28, VD.offBoxes = 0x20; FLD(vd, 0x20, FObj*) = sen[0], FLD(vd, 0x28, FObj*) = sen[1]; FLD(sen[0], 0x20, void*) = MkArray({tray}), FLD(sen[1], 0x20, void*) = MkArray({door, back});
+        // the machine faces -z; the tray in the middle, the chute on its right
+        tray->pos = {5, 1, 4.6f}, door->pos = {6, 0.6f, 4.7f}, back->pos = {6, 0.6f, 5.1f}; FLD(tray, 0x40, Vec3) = {1.78f, 0.5f, 0.55f}, FLD(door, 0x40, Vec3) = {0.49f, 0.3f, 0.43f}, FLD(back, 0x40, Vec3) = {0.49f, 0.67f, 0.58f};
+        VendoHere w = {}; w.pos = {5, 0, 5}; w.h = il2cpp_gchandle_new((Il2CppObject*)vd, false); g_vendos.assign(1, w);
+        FObj *gun = MakeItem("Item_Gun3367", {5.5f, 0.95f, 4.5f}, 0), *mineIt = MakeItem("Item_Can3367", {6, 0.6f, 5.0f}, 0);
+        auto add = [&](uint32_t id, FObj* st, bool mine) -> NetItem& { g_net.emplace_back(); NetItem& x = g_net.back(); x.id = id, x.mine = mine, x.who = SlotOf(0), x.key = (Il2CppObject*)VrbOf(st), x.init = true, x.kind = x.curKind = x.lastKind = NK_WORLD; const Vec3 p = st->go->pos; x.target = x.rel = x.cur = {p.x, p.y, p.z, 0, 0, 0, 1}; return x; };
+        NetItem &g = add(3367, gun, false), &c = add(3368, mineIt, true); (void)c;
+        g_cfg.mode = Config::JOIN; g_inHub.is = true; g_hostSet.theirs = false; const bool tak = VendoKeeps(g); g_hostSet.theirs = true; const bool may = !VendoKeeps(g); g_hostSet.theirs = false; g_inHub.is = false; const bool lvl = !VendoKeeps(g); g_inHub.is = true;
+        g.cur.pz = 3.9f; const bool floor = !VendoKeeps(g); g.cur.pz = 4.5f; g.who = SlotOf(0) + 1; const bool other = !VendoKeeps(g); g.who = SlotOf(0);
+        check(tak && may && lvl && floor && other, "3367: what the host's vendo put out can't be taken off its tray by a guest who may not use it; allowed, in a level, beside it, or another guest's: it can (134)");
+        g_hostSet.theirs = true; VendoSpitsOut(); const bool stays = mineIt->go->pos.z > 4.99f; g_hostSet.theirs = false; g_net[1].heldLocal = true; VendoSpitsOut(); const bool hand = mineIt->go->pos.z > 4.99f; g_net[1].heldLocal = false; VendoSpitsOut(); const Vec3 to = mineIt->go->pos; int k;
+        printf("  (it comes out at %.2f, %.2f, %.2f)\n", to.x, to.y, to.z);
+        check(stays && hand && to.z < 4.4f && fabsf(to.x - 6) < 0.05f && !VendoHolds(to, &k), "3368: ...what they let go of in its chute comes out again in front of it (134)");
+        g_cfg.mode = Config::HOST; g.mine = true; HG.on = false; const bool no = VendoKeepsMine(g); HG.on = true; const bool yes = !VendoKeepsMine(g); HG.on = false; g_inHub.is = false; const bool lv = !VendoKeepsMine(g); g_inHub.is = true;
+        g_vendoMsgs.clear(); Wr q; q.f(5), q.f(0), q.f(5), q.f(3), q.f(3), q.u8(1), q.u8(0x80); Rd r(q.s); OnVendoMsg(r, NM_VENDO_OPEN, 0);
+        check(no && yes && lv && g_vendoMsgs.size() == 1 && g_vendoMsgs[0].no, "3369: the host's game says no if it's asked for what lies there, and opens neither tray nor chute for them (134)");
+        g_vendoMsgs.clear(); il2cpp_gchandle_free(w.h); g_net = netWas, g_vendos = vendosWas; H.mGetLocalScale = scaleWas, H.mRbLinVel = linWas, H.mRbAngVel = angWas, HG.offAt = offAtWas, HG.on = onWas2; }
     il2cpp_gchandle_free(v.sensor); il2cpp_runtime_invoke = invWas; g_cfg.mode = cfgWas; VD = vdWas; R.Hub = hubWas; g_inHub = inWas; g_hostSet = setWas; M.inSession = sessWas; g_myHeadPos = headWas; g_evOn = onWas, g_evOff = offWas; g_looking = lookWas; g_menuOn = false; E.outbox.clear();
 }
 static void World50Test(const std::function<void(bool, const char*)>& check) { Fall50(check); Pay50(check); Lock50(check); }

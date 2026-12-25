@@ -103,12 +103,14 @@ static inline bool SlideCfgOk(const SlideCfg& c) {
     return std::isfinite(c.len + c.kg + c.scale + c.end + c.bufferLen + c.friction + c.stiction + c.mainSpring.full + c.mainSpring.idle + c.mainSpring.k + c.bufferSpring.full + c.bufferSpring.idle + c.bufferSpring.k) &&
            c.len > 0.001f && c.kg > 0.001f && c.kg < 50 && c.scale > 0.01f && c.end > 0;
 }
-static inline void SlideStep(SlideMove& s, float want, float dt, const SlideCfg& c) {  // `want`: where the hand would have it
+struct SlideHits { float run = 0, hit = 0; };  // what the gun gets of it (kick_rules.h): speed gained on the way; at a stop, less than 0 at the back
+static inline void SlideStep(SlideMove& s, float want, float dt, const SlideCfg& c, SlideHits* hits = nullptr) {  // `want`: where the hand would have it
     if (!std::isfinite(want) || !(dt > 0)) return;
     if (dt > 0.05f) dt = 0.05f;
     int n = (int)(dt / 0.001f) + 1;  // the game steps finely too
     const float h = dt / n;
     for (int i = 0; i < n; i++) {
+        const float was = s.vel, from = s.pos;
         float a = 0;
         if (!c.pullsOnly || want > s.pos) {
             float v = c.len * s.vel, damp = -25.f * v * c.scale, most = fabsf(v / h), f = 1800.f * (want - s.pos) * c.len * c.scale;
@@ -126,10 +128,19 @@ static inline void SlideStep(SlideMove& s, float want, float dt, const SlideCfg&
             s.vel = fabsf(s.vel) <= r ? 0 : s.vel - (s.vel > 0 ? r : -r);
         }
         s.pos += s.vel * h;
+        if (hits) {
+            const bool stops = (s.pos <= 0 && s.vel < 0) || (s.pos >= 1 && s.vel > 0);
+            if (!stops) hits->run += s.vel - was;
+            else if (from > 0 && from < 1) hits->hit -= s.vel;  // one that lies against it already doesn't hit it
+        }
         if (s.pos <= 0) s.pos = 0, s.vel = s.vel < 0 ? 0 : s.vel;
         if (s.pos >= 1) s.pos = 1, s.vel = s.vel > 0 ? 0 : s.vel;
     }
 }
+
+// No hand on it: its springs alone
+static inline bool SlideRuns(const SlideCfg& c) { return c.main && SlideCfgOk(c) && SpringForce(c.mainSpring, 0) / c.kg > 20; }
+static inline void SlideFree(SlideMove& s, float dt, SlideCfg c, SlideHits* hits) { c.pullsOnly = true, SlideStep(s, -1, dt, c, hits); }
 
 // The angle from `from` to `to` about `axis`, in degrees (Vector3.SignedAngle of what's across the axis)
 static inline float TurnAbout(const float* axis, const float* from, const float* to) {

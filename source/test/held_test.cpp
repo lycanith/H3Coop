@@ -25,6 +25,8 @@ static Vec3 QRot(Quat q, Vec3 v) {
 #include "../src/hold_rules.h"
 #include "../src/body_rules.h"
 #include "../src/loose_rules.h"
+#include "../src/kick_rules.h"
+#include "../src/actions_rules.h"
 static Pose Lerp(const Pose& a, const Pose& b, float t) { return HrBetween(a, b, t); }
 static Pose PoseMul(const Pose& a, const Pose& b) { Vec3 p = HrAt(a, {b.px, b.py, b.pz}); Quat q = QMul({a.qx, a.qy, a.qz, a.qw}, {b.qx, b.qy, b.qz, b.qw}); return {p.x, p.y, p.z, q.x, q.y, q.z, q.w}; }
 static Pose PoseRel(const Pose& a, const Pose& b) { Quat i = QInv({a.qx, a.qy, a.qz, a.qw}); Vec3 p = QRot(i, {b.px - a.px, b.py - a.py, b.pz - a.pz}); Quat q = QMul(i, {b.qx, b.qy, b.qz, b.qw}); return {p.x, p.y, p.z, q.x, q.y, q.z, q.w}; }
@@ -273,7 +275,67 @@ static double Spread(const Result& r, int game, bool own, double from, double to
 #include "fallen.inc"
 #define CHOICE_RULES
 #include "choice.inc"  // L1, by choice
+// ==== 3285 to 3292: the shove of a racked slide (kick_rules.h) ====
+// game does the same with your hand `way` s later, in its own steps, a little differently
+struct Racking { float peak = 0, path = 0, first = -1, after = 0, rest = 0, turned = 0, shot = 0; };
+static Racking Rack(float quick, double way, bool here, bool told, int stays = 0) {  // stays 1: it's locked there; 2: caught at the back there; 3: they fire a moment later
+    SlideCfg c; c.kg = 0.3f, c.len = 0.05f, c.main = true, c.mainSpring.full = 0.06f, c.mainSpring.idle = 0.052f, c.mainSpring.k = 700;
+    KickGun mine, his; mine.own = his.own = 1.1f, mine.pivot = his.pivot = {0, 0.02f, 0.02f}, mine.turns = 0.004f, his.turns = 0.005f;
+    const Vec3 at = {0, 0.05f, 0.03f};
+    auto hand = [&](double t) { return t < 0.5 ? 0.f : fminf(1.4f, (float)(t - 0.5) / quick); };
+    const double off = 0.5 + quick * 1.4 + 0.05;
+    SlideMove a, b; KickState there; RackKick k; std::deque<std::pair<double, KickState>> coming; KickState theirs; Racking r; float last = 0; double tb = 0;
+    bool caught = false, fired = false;
+    for (double t = 0; t < 3; t += 1 / 90.0) {
+        // their game, 72 pictures a second, with your hand of a while ago
+        for (; tb < t; tb += 1 / 72.0) {
+            const double then = tb - way - 0.012; SlideHits h;
+            if (stays == 1) {} else if (then < off) SlideStep(b, hand(then), 1 / 72.f, c, &h);
+            else if (stays == 2 && b.pos > 0.9f) caught = true;
+            else if (!caught) SlideFree(b, 1 / 72.f, c, &h);
+            if (stays == 3 && !fired && tb > 1.0) fired = true, KickPush(there, his, {0, 0.05f, 0.1f}, {0, 0, -4});
+            KickPush(there, his, at, {0, 0, c.kg * c.len * (h.run + h.hit)}), KickStep(there, his, 1 / 72.f);
+            coming.push_back({tb + way, there});
+        }
+        while (!coming.empty() && coming.front().first <= t) theirs = coming.front().second, coming.pop_front();
+        // yours
+        SlideHits h;
+        if (t < off) SlideStep(a, hand(t), 1 / 90.f, c, &h); else SlideFree(a, 1 / 90.f, c, &h);
+        if (here && h.run) KickAdd(k, mine, t, at, {0, 0, c.kg * c.len * h.run});
+        if (here && h.hit) KickAdd(k, mine, t, at, {0, 0, c.kg * c.len * h.hit});
+        KickRun(k, mine, t, 1 / 90.f);
+        // their gun stands at 0 but for the recoil: what's told of it is that, on the gun itself
+        const Pose base = At(0), sent = KickedBy(base, his, theirs.x, theirs.r);
+        const Pose p = KickSwap(sent, told ? HrAdd({0, 0, 0}, {sent.px, sent.py, sent.pz}, 1.f) : Vec3{0, 0, 0}, told ? HrTurn(base, sent) : Vec3{0, 0, 0}, k, mine);
+        const float x = HrAt(p, {0, 0.05f, 0}).z;  // the back sight
+        if (t > 1.0 + way) r.shot = fmaxf(r.shot, HrLen(HrTurn(base, p)));
+        if (r.first < 0 && fabsf(x) > 0.0003f) r.first = (float)(t - 0.5);
+        if (t < off + way) r.peak = fmaxf(r.peak, fabsf(x)); else r.after = fmaxf(r.after, fabsf(x));
+        r.path += fabsf(x - last), last = x, r.rest = fabsf(x), r.turned = fmaxf(r.turned, HrLen(k.now.r));
+    }
+    return r;
+}
+static void RackTests() {
+    const double way = 0.106;
+    const Racking slow = Rack(0.8f, way, true, true), mid = Rack(0.15f, way, true, true), hard = Rack(0.05f, way, true, true), old = Rack(0.05f, way, false, false), twice = Rack(0.05f, way, true, false), near = Rack(0.05f, 0.02, true, true),
+        caught = Rack(0.05f, way, true, true, 2), locked = Rack(0.05f, way, true, true, 1), shot = Rack(0.05f, way, true, true, 3), shotOnly = Rack(0.05f, way, false, true, 3);
+    for (auto& q : {std::make_pair("pulled slowly", slow), {"briskly", mid}, {"ripped back", hard}, {"...only as it comes from there", old}, {"...without taking theirs off", twice}, {"...a friend nearby", near}, {"...caught at the back there", caught}, {"...locked there", locked}, {"...they fire just after", shot}})
+        printf("  %-32s %.1f mm and %.1f degrees at most, seen after %.0f ms, moves %.1f mm in all, %.1f mm when theirs comes, %.2f mm left\n", q.first, q.second.peak * 1000, q.second.turned * 57.3f, q.second.first * 1000, q.second.path * 1000, q.second.after * 1000, q.second.rest * 1000);
+    Check(3285, hard.peak > 1.3f * mid.peak && mid.peak > 1.3f * Rack(0.4f, way, true, true).peak * 0.8f && hard.peak > 0.002f && hard.peak < 0.03f, "a friend's gun jerks as you rack it, the harder the quicker you pull");
+    Check(3286, hard.first < 0.06f && old.first > 0.2f, "...at once, 212 ms before word of it comes");
+    Check(3287, hard.path < 1.35f * old.path && twice.path > 1.8f * old.path, "...once: theirs doesn't do it a second time when it comes");
+    Check(3288, hard.after < 0.45f * hard.peak, "...what's left to see of theirs is small, though their game does it a little differently");
+    Check(3289, near.path < 1.1f * hard.path && near.first < 0.06f, "...the same with a friend nearby");
+    Check(3290, caught.after < 0.45f * caught.peak && locked.after < 0.45f * locked.peak && caught.path < 1.35f * old.path && locked.path < 1.35f * old.path, "...their slide stays back or doesn't move: no jerk the other way comes after it");
+    Check(3291, hard.rest < 1e-4f && caught.rest < 1e-4f && locked.rest < 2e-4f, "...and the gun is where they hold it again");
+    printf("  (their shot just after: %.1f degrees seen, %.1f without your racking)\n", shot.shot * 57.3f, shotOnly.shot * 57.3f);
+    Check(3293, shot.shot > 0.7f * shotOnly.shot, "...a shot of theirs in the same moment still throws the gun up");
+    KickGun g; RackKick k; bool ok = true;
+    for (int i = 0; i < 2000; i++) { const float x = i % 7 ? 19.f : NAN; KickAdd(k, g, i * 0.01, {0.1f, 0.2f, i % 5 ? 0.f : 1e9f}, {x, -x, x}); KickRun(k, g, i * 0.01, 0.011f); const Pose p = KickSwap(At(1), {x, 0, i % 3 ? 0 : 1e9f}, {0, x, 0}, k, g); ok &= std::isfinite(p.px + p.py + p.pz + p.qx + p.qw) && Far(p, At(1)) < 0.2f; }
+    Check(3292, ok, "nothing mad comes of mad numbers");
+}
 int main() {
+    RackTests();
     const float kPi2 = 6.2831853f;
     // 1. waving it about, nobody near
     double first[2][2] = {};

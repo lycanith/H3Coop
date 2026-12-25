@@ -21,6 +21,7 @@ static int Units(bool host) {
     auto check = [&](bool ok, const char* what) { n++; bad += !ok; printf("  %s %s\n", what, ok ? "OK" : "FAIL"); };
     // "hands": every part from grips to clip
     auto listed = [](const char* var, const char* name) { const char* l = getenv(var); return l && ("," + std::string(l) + ",").find("," + std::string(name) + ",") != std::string::npos; };
+    KK.tried = true;  // rackkick.inc: nothing of the game to look up here; 3294 sets it
     const bool some = getenv("ONLY") != nullptr;
     auto part = [&](const char* name, const std::function<void()>& run, bool hands = false) {
         if (some ? !listed("ONLY", name) && !(hands && listed("ONLY", "hands")) : listed("UNITS_SKIP", name)) return;
@@ -667,6 +668,28 @@ static int Units(bool host) {
           check(sqrtf(Dist2(PosOf(seat), PosOf(was))) < 0.01f && HrLen(HrTurn(seat, was)) < 0.02f, "3171: their gun is shoved aside here: a hand on a part of it is measured from where they really have it (SEAT_OFF)"); }
         worst = 0; frames(90, 1.0f);
         check(worst < 0.15f && far == 0 && theirsS->go->pos.x > 80.8f, "1622: their hand moves: it goes along, a little later (120)");
+        {   // ---- 3294-3297: the shove of their slide racked by your hand, at once (rackkick.inc, RACKKICK_OFF); the rules: held_test 3285-3293
+            const auto kkWas = KK; const auto rkWas = RK; const Pose relWas = out.rel; KK.tried = KK.ok = true; KK.com = 0x40, KK.spring = 0x48, KK.lpPos = 0x10, KK.lpRot = 0x1c, KK.stocked = 0x51, KK.asleep = 0x50, KK.parent = 0x28, KK.axis = 0x74, KK.last = 0x90; RK.ok = RK.feel = true, RK.hGun = 0x20;
+            FObj *rec = New(&kObj), *gun = New(&kObj), *hd = New(&kObj), *bolt = New(&kObj), *lp = New(&kObj); rec->go = mineS->go, gun->go = theirsS->go; FLD(hd, 0x20, FObj*) = gun, FLD(bolt, 0x40, FObj*) = lp, FLD(bolt, 0x48, FObj*) = lp;
+            *(Vec3*)((char*)lp + 0x10) = {0, 0.06f, 0.05f}; *(Quat*)((char*)lp + 0x1c) = {0, 0, 0, 1};
+            frames(60, 0); const Pose rest = GoPose((Il2CppObject*)theirsS->go); auto off = [&] { return PoseRel(rest, GoPose((Il2CppObject*)theirsS->go)); };
+            // their game says how much of it is recoil, turned about its axis
+            out.recoil = (Il2CppObject*)rec; const float h = sinf(-0.02f); *(Vec3*)((char*)rec + 0x74) = {0, 0.02f, 0}; *(Pose*)((char*)rec + 0x90) = {0, 0, -0.004f, h, 0, 0, sqrtf(1 - h * h)}; FLD(rec, 0x51, bool) = true;
+            frames(30, 0); HeldIn* k = HeldOf(1602); const HeldAt told = k ? HeldLook(k->track, g_track.play) : HeldAt{}; Pose is = off();
+            printf("  (told as recoil: %.2f mm, %.2f degrees; the gun meanwhile %.2f mm off)\n", told.kick.z * 1000, told.kickTurn.x * 57.3f, HrLen(HeldPos(is)) * 1000);
+            check(k && k->stock && fabsf(told.kickTurn.x + 0.04f) < 0.001f && fabsf(told.kick.z + 0.004f - 0.0008f) < 0.0003f && fabsf(told.kick.x) < 0.0002f, "3294: their game tells how much of where they want the gun is recoil, and that it's at their shoulder (120)");
+            check(HrLen(HeldPos(is)) < 0.0005f, "3295: ...you aren't racking it: it's shown as they have it");
+            // a brisk pull of yours, then nothing of it left
+            MyRack r; r.gun = 1602; r.cfg.kg = 0.4f, r.cfg.len = 0.05f, r.cfg.main = true, r.cfg.mainSpring.full = 0.06f, r.cfg.mainSpring.idle = 0.052f, r.cfg.mainSpring.k = 700; FLD(rec, 0x50, bool) = true; frames(30, 0);
+            float most[2] = {0, 0}, rule = 0, late = 0, seat = 0; int first[2] = {-1, -1};
+            for (int fast = 0; fast < 2; fast++) { r.mv = SlideMove(); for (int q = 0; q < 200; q++) { SlideHits s; if (q < 100) SlideStep(r.mv, fminf(1.3f, q / (fast ? 6.f : 60.f)), st, r.cfg, &s); else SlideFree(r.mv, st, r.cfg, &s);
+                if (KickOn()) KickSlide(r, 1, b, (Il2CppObject*)hd, (Il2CppObject*)bolt, s); frames(1, 0); is = off(); const float d = HrLen(HeldPos(is)) + 0.1f * HrLen(HrTurn({0, 0, 0, 0, 0, 0, 1}, is)); if (q < 100) most[fast] = fmaxf(most[fast], d);  /* then it runs shut by its spring: the same for both */ if (first[fast] < 0 && d > 0.0004f) first[fast] = q; if (fast && q < 100) rule = fmaxf(rule, HrLen(g_gunKick[1].k.now.x) + 0.1f * HrLen(g_gunKick[1].k.now.r)); seat = fmaxf(seat, HrLen(HeldPos(PoseRel(rest, HeldSeat(b))))); } }
+            frames(200, 0); is = off(); late = HrLen(HeldPos(is));
+            printf("  (racked slowly: %.1f mm, quickly: %.1f mm, by the rule %.1f; begins in picture %d; the place your hand is measured from moved %.2f mm; %.2f mm left)\n", most[0] * 1000, most[1] * 1000, rule * 1000, first[1], seat * 1000, late * 1000);
+            check(rule > 0.001f && most[1] > 0.6f * rule && most[1] < 0.03f && most[1] > 1.3f * most[0] && first[1] >= 0 && first[1] < 11, "3296: you rack their slide: their gun jerks here at once, the harder the quicker you pull (120)");
+            check(seat < 0.0005f && late < 0.0005f && !g_gunKick[1].gun, "3297: ...your hand on it is measured without the jerk, and the gun is where they hold it after");
+            out.recoil = nullptr; KK = kkWas, RK = rkWas; g_gunKick[1] = GunKick(); (void)relWas;
+        }
         {   // 0.46: a magazine goes in or out: the game makes its body anew (HELDKEEP_OFF); its group is worked out anew (GUNFAR_OFF)
             static FObj *oldB, *newB; oldB = theirsB; newB = New(&kVrb, "newbody"); newB->go = theirsS->go; auto getWas = NA.mVrbGetRb; auto since = [&]() { HeldIn* k = HeldOf(1602); return k && k->free ? k->since : -1; };
             frames(20, 1.0f); const double s0 = since(); NA.mVrbGetRb = MI(+[](Il2CppObject* v, const MethodInfo* mi) { Il2CppObject* r = f_getRb(v, mi); return (FObj*)r == oldB && UAlive((Il2CppObject*)newB) ? (Il2CppObject*)newB : r; });

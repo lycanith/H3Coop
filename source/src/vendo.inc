@@ -10,6 +10,7 @@ struct VendoApi {
     Il2CppObject* type = nullptr;
     Il2CppClass *Armory = nullptr, *Vault = nullptr, *Config = nullptr;
     size_t offOs = 0, offTray = 0, offChute = 0;                  // Vendo
+    size_t offBoxOf[2] = {0, 0}, offBoxes = 0;                    // Vendo: what looks for things on the tray, in the chute; its boxes
     size_t offApps = 0, offState = 0, offReady = 0, offHome = 0;  // VendOS
     size_t offStApp = 0, offStState = 0, offAppName = 0;          // VendOS.AppState, App
     size_t offArDir = 0, offArItem = 0, offVaType = 0, offVaName = 0, offProvider = 0;
@@ -123,6 +124,9 @@ static void ResolveVendo() {
     VD.offOs = FieldOff(V, "_vendOS");
     VD.offTray = FieldOff(V, "shouldSpawnShelfExtend");
     VD.offChute = FieldOff(V, "shouldRecycleChuteOpen");
+    VD.offBoxOf[0] = FieldOff(V, "_spawnShelfSensor"), VD.offBoxOf[1] = FieldOff(V, "_recycleChuteSensor");
+    if (Il2CppClass* B = FindClass("Footlong", "VendoObjectSensor")) VD.offBoxes = FieldOff(B, "_senseVolumes");
+    LOG("134: the tray and the chute of the host's vendo %s", VD.offBoxOf[0] && VD.offBoxOf[1] && VD.offBoxes && H.mGetLocalScale ? "can be kept from guests" : "stay open for guests (something missing)");
     VD.offApps = FieldOff(O, "_allApps");
     VD.offState = FieldOff(O, "_currentState");
     VD.offHome = FieldOff(O, "_homeApp");
@@ -638,8 +642,9 @@ static void SendVendo(const VendoHere& v) {
 static bool GuestMayStore();    // hostset.inc
 static bool HostLetsStorage();  // hostset.inc
 static bool VendoGuestOn() { static const bool off = TEST_SWITCH("VENDOGUEST_OFF"); return !off; }
+static bool VendoBarred() { return VendoGuestOn() && g_cfg.mode == Config::HOST && R.Hub && InHub() && !GuestMayStore(); }  // g_who
 static bool VendoRefused(const Vec3& at, const char* what) {
-    if (!VendoGuestOn() || g_cfg.mode != Config::HOST || !R.Hub || !InHub() || GuestMayStore()) return false;
+    if (!VendoBarred()) return false;
     static int logs = 0;
     if (LogMore(logs, 30)) LOG("134: player %d %s at your vendo (%.1f, %.1f, %.1f), which is yours alone now: nothing changes here", g_who + 1, what, at.x, at.y, at.z);
     return true;
@@ -665,7 +670,7 @@ static void OnVendoMsg(Rd& r, uint8_t type, uint32_t rev) {  // NetOnMessage: ab
     m.player = (uint8_t)TheirNumber();  // who sent it, not who they say they are
     m.at = NowSec();
     if (r.bad || !SaneF(m.pos.x) || !SaneF(m.pos.y) || !SaneF(m.pos.z) || g_vendoMsgs.size() > 200) return;
-    if (!m.timers) m.no = VendoRefused(m.pos, "turned a page");
+    m.no = m.timers ? VendoBarred() : VendoRefused(m.pos, "turned a page");
     g_vendoMsgs.push_back(m);
 }
 
@@ -1670,6 +1675,88 @@ static bool VendoShutForYou() {
     return !off && g_cfg.mode == Config::JOIN && !HostLetsStorage() && R.Hub && InHub();
 }
 
+// ...nor what lies on its tray or in its chute
+static bool VendoTrayOn() {
+    static const bool off = TEST_SWITCH("VENDOTRAY_OFF");
+    return !off && VendoGuestOn() && VD.offBoxOf[0] && VD.offBoxOf[1] && VD.offBoxes && H.mGetLocalScale;
+}
+struct VendoBox { Pose at; Vec3 half; };
+static int VendoBoxes(const VendoHere& v, int k, VendoBox (&b)[4]) {  // k: 0 the tray's, 1 the chute's
+    Il2CppObject* m = il2cpp_gchandle_get_target(v.h);
+    Il2CppObject* s = UAlive(m) ? RefAt(m, VD.offBoxOf[k]) : nullptr;
+    Il2CppObject* a = UAlive(s) ? RefAt(s, VD.offBoxes) : nullptr;
+    int n = 0;
+    for (size_t i = 0; a && i < il2cpp_array_length(a) && n < 4; i++) {
+        Il2CppObject* tr = (Il2CppObject*)ArrayAt(a, i);
+        if (!UAlive(tr)) continue;
+        const Vec3 z = ((Vec3 (*)(Il2CppObject*, const MethodInfo*))MethodPtr(H.mGetLocalScale))(tr, H.mGetLocalScale);
+        const float more = k ? 0 : 0.05f;  // what's half over the edge of the tray
+        b[n++] = {ReadPose(tr), {fabsf(z.x) / 2 + more, fabsf(z.y) / 2 + more, fabsf(z.z) / 2 + more}};
+    }
+    return n;
+}
+static const VendoHere* VendoHolds(Vec3 p, int* which) {  // the vendo with `p` on its tray or in its chute
+    for (const auto& v : g_vendos) {
+        const float x = v.pos.x - p.x, y = v.pos.y - p.y, z = v.pos.z - p.z;
+        if (!(x * x + y * y + z * z < 9.f)) continue;
+        for (int k = 1; k >= 0; k--) {
+            VendoBox b[4];
+            for (int i = 0, n = VendoBoxes(v, k, b); i < n; i++) {
+                const Pose in = PoseRel(b[i].at, {p.x, p.y, p.z, 0, 0, 0, 1});
+                if (fabsf(in.px) < b[i].half.x && fabsf(in.py) < b[i].half.y && fabsf(in.pz) < b[i].half.z) return *which = k, &v;
+            }
+        }
+    }
+    return nullptr;
+}
+static bool VendoKeeps(const NetItem& n) {  // guest: this copy of the host's lies in a vendo that isn't yours to use
+    int k;
+    if (n.mine || n.who != SlotOf(0) || !VendoShutForYou() || !VendoTrayOn() || !VendoHolds(HeldPos(n.cur), &k)) return false;
+    static uint32_t said = 0;
+    static int logs = 0;
+    if (said != n.id && LogMore(logs, 20)) LOG("134: %s lies %s of the host's vendo: not yours to take", NN(n), k ? "in the chute" : "on the tray");
+    said = n.id;
+    return true;
+}
+static bool VendoKeepsMine(const NetItem& n) {  // host: g_who asks for it
+    int k;
+    if (!n.mine || !VendoBarred() || !VendoTrayOn()) return false;
+    Il2CppObject* tr = UAlive(n.key) ? KeyTransform(n.key) : nullptr;
+    return UAlive(tr) && VendoHolds(GetPos(tr), &k);
+}
+static void VendoSpitsOut() {  // guest: yours, let go of in the chute
+    if (g_vendos.empty() || !VendoShutForYou() || !VendoTrayOn()) return;
+    for (auto& n : g_net) {
+        int k = 0;
+        if (!n.mine || n.heldLocal || n.lastKind != NK_WORLD || !UAlive(n.key)) continue;
+        Il2CppObject* tr = KeyTransform(n.key);
+        const VendoHere* v = UAlive(tr) ? VendoHolds(GetPos(tr), &k) : nullptr;
+        if (!v || !k) continue;
+        // out: from the box behind the door to the one on it; toward you if there's only one
+        VendoBox b[4];
+        const int c = VendoBoxes(*v, 1, b);
+        const Vec3 mid = c > 1 ? Vec3{(b[0].at.px + b[1].at.px) / 2, 0, (b[0].at.pz + b[1].at.pz) / 2} : HeldPos(b[0].at);
+        Vec3 out = {mid.x - v->pos.x, 0, mid.z - v->pos.z};
+        const Vec3 me = {g_myHeadPos.x - mid.x, 0, g_myHeadPos.z - mid.z};
+        if (c > 1) out = {b[0].at.px - b[1].at.px, 0, b[0].at.pz - b[1].at.pz};
+        if (c > 1 && out.x * me.x + out.z * me.z < 0) out = {-out.x, 0, -out.z};  // whichever of the two is in front: you are
+        if (HrLen(out) < 0.05f || c < 2) out = me;
+        const float l = HrLen(out);
+        if (!(l > 0.01f)) continue;
+        Pose at = ReadPose(tr);
+        at.px = mid.x + out.x / l * 0.75f, at.pz = mid.z + out.z / l * 0.75f, at.py += 0.1f;
+        SetPosRot(tr, HeldPos(at), {at.qx, at.qy, at.qz, at.qw});
+        Il2CppObject* rb = VrbBody(n.key);
+        if (Alive(rb) && H.mRbLinVel && H.mRbAngVel && !(NA.mRbGetKin && CallBool0(NA.mRbGetKin, rb))) {
+            const Vec3 none = {0, 0, 0};
+            ((void (*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(H.mRbLinVel))(rb, none, H.mRbLinVel);
+            ((void (*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(H.mRbAngVel))(rb, none, H.mRbAngVel);
+        }
+        static int logs = 0;
+        if (LogMore(logs, 20)) LOG("134: your %s came out of the chute of the host's vendo again", NN(n));
+    }
+}
+
 static void MenuFrame(VendoHere& v, bool together) {
     if (!VD.menuOk) return;
     if (!v.sensorLooked) {
@@ -1793,6 +1880,7 @@ static float* VendoTimerEnd(Il2CppObject* vendo, int k, float* now) {  // a Bool
 static void VendoFrame(double now, bool together) {
     if (!VD.ok) return;
     KeeperFrame(now, together);
+    VendoSpitsOut();
     if (GroupSession() != g_vendoPeer) {  // another game of theirs: the numbers start again
         g_vendoPeer = GroupSession();
         for (auto& v : g_vendos) {
@@ -1828,7 +1916,7 @@ static void VendoFrame(double now, bool together) {
         Il2CppObject* o = best ? il2cpp_gchandle_get_target(best->h) : nullptr;
         if (best && m.timers && (m.menu & 0x80)) best->theirs[m.player] = m.menu & 1;
         if (m.timers && UAlive(o) && VD.timersOk) {
-            for (int k = 0; k < 2; k++) {
+            for (int k = 0; k < 2 && !m.no; k++) {
                 float t, *end = VendoTimerEnd(o, k, &t);
                 if (!(m.left[k] > 0) || m.left[k] > 30.f) continue;
                 if (*end < t + m.left[k]) *end = t + m.left[k];

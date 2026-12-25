@@ -54,7 +54,7 @@ static Pose HeldWant(const Pose& is, Vec3 v, Vec3 w, Vec3 walk, float step, floa
 // ==== what was heard of it ====
 
 static const int kHeldSaid = 6;    // so many places in every packet, a 60th of a second apart: two lost ones in a row are made up for
-struct HeldAt { double t; Pose want, is; Vec3 walk; bool hop; };  // t: the owner's clock, between two steps: wanted there and really there, after the last one
+struct HeldAt { double t; Pose want, is; Vec3 walk; bool hop; Vec3 kick, kickTurn; };
 struct HeldTrack {
     static const int kKept = 24;
     HeldAt at[kKept];
@@ -68,6 +68,8 @@ static HeldAt HeldLook(const HeldTrack& k, double t, bool fade = true) {
     HeldAt r = k.at[i];
     if (i + 1 < k.n && t > r.t) {
         const HeldAt& b = k.at[i + 1];
+        const float g = (float)((t - r.t) / (b.t - r.t));
+        r.kick = HrAdd(r.kick, HrAdd(b.kick, r.kick, -1.f), g), r.kickTurn = HrAdd(r.kickTurn, HrAdd(b.kickTurn, r.kickTurn, -1.f), g);
         float f = b.hop ? 0 : (float)((t - r.t) / (b.t - r.t));
         r.want = HrBetween(r.want, b.want, f), r.is = HrLen({b.is.px - r.is.px, b.is.py - r.is.py, b.is.pz - r.is.pz}) > 0.75f ? r.is : HrBetween(r.is, b.is, f), r.walk = HrAdd(r.walk, HrAdd(b.walk, r.walk, -1.f), f);
     } else if (i > 0 && t > r.t && !r.hop) {  // nothing newer yet
