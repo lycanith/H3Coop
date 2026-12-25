@@ -1,0 +1,8 @@
+libjuice 1.7.6, only src/, include/ and LICENSE. Changed by H3Coop on 23 Dec 2026: src/agent.c and
+include/juice/juice.h, every place marked "H3Coop"; all of the change is in h3coop.patch. It adds relay_only: a connection
+by the TURN server only, that never sends anything from its own address to the other side (test/relay_test.c).
+Source: https://github.com/paullouisageneau/libjuice
+Commit: 9924b454794e00237192c799b7d07d9c7b00af2e
+Licence: Mozilla Public License 2.0 (LICENSE). These files stay under it. Whoever gets the mod may have their source:
+it's at the address above. These two changed
+files have to be offered as well (MPL 2.0, 3.1 and 3.2): they, or h3coop.patch, go to whoever asks or beside the mod.
