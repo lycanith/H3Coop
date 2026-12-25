@@ -274,6 +274,7 @@ static void TearClothesTest(Il2CppObject* b) {
         g_leanTried = t0; g_leanAt = a0;
     }
 }
+#include "sosigfall.inc"
 template <class AT, class EN>
 static void SosigStep(bool host, double t, AT at, EN enemyAt) {
     static FObj *nav = nullptr, *loco = nullptr, *body = nullptr; static Vec3 from;
@@ -330,6 +331,7 @@ static void SosigStep(bool host, double t, AT at, EN enemyAt) {
         }
         FLD(b, 0x148, float) = 0; FLD(b, 0x188, float) = 0; FLD(b, OFF_BODY_STATE, int) = 0;
         TossTest(host, ei, b, now);
+        FallTest(host, ei, b);
         ClothesTest(host, ei, b);
         NpcSeedTest(host);
         BendTest(ei, b, now);

@@ -624,6 +624,16 @@ static bool MagGive(NetItem* c, Il2CppObject* m, Il2CppObject* well, Wr& out, ui
     return true;
 }
 static bool MagKnockAnswer(uint32_t no, bool yes);  // below
+static struct { uint32_t id = 0; double at = -1e9; } g_magCame[8];  // which magazines came out of a friend's gun, and when
+static double MagCameAt(uint32_t id) {
+    for (auto& c : g_magCame) if (c.id == id) return c.at;
+    return -1e9;
+}
+static void MagCame(uint32_t id) {
+    auto* to = &g_magCame[0];
+    for (auto& c : g_magCame) if (c.id == id) { to = &c; break; } else if (c.at < to->at) to = &c;
+    to->id = id, to->at = NowSec();
+}
 static void MagOutAnswer(uint32_t no, uint32_t gunNo, int result, uint8_t, Rd& in) {
     int h = g_magPull[0].no == no ? 0 : g_magPull[1].no == no ? 1 : -1;
     const bool knock = MagKnockAnswer(no, result != PA_NO);
@@ -661,6 +671,7 @@ static void MagOutAnswer(uint32_t no, uint32_t gunNo, int result, uint8_t, Rd& i
     Il2CppObject *in2 = c && UAlive(c->key) ? SafeInvoke(MG.mRoot, m, nullptr, "looking at a magazine") : nullptr, *gp = UAlive(in2) ? MagGrip(*c, GetPos(CallObj0(H.mCompTransform, ih)), h, &where) : nullptr;
     if (!c || !UAlive(in2)) return;
     const bool inWell = MagNatOut(h, *c, gunId);
+    MagCame(id);
     int input = 0;  // InteractionHand.GrabInput.Generic, as the game's own release button does it
     void* a[3] = {in2, gp, &input};
     SafeInvoke(MG.mGrab, ih, a, "a magazine into your hand");
@@ -670,7 +681,7 @@ static const int kMagOutWhat = PartnerAddWhat({1, "magazine out", "MAGOUT_OFF", 
 
 // ==== in ====
 
-static struct { uint32_t mag = 0, no = 0; bool away = false; double wait = 0; Pose grip = kNoPose; bool gripped = false; double gripAt = 0; } g_magIn[2];
+static struct { uint32_t mag = 0, no = 0; bool away = false; double wait = 0; Pose grip = kNoPose; bool gripped = false; double gripAt = 0, clearAt = 0; } g_magIn[2];
 struct MagGift { uint32_t no, mag; double at; };
 static std::vector<MagGift> g_magGifts;  // asked to go into their gun: when their game claims it, your hand gives it
 
@@ -1155,7 +1166,13 @@ static void MagInFrame(int h, double now) {
             return;
         }
     }
-    if (!near) s.away = true;
+    // Just pulled out, it's still beside the well: one moment out of its reach and it went back in, out of your hand
+    static int kept = 0;
+    const bool fresh = now - MagCameAt(n->id) <= 20 && PieceOn("MAGCLEAR_OFF");
+    if (near && fresh && s.clearAt > 0 && !s.away && LogMore(kept, 20)) NLOG("your %s, just out of your friend's gun, was off its well for %.0f ms and is at it again: kept out (121)", NN(*n), (now - s.clearAt) * 1000);
+    if (near) s.clearAt = 0;
+    else if (s.clearAt <= 0) s.clearAt = now;
+    if (!near && (!fresh || now - s.clearAt >= 0.2)) s.away = true;
 }
 static bool MagGiven(NetItem& n) {  // their game claims a magazine you have: it's in their gun, as you asked
     for (size_t i = 0; i < g_magGifts.size(); i++) {
@@ -1277,6 +1294,8 @@ struct MagShow {
     double off = 0, at = -1e9, since = 0;  // our clock minus theirs, as little as it ever was; last heard
     bool seated = false, end = false;
     float shown = -1, least = 1, jump = 0;
+    float out = 0;  // past the mouth, in your own hand: how far it's at the hand by now (0 to 1), and how it's turned in it
+    Quat turn = {0, 0, 0, 1};
     int frames = 0;
 };
 static MagShow g_magShow[4];
@@ -1286,6 +1305,7 @@ static void MagShowEnd(MagShow& r, const char* why) {
     NetItem* c = NetById(r.mag);
     if (c && r.frames > 2 && LogMore(logs, 60)) NLOG("%s slid in your friend's own gun: shown for %.1f s, %.0f %% out at most, largest step %.0f %%, then %s (120)", NN(*c), NowSec() - r.since, 100 - r.least * 100, r.jump * 100, why);
     if (r.n) g_magShown.mag = r.mag, g_magShown.t = r.s[r.n - 1].t;
+    if (!strcmp(why, "it was out")) MagCame(r.mag);
     r = MagShow();
 }
 static void MagDepthHear(NetItem& gun, const HandEntry& e, double now) {
@@ -1322,7 +1342,14 @@ static void MagDepthHear(NetItem& gun, const HandEntry& e, double now) {
     add(t, r->seated ? 1 : e.a[0]);
 }
 // Your own hand pulls it out there: it follows your hand at once, not when their number has come back
-static float MagOwnPull(const NetItem& c, Il2CppObject* w, Il2CppObject* m, float d, float newest, float was, float dt) {
+struct MagPull { int hand = -1; Vec3 to = {}, spot = {}; };  // past the mouth: whose hand, where it has the spot, and the spot on the magazine
+static bool MagComing(const PartHold& p) {  // it's on its way out, or just out: your hand may be ahead of it (PartnerHand)
+    if (p.entry != kMagPart || !p.puppet || !PieceOn("MAGHAND_OFF")) return false;
+    const double now = NowSec();
+    for (auto& r : g_magShow) if (r.mag == p.which && r.n && !r.seated && now - r.at < 0.6) return true;
+    return now - MagCameAt(p.which) < 0.6;
+}
+static float MagOwnPull(const NetItem& c, Il2CppObject* w, Il2CppObject* m, float d, float newest, float was, float dt, bool loose, MagPull* past) {
     for (int h = 0; h < 2; h++) {
         PartHold& p = g_partHold[h];
         Vec3 to, from;
@@ -1333,7 +1360,8 @@ static float MagOwnPull(const NetItem& c, Il2CppObject* w, Il2CppObject* m, floa
         const float l2 = VDot(way, way);
         if (l2 < 1e-4f) continue;
         float at = 1 - ((to.x - a.x) * way.x + (to.y - a.y) * way.y + (to.z - a.z) * way.z) / l2;
-        at = fminf(fmaxf(at, newest - 0.5f), newest + 0.5f);
+        if (loose && at < 0) past->hand = h, past->to = to, past->spot = p.onPart;
+        if (!loose) at = fminf(fmaxf(at, newest - 0.5f), newest + 0.5f);
         at = fminf(fmaxf(at, 0.f), 1.f);
         return was >= 0 ? was + (at - was) * (1 - expf(-dt / 0.02f)) : at;
     }
@@ -1346,11 +1374,13 @@ static void MagShowFrame(double now) {  // after the copies were placed
     for (auto& r : g_magShow) {
         if (!r.mag) continue;
         NetItem *c = NetById(r.mag), *g = NetById(r.gun);
-        if (!c || !g || c->mine || g->mine || !UAlive(c->key) || !UAlive(g->key) || !r.n || now - r.at > 0.4) { MagShowEnd(r, "nothing more was heard"); continue; }
+        if (!c || !g || c->mine || g->mine || !UAlive(c->key) || !UAlive(g->key) || !r.n || now - r.at > (r.out > 0 ? 0.6 : 0.4)) { MagShowEnd(r, r.end ? "it was out" : "nothing more was heard"); continue; }
         const double t = now - r.off - 0.07;
         const bool past = t >= r.s[r.n - 1].t;
-        if (past && r.end) { MagShowEnd(r, "it was out"); continue; }
-        if (c->kind != NK_ITEM || c->parent != g->id) continue;  // not in it yet, or not any more
+        bool mine = false;  // your hand has it: until their game's word that it's yours
+        for (int h = 0; h < 2 && r.out > 0; h++) mine |= PartnerHolding(h) && MagComing(g_partHold[h]) && g_partHold[h].which == c->id;
+        if (past && r.end && !mine) { MagShowEnd(r, "it was out"); continue; }
+        if ((c->kind != NK_ITEM || c->parent != g->id) && !(mine && c->kind == NK_WORLD && !HeldIsFree(*c))) continue;  // not in it yet, or not any more
         float d = r.s[0].d;
         for (int i = 1; i < r.n; i++)
             if (t >= r.s[i].t) d = r.s[i].d;
@@ -1361,10 +1391,27 @@ static void MagShowFrame(double now) {  // after the copies were placed
         Pose p, base;
         bool shown;
         if (!w || !m) continue;
-        d = MagOwnPull(*c, w, m, d, r.s[r.n - 1].d, r.shown, dt);
+        MagPull out;
+        d = MagOwnPull(*c, w, m, d, r.s[r.n - 1].d, r.shown, dt, !r.seated && r.s[r.n - 1].d < 0.9f && PieceOn("MAGHAND_OFF"), &out);
         if (!MagPoseAt(w, d, &p)) continue;
         if (HostOf(*c)) { DetachBody(c->key); MakeFollower(*c); HeldSwap(*g); }
         p = PoseMul(p, MagWhole(m, *c));
+        if (out.hand >= 0 && r.shown >= 0 && r.shown < 0.1f) {  // out at the mouth: with the hand, the spot where it was taken stays under it
+            if (r.out <= 0) {
+                const Pose t = PoseRel(PartnerHandPose(out.hand), p);
+                r.turn = {t.qx, t.qy, t.qz, t.qw};
+                static int logs = 0;
+                if (LogMore(logs, 40)) NLOG("%s is out of your friend's gun in your hand here, their game had it %.0f %% out: it stays in your hand (120)", NN(*c), 100 - r.s[r.n - 1].d * 100);
+            }
+            r.out = fminf(1, r.out + dt / 0.06f);
+            MagMeetWant(*c, KeyVrb(g->key), true, now);  // it mustn't shove the gun on its way past
+        } else r.out = fmaxf(0, r.out - dt / 0.06f);
+        if (out.hand >= 0 && r.out > 0) {
+            const Pose hand = PartnerHandPose(out.hand);
+            const Quat q = QMul({hand.qx, hand.qy, hand.qz, hand.qw}, r.turn);
+            const Vec3 arm = QRot(q, out.spot);
+            p = Lerp(p, {out.to.x - arm.x, out.to.y - arm.y, out.to.z - arm.z, q.x, q.y, q.z, q.w}, r.out);
+        }
         SetPosRot(KeyTransform(c->key), PosOf(p), {p.qx, p.qy, p.qz, p.qw});
         c->cur = p;  // and from here it goes on, when this is over: PlaceCopy
         if (BaseOf(*c, &base, &shown)) c->rel = PoseRel(base, p), c->curKind = c->kind, c->curParent = c->parent, c->gliding = false;

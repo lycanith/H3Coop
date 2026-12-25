@@ -6,6 +6,7 @@ struct TouchHold {
     Pose rel = {};
     Pin rb;
     int was = 0;                 // the hand body's own constraints
+    bool step = false;           // led step by step
     bool grip = true;            // the button as last seen (true: a closed hand has to open first)
     double at = -1e9;
     float off = 0, sum = 0, real = 0;  // m, for the log: how far the game had drawn the hand away between two pictures; how far your real one went
@@ -18,7 +19,9 @@ static struct {
     const MethodInfo *mFreeze = nullptr, *mGet = nullptr, *mWant = nullptr;
     PvWeapon still[2];           // what your hands hold, without PvP: stopped by their body
 } TCH;
-static const float kTouchReach = 0.07f, kTouchFar = 0.35f;  // m from the skin; how far your real hand may be from where it holds on
+static const float kTouchReach = 0.13f, kTouchFar = 0.35f, kTouchRest = 0.04f;  // m from the skin, the palm's middle; how far your real hand may be from where it holds on; where it then rests
+static const float kTouchPull = 10.f;                       // m/s2: 200 N at a part of 20 kg
+static void (*orig_HandFixed)(Il2CppObject*, const MethodInfo*) = nullptr;
 static const int kFreezeAll = 126;                          // RigidbodyConstraints.FreezeAll
 
 static bool TouchOn() {
@@ -29,12 +32,69 @@ static bool TouchHolding(int h) { return g_touch[h].on; }
 static Il2CppObject* TouchPart(int part) {
     return part <= kPvHead ? g_dog.skelBones[part] : part == kPvLeft ? g_dog.left : g_dog.right;
 }
+// In every step, after the game has pulled the hand after the controller: p, q, where it was before that
+static void TouchStep(TouchHold& t, Il2CppObject* hc, Vec3 p, Quat q, float step) {
+    Who who(t.who);
+    Il2CppObject *rb = t.rb, *bone = t.part <= kPvHead && PF.real ? FleshBone(t.part) : nullptr, *on = TouchPart(t.part);
+    if (!UAlive(rb) || !Alive(on) || !(step > 0)) return;
+    Pose at = ReadPose(on);
+    Vec3 v = {};
+    if (UAlive(bone)) {
+        const Vec3 c = RbVec(H.mRbGetPos, bone);
+        const Quat r = ((Quat(*)(Il2CppObject*, const MethodInfo*))MethodPtr(H.mRbGetRot))(bone, H.mRbGetRot);
+        at = {c.x, c.y, c.z, r.x, r.y, r.z, r.w}, v = RbVec(H.mRbGetLin, bone);
+    }
+    const Pose want = PoseMul(at, t.rel);
+    const Vec3 w = {want.px, want.py, want.pz};
+    if (Len2(Minus(RbVec(H.mRbGetPos, rb), p)) > 1e-6f)  // the game put it at the controller
+        ((void (*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(H.mRbSetPos))(rb, p, H.mRbSetPos), ((void (*)(Il2CppObject*, Quat, const MethodInfo*))MethodPtr(H.mRbSetRot))(rb, q, H.mRbSetRot);
+    const Vec3 far = Minus(VAdd(w, v, step), p), turn = HrTurn({p.x, p.y, p.z, q.x, q.y, q.z, q.w}, want);
+    RbSetVec(H.mRbLinVel, rb, HrMost({far.x / step, far.y / step, far.z / step}, 12.f));
+    RbSetVec(H.mRbAngVel, rb, HrMost({turn.x / step, turn.y / step, turn.z / step}, 25.f));
+    if (!UAlive(bone) || t.part >= kPvHead) return;  // the head goes where the friend's own is
+    const Vec3 pull = Minus(((Vec3(*)(Il2CppObject*, const MethodInfo*))MethodPtr(TCH.mWant))(hc, TCH.mWant), w);
+    RbSetVec(H.mRbLinVel, bone, VAdd(v, HrMost({pull.x * 100.f, pull.y * 100.f, pull.z * 100.f}, kTouchPull), step));
+}
+static int g_palmLate = 0;  // steps in which the palm would have pushed what the hand is on
+static void PalmThrough(Il2CppObject* self) {  // PupPalms, puppet.inc; and a hand that holds on to a friend doesn't push them either
+    static const bool off = TEST_SWITCH("PALMSTEP_OFF");
+    for (int k = 0; k < 2 && !off && HB.offWrist && UAlive(g_netPlayer); k++) {
+        if (HandOf(g_netPlayer, k) != self || !(PupPalmOff(k) || (g_touch[k].on && g_touch[k].step))) continue;
+        Il2CppObject* hc = RefAt(self, NU.offHandCol);
+        bool* through = UAlive(hc) ? (bool*)((char*)hc + HB.offWrist) : nullptr;
+        if (!through || *through) return;
+        *through = true;
+        static int logs = 0;
+        if (++g_palmLate % 90 == 1 && LogMore(logs, 20)) LOG("your palm would have pushed what your hand is on: let through, %d steps so far (120)", g_palmLate);
+    }
+}
+static void hk_HandFixed(Il2CppObject* self, const MethodInfo* mi) {
+    int h = -1;
+    Vec3 p = {};
+    Quat q = {};
+    for (int k = 0; k < 2; k++) if (g_touch[k].on && g_touch[k].step && UAlive(g_touch[k].rb) && UAlive(g_netPlayer) && HandOf(g_netPlayer, k) == self) h = k;
+    PalmThrough(self);
+    if (h >= 0) p = RbVec(H.mRbGetPos, g_touch[h].rb), q = ((Quat(*)(Il2CppObject*, const MethodInfo*))MethodPtr(H.mRbGetRot))(g_touch[h].rb, H.mRbGetRot);
+    if (orig_HandFixed) orig_HandFixed(self, mi);
+    if (h < 0) return;
+    Il2CppObject* hc = RefAt(self, NU.offHandCol);
+    if (UAlive(hc)) TouchStep(g_touch[h], hc, p, q, CallF(g_time.mFixed));
+}
+static bool TouchStepped() {
+    static const bool off = TEST_SWITCH("HANDSTEP_OFF");
+    return !off && orig_HandFixed;
+}
 static void TouchResolve() {
     TCH.tried = true;
     if (H.Rigidbody) TCH.mFreeze = FindMethod(H.Rigidbody, "set_constraints", 1), TCH.mGet = FindMethod(H.Rigidbody, "get_constraints", 0);
     if (Il2CppClass* C = FindClass("Footlong", "HandCollider")) TCH.mWant = FindMethod(C, "get_globalTargetPosition", 0);
+    if (Il2CppClass* C = FindClass("Footlong", "InteractionHand")) {
+        const MethodInfo* m = FindMethod(C, "FixedUpdate", 0);
+        if (m && MethodPtr(m) && g_time.mFixed && MethodPtr(g_time.mFixed) && H.mRbGetPos && H.mRbGetRot && H.mRbSetPos && H.mRbSetRot && H.mRbGetLin && H.mRbLinVel && H.mRbAngVel && TCH.mWant && NU.offHandCol)
+            SwapMethodPtr(m, (void*)hk_HandFixed, (void**)&orig_HandFixed);
+    }
     TCH.ok = TCH.mFreeze && TCH.mGet && TCH.mWant && NU.offHandCol && NU.offHandBody && PT.mGrip;
-    LOG("your hands stop at your friend's body: %s; hold on to it: %s", HB.meets ? "available" : "missing", TCH.ok ? "available" : "missing");
+    LOG("your hands stop at your friend's body: %s; hold on to it: %s", HB.meets ? "available" : "missing", !TCH.ok ? "missing" : TouchStepped() ? "available, step by step" : "available");
 }
 static void TouchTell(int part, bool on) {
     Wr w;
@@ -63,11 +123,11 @@ static void TouchEnd(int h, const char* why) {
     Who who(t.who);
     t.on = false;
     void* a[1] = {&t.was};
-    if (UAlive(t.rb)) SafeCall(TCH.mFreeze, t.rb, a, "letting your hand go");
+    if (UAlive(t.rb) && !t.step) SafeCall(TCH.mFreeze, t.rb, a, "letting your hand go");
     t.rb = nullptr;
     if (PeerLive()) TouchTell(t.part, false);
     static int logs = 0;
-    if (LogMore(logs, 40)) LOG("your hand is off your friend: %s, after %.1f s; between pictures the game moved it %.1f mm on average, %.1f at most; your real hand was up to %.0f cm away (133)", why, NowSec() - t.at, t.n ? t.sum / t.n * 1000 : 0.f, t.off * 1000, t.real * 100);
+    if (LogMore(logs, 40)) LOG("your hand is off your friend: %s, after %.1f s; it was drawn %.1f mm beside its place on average, %.1f at most; your real hand was up to %.0f cm away (133)", why, NowSec() - t.at, t.n ? t.sum / t.n * 1000 : 0.f, t.off * 1000, t.real * 100);
 }
 static int TouchNear(Vec3 p, float* nearest) {  // which part of them is within reach of this place, or -1
     const float s = g_dog.scale > 0.01f ? g_dog.scale : 1.f;
@@ -100,13 +160,14 @@ static void TouchHand(int h, double now, bool seen) {
         const Pose at = PoseMul(Pose{GetPos(on).x, GetPos(on).y, GetPos(on).z, GetRot(on).x, GetRot(on).y, GetRot(on).z, GetRot(on).w}, t.rel);
         const Vec3 want = ((Vec3(*)(Il2CppObject*, const MethodInfo*))MethodPtr(TCH.mWant))(hc, TCH.mWant);
         if (Len2(Minus(want, {at.px, at.py, at.pz})) > kTouchFar * kTouchFar) return TouchEnd(h, "pulled away");
+        if (t.step) t.last = {at.px, at.py, at.pz};  // how far the hand is from its place, as drawn
         const float off = t.n ? sqrtf(Len2(Minus(GetPos(tr), t.last))) : 0;
         t.off = fmaxf(t.off, off), t.sum += off, t.n++, t.real = fmaxf(t.real, sqrtf(Len2(Minus(want, {at.px, at.py, at.pz})))), t.last = {at.px, at.py, at.pz};
-        SetPosRot(tr, t.last, {at.qx, at.qy, at.qz, at.qw});
+        if (!t.step) SetPosRot(tr, t.last, {at.qx, at.qy, at.qz, at.qw});
         return;
     }
     if (!pressed || busy || now - t.at < 0.1) return;
-    const Pose is = ReadPose(tr);
+    Pose is = ReadPose(tr);
     float nearest = 1e9f;
     int part = -1, whose = 0;
     EachFriend([&] {
@@ -124,10 +185,14 @@ static void TouchHand(int h, double now, bool seen) {
     Il2CppObject* on = TouchPart(part);
     Il2CppObject* had = SafeInvoke(TCH.mGet, rb, nullptr, "how your hand is held");
     if (!had) return;
-    t.was = *(int*)((char*)had + 0x10);
+    t.was = *(int*)((char*)had + 0x10), t.step = TouchStepped();
+    if (t.step && part <= kPvHead && nearest > kTouchRest) {  // closed in the air beside them: onto them
+        const Vec3 p = {is.px, is.py, is.pz}, in = VAdd(p, VNorm(Minus(PvpAxis(part, p), p)), nearest - kTouchRest);
+        is.px = in.x, is.py = in.y, is.pz = in.z;
+    }
     int all = kFreezeAll;
     void* a[1] = {&all};
-    if (!SafeCall(TCH.mFreeze, rb, a, "holding on to your friend")) return;
+    if (!t.step && !SafeCall(TCH.mFreeze, rb, a, "holding on to your friend")) return;
     t.off = t.sum = t.real = 0, t.n = 0;
     t.on = true, t.part = part, t.who = g_who, t.rb = rb, t.at = now;
     t.rel = PoseRel(Pose{GetPos(on).x, GetPos(on).y, GetPos(on).z, GetRot(on).x, GetRot(on).y, GetRot(on).z, GetRot(on).w}, is);
@@ -145,7 +210,7 @@ static void TouchFrame(double now, bool pvp) {
     if (TCH.ok && !noGrab) for (int h = 0; h < 2; h++) TouchHand(h, now, on);
     for (int h = 0; h < 2; h++) {  // what you swing, without PvP
         PvWeapon& w = TCH.still[h];
-        NetItem* n = on && !pvp ? InHand(h) : nullptr;
+        NetItem* n = on && !pvp && !AnyFriend([] { return PF.real; }) ? InHand(h) : nullptr;
         if (w.id && (!n || n->id != w.id)) {
             if (NetItem* o = NetById(w.id); o && UAlive(o->key)) PvpMeet(w, *o, false, now);
             w = PvWeapon();

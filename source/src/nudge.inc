@@ -256,6 +256,7 @@ static void NudgeFrame(double now) {
         if (n.mine) continue;
         any = true;
         g_nudged += n.nudge.free;
+        if (n.kind != NK_WORLD) n.handAt = now;
         Pose& s = n.nudgeSeen;  // since when theirs lies where it lies
         float dx = s.px - n.target.px, dy = s.py - n.target.py, dz = s.pz - n.target.pz;
         if (n.kind != n.nudgeKind || dx * dx + dy * dy + dz * dz > 0.004f * 0.004f || TurnOf(s, n.target) > 0.025f) s = n.target, n.nudgeKind = n.kind, n.nudgeStill = now;

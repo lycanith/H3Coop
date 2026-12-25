@@ -129,6 +129,29 @@ static bool PartAt(Il2CppObject* body, uint32_t i, Pose* at) {
     return SaneF(at->px) && SaneF(at->py) && SaneF(at->pz);
 }
 static float PoseGap(const Pose& a, const Pose& b) { return sqrtf(Len2({a.px - b.px, a.py - b.py, a.pz - b.pz})); }
+static bool PartPos(Il2CppObject* body, uint32_t i, Vec3* at) {
+    Pose p;
+    if (!PartAt(body, i, &p)) return false;
+    *at = {p.px, p.py, p.pz};
+    return true;
+}
+// 155, joiner: a fallen one you were at is the host's to lead again
+static float LiesOff(const EnemyInfo& e, Il2CppObject* body) {
+    float far = 0;
+    Pose p;
+    for (uint32_t i = 0; i < (uint32_t)kBodyLinks; i++)
+        if ((e.bodyHave >> i & 1) && PartAt(body, i, &p)) far = fmaxf(far, PoseGap(p, e.bodyPose[i]));
+    return far;
+}
+static void LeftNote(EnemyInfo& e, Il2CppObject* body, double now) {
+    if (!e.leftAt || now - e.leftAt < 1.5) return;
+    static int logs = 0;
+    Vec3 at;
+    if (!e.bodyMine && PartPos(body, 0, &at) && LogMore(logs, 40))
+        LOG("155: you left a fallen enemy (%08x): it lay %.2f m from the host's then, went %.2f m in the 1.5 s after and is %.2f m off now%s", e.netId, e.leftGap,
+            sqrtf(Len2(Minus(at, e.leftPos))), LiesOff(e, body), now - e.fellMineAt < 4.0 ? " (you felled it)" : "");
+    e.leftAt = 0;
+}
 // (DriveBody) Can this body follow the host's as one?
 static bool PartsAgree(EnemyInfo& e, Il2CppObject* body, bool standing, double now) {
     if (PartStayOff()) return true;

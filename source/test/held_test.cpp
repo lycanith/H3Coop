@@ -606,6 +606,12 @@ int main() {
         }
         Check(1611, w < 0.0005 && a < 0.002, "where their hand wants it can be read back exactly from the speeds the game set");
     }
+    {   // something turns it round and round: the pull alone takes the shortest way each time, and never gets it back (HELDSPIN_OFF)
+        const bool on = !getenv("HELDSPIN_OFF"); const float st = 1 / 90.f; const Pose there = At(0, 0, 0); const HeldAt t = {0, there, there, {0, 0, 0}, false};
+        auto shoved = [&](float rate, float upTo, int* puts) { HeldBody b; Pose x = there; float away = 0; for (int i = 0; i < 90; i++) { HeldPull f = HeldForce(b, x, {0, 0, 0}, {0, 0, 0}, t, t, 1, st, kHeldMost, st, 1, on); if (f.put) x = f.at, ++*puts; else if (HrLen(HrTurn(there, x)) < upTo) HrTurnBy(x, {0, 0, rate * st}); away += HrLen(HrTurn(there, x)) > 1.2f ? st : 0; } return away; };
+        int spun = 0, held = 0; const float away = shoved(20, 9, &spun); shoved(20, 0.9f, &held); printf("  (spun at 20 rad/s: put right %d times, %.2f s of 1 far round; pushed aside by 50 degrees: %d)\n", spun, away, held);
+        Check(3170, spun > 0 && away < 0.7f && !held, "what the friend holds is turned round and round by something here: put right each time; only pushed aside: left to the pull");
+    }
     LooseChecks();
     FallenChecks();
     ChoiceChecks();

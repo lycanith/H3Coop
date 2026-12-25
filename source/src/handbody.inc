@@ -9,6 +9,8 @@ struct HandBody : SolidBox {
     bool away = true;         // switched off altogether
     bool hop = false;         // it jumped there (HopStep): not solid for a moment
     double busyAt = -1e9;     // it held something then
+    double leftAt = 0;        // it was on a part of what you hold: until it's out of there
+    bool waited = false;      // for the log
     float glue = 0;
     Pose last = {};
 };
@@ -211,6 +213,16 @@ static void HeldMeetsEnd(HeldMeet& m) {
     for (GcHandle g : m.shapes) MeetsBits(il2cpp_gchandle_get_target(g), 1u << kDogHands, false), il2cpp_gchandle_free(g);
     m = HeldMeet();
 }
+static bool InWhatYouHold(Vec3 p, float by) {
+    for (auto& m : g_heldMeets) for (GcHandle g : m.shapes) {
+        Il2CppObject* s = il2cpp_gchandle_get_target(g);
+        if (!UAlive(s) || !BL.mClosest) continue;
+        void* a[1] = {&p};
+        Il2CppObject* r = SafeInvoke(BL.mClosest, s, a, "is their hand out of it");
+        if (r && Dist2(*(Vec3*)((char*)r + 0x10), p) < by * by) return true;
+    }
+    return false;
+}
 static void HeldMeets(double now) {
     static double at = 0;
     if (!HB.meets || !HB.meetsTried || now - at < 0.1) return;
@@ -260,7 +272,7 @@ static void MeetsFrame(double now) {
         Il2CppObject *ih = HandOf(g_netPlayer, h), *hc = UAlive(ih) ? RefAt(ih, NU.offHandCol) : nullptr;
         for (int f = 0; f < 2; f++) {
             Il2CppObject* c = UAlive(hc) ? RefAt(hc, f ? HB.offFinger : HB.offPalm) : nullptr;
-            if (UAlive(c) && !(mine[h * 2 + f] == c) && MeetsSet(c, kMeetsTheirs | 1u << kDogHands | 1u << kHitLayer)) mine[h * 2 + f] = c;
+            if (UAlive(c) && !(mine[h * 2 + f] == c) && MeetsSet(c, kMeetsTheirs | 1u << kDogHands | 1u << kHitLayer | 1u << kFleshLayer)) mine[h * 2 + f] = c;
         }
     }
     static const bool off = TEST_SWITCH("BODYSOSIG_OFF");
@@ -283,7 +295,7 @@ static void MeetsFrame(double now) {
 // ==== the bodies ====
 
 static void ForgetIn(Il2CppObject* o, Il2CppClass* C, const char* cls, const char* field) {
-    const uint32_t ours = 1u << kMyBodyLayer | 1u << kDogHands | 1u << kDogSolid | 1u << kDogLayer | 1u << kHitLayer;
+    const uint32_t ours = 1u << kMyBodyLayer | 1u << kDogHands | 1u << kDogSolid | 1u << kDogLayer | 1u << kHitLayer | 1u << kFleshLayer;
     const size_t off = C && field && UAlive(o) ? FieldOff(C, field) : 0;
     uint32_t* v = off ? (uint32_t*)((char*)o + off) : nullptr;
     if (!v || !(*v & ours)) return;
@@ -350,7 +362,7 @@ static void MoverPasses(double now) {  // a player that woke up before the layer
     Il2CppObject *who = RefAt(g_netPlayer, HB.offChar), *motor = UAlive(who) ? RefAt(who, HB.offMotor) : nullptr;
     if (!UAlive(motor) || !HB.offMeets) return;
     uint32_t& meets = *(uint32_t*)((char*)motor + HB.offMeets);
-    const uint32_t ours = 1u << kMyBodyLayer | 1u << kDogHands | 1u << kDogSolid | 1u << kDogLayer | 1u << kHitLayer;
+    const uint32_t ours = 1u << kMyBodyLayer | 1u << kDogHands | 1u << kDogSolid | 1u << kDogLayer | 1u << kHitLayer | 1u << kFleshLayer;
     if (meets & ours) LOG("your way of moving still met the layers of your friend's body: it doesn't any more (0.46)");
     meets &= ~ours;
 }
@@ -454,6 +466,14 @@ static void TheirHandsFrame(double now) {
     for (int h = 0; h < 2; h++) {
         HandBody& b = g_handBody[h];
         if (HandBusy(h) || PartHandOn(h) || b.hop || !(g_remote.flags >> (4 + h) & 1)) b.busyAt = now, b.hop = false;
+        // Solid again while it's still in the gun it let go of, it would throw the gun out of your grip (4 of 0.56)
+        if (PartHandOn(h) || HandBusy(h)) b.leftAt = now;  // or on a magazine it just let go of there
+        else if (b.leftAt > 0 && now - b.busyAt <= 0.3 && now - b.leftAt < 4 && !TEST_SWITCH("HANDCLEAR_OFF")) {
+            const Pose hp = PoseMul(g_smooth[1 + h], HB.rel[h]);
+            static int logs = 0;
+            if (now - b.busyAt > 0.2 && InWhatYouHold({hp.px, hp.py + GhostLift(), hp.pz}, 0.06f)) b.busyAt = now - 0.1, b.waited = true;
+            else if (b.waited && now - b.busyAt > 0.2 && LogMore(logs, 20)) b.waited = false, LOG("your friend's %s hand was still in what you hold after letting go: solid again only now, %.2f s later (133)", h ? "right" : "left", now - b.leftAt);
+        } else b.leftAt = 0;
         const bool on = now - b.busyAt > 0.3;
         if (on == b.on) continue;
         if (!on) { HandStop(b, false); continue; }

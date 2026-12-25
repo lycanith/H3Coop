@@ -616,7 +616,7 @@ int main(int argc, char** argv) {
     idle.head = idle.left = idle.right = {0, 1, 0, 0, 0, 0, 1};
     auto VelOf = [](Enemy* e, int i) -> Vec3& { static Vec3 none; return e ? FLD(e->links[i], 0x70, Vec3) : none; };
     double punchAt = 0; bool bulletHit = false;
-    double start = part.compare(0, 5, "crowd") == 0 ? CrStart(host) : NowSec(); std::vector<bool> done(200);
+    double start = part.compare(0, 5, "crowd") == 0 ? CrStart(host) : NowSec(); std::vector<bool> done(3000);  // at(2860): 200 were too few, it wrote past them
     auto at = [&](int i, double t) { if (done[i] || NowSec() - start < t) return false; done[i] = true; return true; };
     while (NowSec() - start < secs) {
         GameTick(); MoveEnemies(); FlyWeenies();
@@ -1401,7 +1401,8 @@ int main(int argc, char** argv) {
             if (at(27, 7.6)) Check(FLD(g_door, OFF_DOOR_OPEN, bool), "host: the door it opened stays open, though the friend's game shut it by itself");
             if (at(24, 8.1)) Check(LasAt(0, 0) >= 0.75f && LasAt(0, 0) <= 0.95f && LasAt(1, 0) < 0.4f && LasAt(1, 1) < 0.4f, "host: its wandering lasers count; those only the friend's game runs are the friend's");
             if (at(21, 8.0)) { Check(FLD(g_sec, OFF_SEC_ACTIVE, bool) && FLD(g_sec, OFF_SEC_WHERE + 4, float) == 4.5f && g_alerts == 1, "host: the friend tripped a laser: the alarm goes off here too, once"); Check(g_breaks == 1, "host: what the friend broke is broken here"); Check(FLD(g_extr, OFF_EXTR_CAN, bool) && FLD(g_sec, OFF_SEC_DISP, bool), "host: its own reinforcements stay on"); FLD(g_sec, OFF_SEC_ACTIVE, bool) = false; }
-            if (at(25, 5.5)) { Enemy* f = enemyAt(-6, 2); for (int i = 0; i < 4; i++) f->links[i]->pos = {-6 + 0.3f * i, 0.1f, 3}; }  // the one the friend killed falls over
+            if (at(120, 5.9)) { Enemy* f = enemyAt(-6, 2); float far = 0; for (int i = 0; i < 4; i++) far = fmaxf(far, sqrtf(Dist2(f->links[i]->pos, {-6 + 0.3f * i, 0.1f, 2.6f}))); printf("  (the one the friend killed lies %.2f m from where it fell in their game)\n", far); Check(f->body->dead && far < 0.1f, "3163: host: one the friend killed falls here as it did there (155)"); }
+            if (at(25, 7.0)) { Enemy* f = enemyAt(-6, 2); for (int i = 0; i < 4; i++) f->links[i]->pos = {-6 + 0.3f * i, 0.1f, 3}; }  // ...and is moved here once nobody is at it
             if (at(2, 5.0)) AddEnemy(Prof("SProfile_Boss"), {20, 0, 20}, 1);       // reinforcements, only here
             if (at(8, 10.0)) { AddEnemy(Prof("SProfile_Boss"), {25, 0, -20}, 0); FLD(enemyAt(10, 3)->brain, OFF_BRAIN_THREAT, uint64_t) = g_ent; FLD(enemyAt(10, 3)->brain, OFF_BRAIN_THREAT + 0x18, bool) = true; for (auto& e : g_fe) FLD(e.nav, OFF_NAV_YAW, float) = 90; }
             if (at(9, 12.3)) { Il2CppObject* x = nullptr; void* a[1] = {enemyAt(25, -20)->sosig}; f_invoke(S.mDestroySosig, g_mgr, a, &x); }
@@ -1457,6 +1458,7 @@ int main(int argc, char** argv) {
             if (at(21, 6.8)) { Check(FLD(g_door, OFF_DOOR_OPEN, bool) && FLD(FLD(g_door, OFF_DOOR_COIN, FObj*), OFF_COIN_UNL, bool), "friend: the door the host paid for and opened is open here"); Check(!FLD(g_extr, OFF_EXTR_CAN, bool) && !FLD(g_sec, OFF_SEC_DISP, bool), "friend: no reinforcements of its own in the host's level"); }
             if (at(23, 7.2)) Check(LasAt(0, 0) > 0.73f && LasAt(0, 1) > 0.73f && LasAt(0, 0) < 0.97f && LasAt(0, 1) < 0.97f && LasAt(1, 0) < 0.4f, "friend: the wandering lasers are where the host's are");
             if (at(22, 9.5)) Check(!FLD(g_sec, OFF_SEC_ACTIVE, bool) && g_alerts == 0 && g_breaks == 0, "friend: the alarm ended with the host's; nothing came back as an echo");
+            if (at(121, 4.2)) { Enemy* f = enemyAt(-6, 2); for (int i = 0; i < 4; i++) f->links[i]->pos = {-6 + 0.3f * i, 0.1f, 2.6f}; }  // the one you killed falls over
             if (at(25, 8.8)) { Enemy* f = enemyAt(-6, 2); bool ok = f && f->body->dead; for (int i = 0; i < 4 && ok; i++) ok = fabsf(f->links[i]->pos.x - (-6 + 0.3f * i)) < 0.06f && fabsf(f->links[i]->pos.y - 0.1f) < 0.06f && fabsf(f->links[i]->pos.z - 3) < 0.06f; Check(ok, "friend: a dead enemy lies as it does in the host's game"); }
             if (at(1, 5.0)) AddEnemy(Prof("SProfile_Scout"), {30, 0, 30}, 1);      // only here
             if (enemyAt(5, 0) && FLD(enemyAt(5, 0)->body, 0x110, float) > 0 && !g_bledHere) {  // 60: ours bleeds as the game does

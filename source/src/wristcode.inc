@@ -5,7 +5,7 @@ struct WristColor { float r, g, b, a; };
 static struct {
     bool tried = false, ok = false;
     Il2CppObject *type = nullptr, *textType = nullptr;
-    size_t offLabel = 0, offOpen = 0, offChars = 0, offLines = 0;
+    size_t offLabel = 0, offOpen = 0, offHand = 0, offChars = 0, offLines = 0;
     const MethodInfo *getText = nullptr, *setText = nullptr, *wrap = nullptr, *setWrap = nullptr, *over = nullptr, *setOver = nullptr, *autoSize = nullptr,
                      *setAuto = nullptr, *color = nullptr, *setColor = nullptr;
     const MethodInfo *info = nullptr, *bounds = nullptr, *font = nullptr, *inScene = nullptr, *renderer = nullptr, *cull = nullptr;  // for the log only
@@ -21,7 +21,7 @@ static bool WristCodeReady() {
     Il2CppClass* Tmp = FindClass("TMPro", "TMP_Text");
     Il2CppClass* Info = FindClass("TMPro", "TMP_TextInfo");
     WRC.type = TypeObj(K), WRC.textType = TypeObj(Tmp);
-    if (K) WRC.offLabel = FieldOff(K, "_versionLabel"), WRC.offOpen = FieldOff(K, "open");
+    if (K) WRC.offLabel = FieldOff(K, "_versionLabel"), WRC.offOpen = FieldOff(K, "open"), WRC.offHand = FieldOff(K, "menuHand");
     WRC.getText = FindMethod(Tmp, "get_text", 0), WRC.setText = FindMethod(Tmp, "set_text", 1);
     WRC.wrap = FindMethod(Tmp, "get_textWrappingMode", 0), WRC.setWrap = FindMethod(Tmp, "set_textWrappingMode", 1);
     WRC.over = FindMethod(Tmp, "get_overflowMode", 0), WRC.setOver = FindMethod(Tmp, "set_overflowMode", 1);
@@ -186,6 +186,8 @@ static void WristCodeFrame(bool menu, uint32_t scene, double now) {
     if (M_.role == MEET_NOBODY) return WristPutBack();
     bool open = *(bool*)((char*)(Il2CppObject*)g_wrc.menu + WRC.offOpen), opened = open && !g_wrc.open;
     g_wrc.open = open;
+    static int hand = -1, handLogs = 0;  // only that palm gets the game's own word about pushing things: 120
+    if (const int is = WRC.offHand ? *(int*)((char*)(Il2CppObject*)g_wrc.menu + WRC.offHand) : hand; is != hand && LogMore(handLogs, 10)) hand = is, LOG("your wrist menu is on your %s hand (120)", is ? "right" : "left");
     if (opened) g_wrc.since = now;
     if (!open || (!opened && now - g_wrc.look < 0.3)) return;
     g_wrc.look = now;

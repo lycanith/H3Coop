@@ -76,7 +76,7 @@ static void PvpTest(const std::function<void(bool, const char*)>& check) {
     auto say = [&](std::initializer_list<int> b) { Wr w; for (int x : b) w.u8((uint8_t)x); OnPvpMsg(w.s); };
     auto shapes = [&]() { int n = 0; for (auto& s : PF.shape) n += UAlive(s) && ((FObj*)(Il2CppObject*)s)->active; return n; };
     auto near = [](Vec3 a, Vec3 b, float d) { return Len2(Minus(a, b)) < d * d; };
-    const uint32_t bit = 1u << kHitLayer;
+    const uint32_t bit = 1u << kHitLayer | 1u << kFleshLayer;
     { int c = 0, n = 0; for (int i = 0; i < 9; i++) n += LogMore(c, 3); int old = 7000 << 16 | 3; const bool again = LogMore(old, 3), still = LogMore(old, 3) && LogMore(old, 3) && !LogMore(old, 3); check(n == 3 && again && still, "2763: a line that may be written three times is, and three times again later (LOGMORE_OFF)"); }
     // ==== the switch ====
     PV.touch = false;
@@ -200,6 +200,31 @@ static void PvpTest(const std::function<void(bool, const char*)>& check) {
       } else check(false, "2757: the hand isn't there");
       const int buzzWas = g_pvf.buzz; g_touch[1] = TouchHold(); say({78, 3, 1, 1}); say({78, 3, 9, 1}); say({78, 3}); check(g_pvf.buzz == buzzWas + 1, "2761: they hold on to you: you feel it; nonsense: nothing"); rb->go = compWas;
       net(); il2cpp_runtime_invoke = inv; G = gWas; NU = nuWas; IT = itWas; PT = ptWas; TCH = tchWas; g_touch[0] = g_touch[1] = TouchHold(); PV.touch = false; PvpSet(true); frame(2); net(); }
+    // ==== their body has weight (realbody.inc, 133): shapes on the bones, a VirtualRigidbody on each, and the game's own cuts ====
+    if (FleshOn()) { auto flWas = FL; auto blWas = BL; auto hbWas = HB; auto parWas = g_mSetParent; auto scWas = U.mSetLocalScale; auto inv = il2cpp_runtime_invoke; const bool physWas = g_dog.physics, shapesWas = g_dog.shapes; auto trT = H.transformType; g_net.clear(); g_pvf.blows.clear();
+      static FObj *rb[4], *bgo[4]; static int ended; ended = 0; static decltype(inv) before; before = inv; static FClass kBladeC{"MeleeBlade"};
+      for (int i = 0; i < 4; i++) { bgo[i] = New(&kGO, "bone"); rb[i] = New(&kObj, "bonebody"); rb[i]->go = bgo[i]; bone[i]->pos = {200, 0.3f + 0.4f * i, 80}; if (i < 3) g_dog.boneRb[i] = (Il2CppObject*)rb[i]; else g_dog.rbHead = (Il2CppObject*)rb[i]; }
+      FL = decltype(flWas)(); FL.tried = FL.ok = true; FL.vrbType = (Il2CppObject*)&kVrb; FL.offLocal = 0x58, FL.offMass = 0x20; BL.tried = BL.ok = true; BL.type = (Il2CppObject*)&kBladeC; BL.offCutting = 0x60, BL.offBody = 0x20; BL.mEnd = MI(2671); HB.mAdd = MI(2672);
+      static std::map<void*, uint32_t> meets; meets.clear(); HB.meets = +[](void* native, uint32_t* to) { meets[native] = *to; }; HB.meetsAsk = +[](void* native, uint32_t* is) { *is = meets[native]; };
+      g_mSetParent = MI(+[](Il2CppObject*, Il2CppObject*, bool, const MethodInfo*) {}); U.mSetLocalScale = MI(+[](Il2CppObject*, Vec3, const MethodInfo*) {}); H.transformType = (Il2CppObject*)&kGO;
+      static FObj* endedCut; endedCut = nullptr; static FObj* blade; blade = nullptr;
+      il2cpp_runtime_invoke = [](const MethodInfo* m, void* s, void** a, Il2CppObject** e) -> Il2CppObject* {
+          if (m == HB.mAdd) { *e = nullptr; FObj* v = New(&kVrb, "flesh"); v->go = (FObj*)s; ((FObj*)s)->comps.push_back(v); return (Il2CppObject*)v; }
+          if (m == BL.mEnd) { *e = nullptr; ended++, endedCut = (FObj*)a[0]; FLD((FObj*)s, 0x60, char*) = MkList({}); return nullptr; } return before(m, s, a, e); };
+      PvpUnmake(); PF.makeAt = 0; g_dog.physics = g_dog.shapes = true; stand(); frame(2);
+      bool vrbs = PF.real; for (int i = 0; i < 4 && vrbs; i++) { FObj* v = (FObj*)(Il2CppObject*)PF.flesh[i]; vrbs = v && v->go == bgo[i] && FLD(v, 0x58, FObj*) == rb[i] && FLD(v, 0x20, float) == 20; }
+      check(vrbs, "3113: each part of your friend's body has the weight of its bone, as a Sosig's has: a blade can go in, a club is stopped (REALBODY_OFF)");
+      FObj* mw = nullptr; for (FObj* c : st->go->comps) if (c->k == &kMeleeC) mw = c; blade = *(FObj**)(*(char**)(FLD(mw, 0x28, char*) + 0x10) + 0x20); blade->k = &kBladeC; blade->go = st->go; FLD(blade, 0x60, char*) = MkList({}); st->go->comps.push_back(blade);
+      FObj* shape = New(&kCap, "edge"); shape->go = st->go; *(void**)((char*)shape + U.cachedPtrOffset) = shape; st->go->comps.push_back(shape);
+      g_net.push_back({}); NetItem& i3 = g_net.back(); i3.id = 0x503, i3.key = (Il2CppObject*)VrbOf(st), i3.mine = true, i3.heldLocal = true, i3.heldHand = 1; const uint32_t flesh = 1u << kFleshLayer; auto cut = [&](FObj* in) { FObj* c = New(&kObj, "cut"); FLD(c, 0x20, FObj*) = in; FLD(blade, 0x60, char*) = MkList(in ? std::vector<FObj*>{c} : std::vector<FObj*>{}); return c; };
+      swing({200, 0.3f, 80}, {0, 0, 0}, 30); const bool inside = meets[shape] & flesh; swing({200, 0.3f, 79}, {0, 0, 0}, 60); check(!inside && (meets[shape] & flesh), "3114: what you hold is stopped by their body once it's clear of it, never thrown out of it");
+      g_pvf.blows.clear(); swing({200, 0.3f, 79.4f}, {0, 0, 4}, 9); cut((FObj*)(Il2CppObject*)PF.flesh[0]); st->go->pos.z = 79.86f; walk(0, 60); const size_t in1 = g_pvf.blows.size(); float worth = 0; if (in1) memcpy(&worth, g_pvf.blows[0].data(), 4); check(in1 == 1 && worth > 30, "3115: a blade the game lets into them: one blow, for as long as it sticks in there");
+      FObj* had = cut((FObj*)(Il2CppObject*)PF.flesh[0]); g_dog.visible = false; { FleshGone(); } check(ended == 1 && endedCut == had, "3116: before their body is hidden or jumps, a blade in it is let go of: nothing is flung"); g_dog.visible = true; frame(2); cut(nullptr);
+      FObj* other = New(&kVrb, "a Sosig's"); cut(other); swing({205, 0, 79}, {0, 0, 0}, 40); FleshGone(); check(ended == 1, "3117: ...one in a Sosig stays"); cut(nullptr); check(g_metSaid.n >= 1 && g_metSaid.cut && g_metSaid.speed > 3, "3204: the log says of it: it came fast and went in"); swing({200, 0.3f, 79}, {0, 0, 0}, 40);
+      g_pvf.blows.clear(); swing({200, 0.3f, 79.45f}, {0, 0, 4}, 9); st->go->pos.z = 79.83f; walk(0, 40); float flat = 0; const size_t on1 = g_pvf.blows.size(); if (on1) memcpy(&flat, g_pvf.blows[0].data(), 4); printf("  (went in: %.0f, laid flat: %zu of %.0f)\n", worth, on1, flat); check(on1 == 1 && flat > 0 && flat <= worth, "3118: an edge that hits them and doesn't go in: a blow like a club's");
+      i3.heldLocal = false; { const int n0 = g_metSaid.n; swing({205, 0, 79}, {0, 0, 0}, 330); check(g_metSaid.n == n0 + 1 && !g_metSaid.cut && g_metSaid.speed > 3, "3205: ...and of the flat one, once: it stayed out"); } check(!(meets[shape] & flesh) && g_fleshMeets.empty(), "3119: let go of: three seconds later it's like anything that lies about");
+      st->go->comps.pop_back(); g_net.clear(); g_dog.physics = physWas, g_dog.shapes = shapesWas; PvpUnmake(); PF.makeAt = 0; for (auto& b : g_dog.boneRb) b = nullptr; g_dog.rbHead = nullptr;
+      il2cpp_runtime_invoke = inv; FL = flWas; BL = blWas; HB = hbWas; g_mSetParent = parWas; U.mSetLocalScale = scWas; H.transformType = trT; g_pvf.blows.clear(); frame(3); net(); }
     // ==== off again ====
     g_pvf.shots.clear(), g_pvf.blows.clear(); PvpSet(false); check(!raw(0.01f, 300, 3, 1, 0) && !rawBlow(20, 5, 0, 0), "2532: you switch it off: nothing of theirs hurts you from that moment, whatever their game sends");
     frame(2); check(!shapes() && !(FLD(mgr, PVO_MASK, uint32_t) & bit), "2533: ...and bullets don't see them any more"); PvpSet(true); frame(2); const bool again = shapes() == 6;

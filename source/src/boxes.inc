@@ -24,6 +24,11 @@ static ItemBox* ItemBoxById(uint32_t id) {
         if (x.item == id && x.isBox) return &x;
     return nullptr;
 }
+static ShopBox* ItemBoxShop(uint32_t id, bool* mine) {  // stores.inc: a friend pulls the tag of one you hold
+    ItemBox* x = ItemBoxes() ? ItemBoxById(id) : nullptr;
+    *mine = x && x->mine;
+    return x ? &x->b : nullptr;
+}
 // The copy's own flags back, its tag in again (unless it's one whose tag always hangs out)
 static void ItemBoxRest(ItemBox& x) {
     TearSound(x.b, false);
@@ -120,7 +125,8 @@ static void ItemBoxesFrame(Il2CppObject* player, double now) {
         int tagHand = TagHand(player, box);
         if (!n.mine) {
             if (tagHand >= 0 && !KeptByPeer(n)) take.push_back(n.id);  // a bought one that lies there: its tag always hangs out
-            else if (tagHand >= 0 && NA.mForceDrop) SafeInvoke(NA.mForceDrop, RefAt(box, SH.offTagInter), nullptr, "letting go of a box's tag");
+            else if (tagHand >= 0) TagPullBegin(x->b, box, tagHand, now);  // they hold it: you pull its tag all the same
+            if (KeptByPeer(n)) TagPullFrame(x->b, box, now);
             if (PeerLive() && GroupSession()) ItemBoxShow(*x, box, now, dt);
             else ItemBoxRest(*x);
             continue;
@@ -162,7 +168,7 @@ static void OnItemBoxMsg(uint8_t what, Rd& r) {
     if (what == SM_ITEMTAG) {
         BoxTag t;
         if (!ReadTag(r, &t) || !ItemBoxes() || (n && n->mine)) return;
-        if (x) TakeTag(x->b, t);
+        if (x) { if (!TagPullOf(x->b)) TakeTag(x->b, t); }
         else if (g_itemTags.size() < 32 || g_itemTags.count(id)) g_itemTags[id] = t;
         return;
     }

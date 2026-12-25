@@ -39,6 +39,11 @@ struct PvWeapon {
     bool saidStop = false;
     float came = 0;                     // m/s it had just before it touched
     int hand = -1;                       // the last one that held it
+    double waitAt = -1e9;                // an edge touches them and hasn't gone in: does it, in a moment?
+    float waitSpeed = 0, waitOwn = 0;
+    Vec3 waitWay = {}, waitLocal = {};   // which way it came, and where on the weapon it touched them
+    int waitPart = 0;
+    struct { bool on = false, cut = false; double at = 0, last = 0; int part = 0; float speed = 0, slow = 0, deep = 0, moved = 0; Vec3 bone = {}; } met;  // for the log: PvpMetSay
 };
 static struct {
     bool tried = false, ok = false, blows = false, layer = false;
@@ -69,6 +74,8 @@ struct PvFriend {  // with each friend
     int32_t ids[kPvParts] = {};
     Pin madeFrom;
     bool made = false, bad = false, on = false;
+    bool real = false;                               // ...on a body with weight (realbody.inc)
+    Pin flesh[4];                                    // its VirtualRigidbodies, lowest first
     float scale = 0;
     double makeAt = 0;
     // your blows at them
@@ -156,11 +163,22 @@ static void PvpResolve() {
 
 static int32_t PvId(Il2CppObject* o) { return ((int32_t (*)(Il2CppObject*, const MethodInfo*))MethodPtr(PV.mId))(o, PV.mId); }
 static void PvpUnmake() {
+    if (PF.real) FleshGone();
+    PF.real = false;
+    for (auto& f : PF.flesh) f = nullptr;
     for (int i = 0; i < kPvParts; i++) {
         if (UAlive(PF.shape[i])) ((void (*)(Il2CppObject*, const MethodInfo*))MethodPtr(H.mDestroyImmediate))(PF.shape[i], H.mDestroyImmediate);
         PF.shape[i] = nullptr, PF.tr[i] = nullptr, PF.ids[i] = 0;
     }
     PF.made = PF.on = false;
+}
+static void PvpCapsule(int i, Il2CppObject* col, float s) {
+    // a part of the drawn body is 0.15 thick, round at its ends (kPwSkin); a hand's breadth into each other, so there's no gap
+    const float h = (g_dog.halfUp > 0.01f ? g_dog.halfUp : 0.2f) * s, r = kPwSkin * s;
+    const Vec3 mid = {0, i == kPvHead ? r - h / 2 : 0, 0};
+    ((void (*)(Il2CppObject*, float, const MethodInfo*))MethodPtr(PV.mRadius))(col, r, PV.mRadius);
+    ((void (*)(Il2CppObject*, float, const MethodInfo*))MethodPtr(PV.mHeight))(col, i == kPvHead ? h + 2 * r : 2 * h + 1.2f * r, PV.mHeight);
+    ((void (*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(PV.mCenter))(col, mid, PV.mCenter);
 }
 static bool PvpMake() {  // copies of your own
     for (int i = 0; i < kPvParts; i++) {
@@ -180,13 +198,10 @@ static bool PvpMake() {  // copies of your own
         PF.tr[i] = CallObj0(U.mGoGetTransform, it);
         PF.ids[i] = PvId(col);
         if (i > kPvHead) continue;
-        // a part of the drawn body is 0.15 thick, round at its ends (kPwSkin); a hand's breadth into each other, so there's no gap
-        const float s = g_dog.scale > 0.01f ? g_dog.scale : 1.f, h = (g_dog.halfUp > 0.01f ? g_dog.halfUp : 0.2f) * s, r = kPwSkin * s;
-        const Vec3 mid = {0, i == kPvHead ? r - h / 2 : 0, 0};
-        ((void (*)(Il2CppObject*, float, const MethodInfo*))MethodPtr(PV.mRadius))(col, r, PV.mRadius);
-        ((void (*)(Il2CppObject*, float, const MethodInfo*))MethodPtr(PV.mHeight))(col, i == kPvHead ? h + 2 * r : 2 * h + 1.2f * r, PV.mHeight);
-        ((void (*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(PV.mCenter))(col, mid, PV.mCenter);
+        PvpCapsule(i, col, g_dog.scale > 0.01f ? g_dog.scale : 1.f);
     }
+    PF.real = FleshHang(PF.shape, PF.flesh);
+    for (int i = 0; i <= kPvHead && PF.real; i++) PvpCapsule(i, GetComponent(PF.shape[i], U.colliderType), 1.f);  // its bone has the scale
     return true;
 }
 static uint32_t* PvpMask() {
@@ -211,17 +226,19 @@ static void PvpShapes(bool want, bool bullets, double now) {  // bullets: do the
         PF.made = PvpMake();
         static int fails = 0;
         if (!PF.made) PvpUnmake(), PF.bad = ++fails >= 5;
-        LOG("PvP: your friend %s (17)", PF.made ? "can be hit here: their body in four parts, and both hands" : "couldn't be given hit boxes");
+        LOG("PvP: your friend %s%s (17)", PF.made ? "can be hit here: their body in four parts, and both hands" : "couldn't be given hit boxes", PF.real ? "; it has weight, as a Sosig's (133)" : "");
     }
     want = want && PF.made && PvpSeen();
     g_pvBullets |= want && bullets;
     if (want)
         for (int i = 0; i < kPvParts; i++) {
+            if (i <= kPvHead && PF.real) continue;
             if (i <= kPvHead) SetPosRot(PF.tr[i], GetPos(g_dog.skelBones[i]), GetRot(g_dog.skelBones[i]));
             else if (Il2CppObject* h = i == kPvLeft ? g_dog.left : g_dog.right; Alive(h)) SetPosRot(PF.tr[i], GetPos(h), GetRot(h));
         }
     if (want != PF.on) {
         PF.on = want;
+        if (!want && PF.real) FleshGone();
         for (auto& s : PF.shape) if (UAlive(s)) SetActive(s, want);
     }
 }
@@ -318,6 +335,11 @@ static void hk_Distribute(PvArr stream, const MethodInfo* mi) {
 
 // ==== blows, the attacker's side ====
 
+static void BuzzHand(int h, float strong, float secs) {
+    Il2CppObject* ih = PV.mBuzz && UAlive(g_netPlayer) ? HandOf(g_netPlayer, h) : nullptr;
+    void* a[2] = {&strong, &secs};
+    if (UAlive(ih)) SafeCall(PV.mBuzz, ih, a, "a buzz in your hand");
+}
 static Vec3 PvClosest(Il2CppObject* col, Vec3 p) { return ((Vec3(*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(PV.mClosest))(col, p, PV.mClosest); }
 static Vec3 PvpAxis(int part, Vec3 p) {  // the nearest place on the middle line of that part
     const float s = g_dog.scale > 0.01f ? g_dog.scale : 1.f, h = (g_dog.halfUp > 0.01f ? g_dog.halfUp : 0.2f) * s;
@@ -332,7 +354,7 @@ static bool PvpStabOnce() {
 }
 // Does this shape touch the friend's body
 static bool PvpTouch(Il2CppObject* col, int* part, Vec3* at, bool* deep, float* gap) {
-    const float s = g_dog.scale > 0.01f ? g_dog.scale : 1.f, reach = kPwSkin * s + 0.01f;
+    const float s = g_dog.scale > 0.01f ? g_dog.scale : 1.f, reach = kPwSkin * s + (PF.real ? 0.025f : 0.01f);
     float best = 1e9f;
     const Vec3 near = PvClosest(col, GetPos(g_dog.skelBones[2]));
     int which = 0;
@@ -349,13 +371,101 @@ static bool PvpTouch(Il2CppObject* col, int* part, Vec3* at, bool* deep, float* 
     *part = which, *at = p, *gap = sqrtf(d2) - reach;
     return d2 <= reach * reach;
 }
-// Their body is solid for what you swing
+// ==== what you hold meets the real body (realbody.inc) ====
+
+static void FleshMeetEnd(FleshMeet& m) {
+    if (m.on) EachFriend([&] { if (PF.real) FleshLetGo(PF.flesh, m); });
+    for (GcHandle g : m.shapes) MeetsBits(il2cpp_gchandle_get_target(g), 1u << kFleshLayer, false), il2cpp_gchandle_free(g);
+    if (m.blades) il2cpp_gchandle_free(m.blades);
+    m = FleshMeet();
+}
+static void FleshGone() {  // g_who's body jumps, is hidden or goes: nothing may hang on it
+    if (g_fleshMeets.empty() || !PF.real) return;
+    int n = 0;
+    for (auto& m : g_fleshMeets) n += FleshLetGo(PF.flesh, m);
+    if (n && LogMore(FL.logs, 20)) LOG("your friend jumped or went away with %d of your blades in them: let go of (133)", n);
+}
+static bool FleshStuck(const FleshMeet& m) {  // is it in any friend?
+    bool in = false;
+    EachFriend([&] { if (PF.real) EachCut(FleshBlades(m), [&](Il2CppObject*, Il2CppObject*, Il2CppObject* body) { in |= FleshPart(PF.flesh, body) >= 0; }); });
+    return in;
+}
+static void FleshShapes(FleshMeet& m, NetItem& n) {
+    std::vector<GcHandle> was;
+    was.swap(m.shapes);
+    Il2CppObject *group = CompoundOf(n.key), *go = KeyGo(group ? group : n.key);
+    void* arr = UAlive(go) && U.colliderType ? GetComponentsDeep(go, U.colliderType) : nullptr;
+    for (uint32_t i = 0, c = arr ? il2cpp_array_length(arr) : 0; i < c && m.shapes.size() < 60; i++) {
+        Il2CppObject* s = (Il2CppObject*)ArrayAt(arr, i);
+        if (UAlive(s) && !(MM.mTrigger && BoxedTrue(SafeInvoke(MM.mTrigger, s, nullptr, "looking at a collider")))) m.shapes.push_back(il2cpp_gchandle_new(s, false));
+    }
+    for (GcHandle g : was) {  // no longer a part of it: a magazine that dropped out
+        Il2CppObject* s = il2cpp_gchandle_get_target(g);
+        bool in = false;
+        for (GcHandle x : m.shapes) in |= il2cpp_gchandle_get_target(x) == s;
+        if (!in) MeetsBits(s, 1u << kFleshLayer, false);
+        il2cpp_gchandle_free(g);
+    }
+    if (m.blades) il2cpp_gchandle_free(m.blades);
+    void* blades = UAlive(go) ? GetComponentsDeep(go, BL.type) : nullptr;
+    m.blades = blades ? il2cpp_gchandle_new((Il2CppObject*)blades, false) : 0;
+}
+static bool FleshClear(const FleshMeet& m) {  // taken out of their hands or off their chest it may be in them: it would be thrown out
+    bool clear = true;
+    EachFriend([&] {
+        if (!PF.real || !PF.on || !PvpSeen()) return;
+        for (GcHandle g : m.shapes) {
+            Il2CppObject* s = il2cpp_gchandle_get_target(g);
+            int part;
+            Vec3 at;
+            bool deep = false;
+            float gap = 1.f;
+            if (clear && UAlive(s)) clear = !PvpTouch(s, &part, &at, &deep, &gap) && !deep;
+        }
+    });
+    return clear;
+}
+static void FleshMeetsFrame(double now) {
+    static double at = 0;
+    const bool any = FL.ok && AnyFriend([] { return PF.real && PF.on; });
+    for (int h = 0; h < 2 && any; h++) {
+        NetItem* n = InHand(h);
+        if (!n) continue;
+        FleshMeet* m = nullptr;
+        for (auto& o : g_fleshMeets) if (o.id == n->id) m = &o;
+        if (!m) g_fleshMeets.push_back({}), m = &g_fleshMeets.back(), m->id = n->id;
+        m->heldAt = now;
+    }
+    if (fabs(now - at) < 0.05) return;
+    at = now;
+    for (size_t i = 0; i < g_fleshMeets.size();) {
+        FleshMeet& m = g_fleshMeets[i];
+        NetItem* n = NetById(m.id);
+        if (m.on && FleshStuck(m)) m.heldAt = now;  // thrown, and in there
+        if (!any || !n || !n->mine || n->lookalike || !UAlive(n->key) || now - m.heldAt > 3.0 || PuppetOnGun(m.id)) {
+            FleshMeetEnd(m);
+            g_fleshMeets.erase(g_fleshMeets.begin() + (long)i);
+            continue;
+        }
+        i++;
+        if (m.on && now - m.at < 0.5) continue;
+        FleshShapes(m, *n), m.at = now;
+        if (!m.on && !FleshClear(m)) continue;
+        int told = 0;
+        for (GcHandle g : m.shapes) told += MeetsBits(il2cpp_gchandle_get_target(g), 1u << kFleshLayer, true);
+        static int logs = 0;
+        if (!m.on && LogMore(logs, 20)) LOG("your friends' bodies stop your %s as a Sosig's would: %d shape(s), %d blade(s) (133)", NN(*n), told, FleshBlades(m) ? (int)il2cpp_array_length(FleshBlades(m)) : 0);
+        m.on = true;
+    }
+}
+
+// Without a real body
 static bool PvpBodySolid() {
     static const bool off = TEST_SWITCH("PVPSOLID_OFF");
     return !off;
 }
 static void PvpMeet(PvWeapon& w, NetItem& n, bool solid, double now) {
-    if (!PvpBodySolid() || (w.solid == (int)solid && (!solid || now - w.toldAt < 1.0))) return;  // again now and then: parts come and go
+    if (PF.real || !PvpBodySolid() || (w.solid == (int)solid && (!solid || now - w.toldAt < 1.0))) return;  // again now and then: parts come and go
     if (w.solid < 0 && !solid) return;
     w.solid = solid, w.toldAt = now;
     void* arr = GetComponentsDeep(KeyGo(n.key), U.colliderType);
@@ -373,7 +483,7 @@ static Vec3 PvpSlowed(Vec3 v, Vec3 body, Vec3 way, float dt) {
     return {body.x + way.x * along * a + side.x * s, body.y + way.y * along * a + side.y * s, body.z + way.z * along * a + side.z * s};
 }
 static void PvpDrag(NetItem& n, Vec3 body, Vec3 way, float dt) {
-    Il2CppObject* rb = PvpBodySolid() ? VrbBody(n.key) : nullptr;
+    Il2CppObject* rb = PvpBodySolid() && !PF.real ? VrbBody(n.key) : nullptr;
     if (!UAlive(rb) || !H.mRbGetLin || !H.mRbLinVel) return;
     RbSetVec(H.mRbLinVel, rb, PvpSlowed(RbVec(H.mRbGetLin, rb), body, way, dt));
 }
@@ -401,6 +511,21 @@ static void PvpDraw(PvWeapon& w, const Pose& is, const Pose& was, const Vec3* bo
     static int logs = 0;
     if (LogMore(logs, 60)) LOG("PvP: you cut on through your friend, part %d, %.1f m/s, worth %.0f (17)", w.part, speed, amount);
 }
+// Does it stop at them, as at a Sosig?
+static struct { int n = 0; bool cut = false; float speed = 0; } g_metSaid;  // the tests look at the last one
+static void PvpMetSay(PvWeapon& w, NetItem& n, bool on, bool cut, int part, float speed, float deep, const Vec3* bones, double now) {
+    auto& m = w.met;
+    if (on) {
+        if (!m.on) m = {}, m.on = true, m.at = now, m.part = part, m.speed = fmaxf(w.came, speed), m.slow = 1e9f, m.bone = bones[part];
+        if (now - m.at < 0.15) m.speed = now - m.at < 0.02 ? fmaxf(m.speed, speed) : m.speed, m.slow = fminf(m.slow, speed);
+        m.last = now, m.cut |= cut, m.deep = fmaxf(m.deep, deep), m.moved = fmaxf(m.moved, sqrtf(Len2(Minus(bones[m.part], m.bone))));
+    } else if (m.on && now - m.last > 0.1) {
+        static int logs = 0;
+        m.on = false, g_metSaid.n++, g_metSaid.cut = m.cut, g_metSaid.speed = m.speed;
+        if (m.speed >= 1 && LogMore(logs, 60)) LOG("your %s met your friend, part %d, at %.1f m/s: %s, %.0f mm deep at most, slowed to %.1f m/s, the part moved %.0f mm, %.2f s in all; their body %s (133)", NN(n), m.part, m.speed,
+            m.cut ? "it went in" : "it stayed out", m.deep * 1000, m.slow, m.moved * 1000, m.last - m.at, PF.real ? "has weight" : "has no weight");
+    }
+}
 static void PvpWeaponFrame(PvWeapon& w, NetItem& n, double now, float dt) {
     Il2CppObject* tr = KeyTransform(n.key);
     if (!UAlive(tr)) return void(w.have = false);
@@ -415,7 +540,7 @@ static void PvpWeaponFrame(PvWeapon& w, NetItem& n, double now, float dt) {
     memcpy(w.bones, bones, sizeof(bones));
     float far = 1e9f;
     for (auto& b : bones) far = fminf(far, Len2(Minus({is.px, is.py, is.pz}, b)));
-    if (far > 2.2f * 2.2f) return void((w.in = w.laid = false, w.came = 0));
+    if (far > 2.2f * 2.2f) return void((PvpMetSay(w, n, false, false, 0, 0, 0, bones, now), w.in = w.laid = false, w.came = 0));
     if (!had) {  // a stutter: how fast it went can't be told, but it doesn't come out by that
         if (!PvpStabOnce()) w.in = false;
         else w.touchAt = now;
@@ -425,18 +550,32 @@ static void PvpWeaponFrame(PvWeapon& w, NetItem& n, double now, float dt) {
     bool touches = false, blade = false, deep = false;
     int part = 0, looked = 0;
     Vec3 at = {}, v = {};
-    float fastest = 0, own = 0, coming = 0;
+    float fastest = 0, own = 0, coming = 0, inside = 0;
     bool sharp = false;                 // has it an edge at all?
-    Il2CppObject* hold = nullptr;
+    int cutIn = -1;                     // the part the game says a blade of it is in
+    Vec3 cutAt = {};
+    Il2CppObject *hold = nullptr, *any = nullptr;
     for (uint32_t i = 0, c = arr ? il2cpp_array_length(arr) : 0; i < c && i < 4; i++) {
         Il2CppObject *mw = (Il2CppObject*)ArrayAt(arr, i), *sh = UAlive(mw) ? RefAt(mw, PV.weaponHold) : nullptr, *def = UAlive(sh) ? RefAt(sh, PV.holdDef) : nullptr;
         if (!UAlive(mw)) continue;
+        if (!any) any = sh;
         for (int edge = 1; edge >= 0; edge--) {
             Il2CppObject* list = RefAt(mw, edge ? PV.blades : PV.blunts);
             const int32_t many = list ? *(int32_t*)((char*)list + 0x18) : 0;   // a List: _items 0x10, _size 0x18
             void* items = list ? *(void**)((char*)list + 0x10) : nullptr;
             for (int32_t k = 0; items && k < many && k < 8; k++) {
                 Il2CppObject* one = (Il2CppObject*)ArrayAt(items, (uint32_t)k);
+                if (edge && PF.real && UAlive(one)) {
+                    int cuts = 0;
+                    Il2CppObject* cl = RefAt(one, BL.offCutting);
+                    ListAt(cl, 0, &cuts);
+                    for (int j = 0; j < cuts && j < 8 && cutIn < 0; j++)
+                        if (Il2CppObject* cut = ListAt(cl, j, &cuts); cut && (cutIn = FleshPart(PF.flesh, RefAt(cut, BL.offBody))) >= 0) {
+                            const Vec3 from = GetPos(CallObj0(H.mCompTransform, one)), mid = PvpAxis(cutIn, from);
+                            cutAt = VAdd(mid, VNorm(Minus(from, mid)), kPwSkin * (g_dog.scale > 0.01f ? g_dog.scale : 1.f));
+                            hold = sh, own = UAlive(def) ? *(float*)((char*)def + PV.defDamage) : 10.f;
+                        }
+                }
                 void* cols = UAlive(one) ? (void*)RefAt(one, edge ? PV.bladeCols : PV.bluntCols) : nullptr;
                 for (uint32_t q = 0, m = cols ? il2cpp_array_length(cols) : 0; q < m && looked < 24; q++) {
                     Il2CppObject* col = (Il2CppObject*)ArrayAt(cols, q);
@@ -448,6 +587,7 @@ static void PvpWeaponFrame(PvWeapon& w, NetItem& n, double now, float dt) {
                     const bool hit = PvpTouch(col, &on, &p, &deep, &gap);
                     if (!hit && gap > 0.6f) continue;
                     touches |= hit;
+                    if (hit) inside = fmaxf(inside, -gap);
                     const Vec3 then = OutOfPose(was, InPose(is, p)), move = Minus(p, then), body = Minus(bones[on], wasBones[on]);
                     const Vec3 rel = {(move.x - body.x) / dt, (move.y - body.y) / dt, (move.z - body.z) / dt};
                     const float speed = sqrtf(Len2(rel));
@@ -456,6 +596,29 @@ static void PvpWeaponFrame(PvWeapon& w, NetItem& n, double now, float dt) {
                     fastest = speed, v = rel, part = on, at = p, blade = edge != 0, hold = sh;
                     own = UAlive(def) ? *(float*)((char*)def + PV.defDamage) : 10.f;
                 }
+            }
+        }
+    }
+    PvpMetSay(w, n, touches || deep, cutIn >= 0, part, fastest, deep ? kPwSkin : inside, bones, now);
+    if (PF.real) {  // the game has decided: is it in, or only against them?
+        const float before = fmaxf(w.came, fmaxf(coming, fastest));
+        if (cutIn >= 0) {
+            const Vec3 then = OutOfPose(was, InPose(is, cutAt)), m = Minus(cutAt, then), b = Minus(bones[cutIn], wasBones[cutIn]);
+            const float speed = fmaxf(kPvStab, fmaxf(before, now - w.waitAt < 0.2 ? w.waitSpeed : 0));
+            Vec3 way = {(m.x - b.x) / dt, (m.y - b.y) / dt, (m.z - b.z) / dt};
+            if (Len2(way) < 0.01f) way = Minus(PvpAxis(cutIn, cutAt), cutAt);
+            way = VNorm(way);
+            touches = deep = blade = true, part = cutIn, at = cutAt, w.waitAt = -1e9;
+            if (!w.in) fastest = speed, v = {way.x * speed, way.y * speed, way.z * speed};
+        } else if (!w.in) {  // an edge that hasn't gone in: in a moment it has, or it was the flat of it (stopped by them, it hardly moves then)
+            const double since = now - w.waitAt;
+            if (touches && blade && since > 0.2)
+                w.waitAt = now, w.waitSpeed = before, w.waitOwn = own, w.waitWay = VNorm(v), w.waitLocal = InPose(is, at), w.waitPart = part;
+            else if (since < 0.2) w.waitSpeed = fmaxf(w.waitSpeed, coming);
+            if (now - w.waitAt < 0.05) return void((w.touchAt = now, w.came = before));
+            if (since < 0.2) {
+                touches = true, blade = false, part = w.waitPart, at = OutOfPose(is, w.waitLocal), own = w.waitOwn, hold = any, fastest = w.waitSpeed;
+                v = {w.waitWay.x * fastest, w.waitWay.y * fastest, w.waitWay.z * fastest}, w.waitAt = now - 0.2;
             }
         }
     }
@@ -469,7 +632,7 @@ static void PvpWeaponFrame(PvWeapon& w, NetItem& n, double now, float dt) {
     }
     w.came = touches ? 0 : coming;
     if (!touches) w.laid = false;
-    else if (!w.in && blade && n.heldLocal && fastest < kPvStab && PvpCuts() && PvpBodySolid()) {
+    else if (!w.in && !PF.real && blade && n.heldLocal && fastest < kPvStab && PvpCuts() && PvpBodySolid()) {
         if (!w.laid) {
             const Vec3 b = PvpAxis(part, at);
             w.laid = w.edge = true, w.part = part, w.local = InPose(is, at), w.way = VNorm(Minus(b, at)), w.drawn = 0, w.own = PvpEdge(fminf(own, 100.f), part);
@@ -489,7 +652,7 @@ static void PvpWeaponFrame(PvWeapon& w, NetItem& n, double now, float dt) {
     if (!w.in && fastest < least && !w.saidStop) {
         static int logs = 0;
         w.saidStop = true;
-        if (LogMore(logs, 60)) LOG("PvP: %s touched your friend at %.1f m/s, part %d: under %.1f, no blow; %s (17)", NN(n), fastest, part, least, w.solid == 1 ? "their body stops it" : w.solid == 0 ? "it goes through" : "not made solid");
+        if (LogMore(logs, 60)) LOG("PvP: %s touched your friend at %.1f m/s, part %d: under %.1f, no blow; %s (17)", NN(n), fastest, part, least, PF.real || w.solid == 1 ? "their body stops it" : w.solid == 0 ? "it goes through" : "not made solid");
     }
     if (w.in || fastest < least || fastest > 60.f || now - w.hitAt < 0.25 || !(own > 0)) return;
     w.in = true, w.hitAt = w.inAt = now, w.inSpeed = fastest, w.cuts = 0;
@@ -497,7 +660,7 @@ static void PvpWeaponFrame(PvWeapon& w, NetItem& n, double now, float dt) {
     const float amount = fminf(150.f, PvpBlowAmount(blade ? w.own : fminf(own, 100.f), fastest));
     PvpTellBlow(part, blade, at, v, amount);
     static int logs = 0;
-    if (LogMore(logs, 100)) LOG("PvP: you hit your friend with %s, part %d, %.1f m/s, worth %.0f%s (17)", NN(n), part, fastest, amount, n.heldLocal ? "" : ", thrown");
+    if (LogMore(logs, 100)) LOG("PvP: you hit your friend with %s, part %d, %.1f m/s, worth %.0f%s%s (17)", NN(n), part, fastest, amount, cutIn >= 0 ? ", it went in" : "", n.heldLocal ? "" : ", thrown");
     if (UAlive(hold) && PV.mSfx) SafeCall(PV.mSfx, hold, nullptr, "the sound of a blow");
     Il2CppObject* ih = n.heldLocal && PV.mBuzz && w.hand >= 0 ? HandOf(g_netPlayer, w.hand) : nullptr;
     float strong = fminf(1.f, 0.3f + fastest / 12.f), secs = 0.06f;
@@ -689,9 +852,10 @@ static void PvpFrame(double now) {
     any |= on;
     });
     if (uint32_t* m = PvpMask()) {
-        const uint32_t to = g_pvBullets ? *m | 1u << kHitLayer : *m & ~(1u << kHitLayer);
+        const uint32_t both = 1u << kHitLayer | 1u << kFleshLayer, to = g_pvBullets ? *m | both : *m & ~both;
         if (to != *m) *m = to;
     }
+    FleshMeetsFrame(now);
     TouchFrame(now, any);
     EachFriend([&] {
         if (PvpOn()) PvpBlowsFrame(now);

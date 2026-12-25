@@ -167,6 +167,7 @@ static void PuppetHeld(NetItem& gun, PartHold& p, int hand, double now);
 static void PuppetEnd(int hand, double now);
 static bool PuppetRefuses(Il2CppObject* gp);
 static bool PuppetMutesWhat(uint8_t what, uint32_t gun);
+static bool MagComing(const PartHold& p);  // partmag.inc
 static int g_pupHeld = -1;  // while a piece's `held` runs: 1 for a puppet's hold, 0 for one of the old way
 static const float kPuppetFar = 0.6f;  // m (the game itself takes it off sooner, where it does on your own)
 
@@ -316,7 +317,7 @@ static void PartnerHand(int h, double now) {
             if (full || g_workHand[h].id) return EndHold(h, PE_FULL, now);
             if (p.gp && UnderTheirHand(*g, il2cpp_gchandle_get_target(p.gp))) return EndHold(h, PE_HAND, now);
             if (!(p.trigger ? trig : grip)) return EndHold(h, PE_OPENED, now);
-            const float far = p.beam ? 2.f : p.puppet ? fmaxf(kPuppetFar, g_partnerParts[p.entry].far) : g_partnerParts[p.entry].far;
+            const float far = p.beam ? 2.f : MagComing(p) ? 1.5f : p.puppet ? fmaxf(kPuppetFar, g_partnerParts[p.entry].far) : g_partnerParts[p.entry].far;
             if (!PartnerPull(p, h, &to, &from) || Dist2(to, from) > far * far) return EndHold(h, PE_FAR, now);
         }
         if (p.gp) PartnerPose(ih, il2cpp_gchandle_get_target(p.gp), nullptr);

@@ -36,7 +36,7 @@ static bool g_settingsLocked = false;  // the tests switch it
 #define TEST_SWITCH(name) (getenv(name) != nullptr)
 #define H3COOP_KIND "testing version: h3coop.cfg counts"
 #endif
-#define H3COOP_VERSION "0.55.1"
+#define H3COOP_VERSION "0.56.1"
 #define TAG "H3Coop"
 
 // ==== logging ====
@@ -1094,8 +1094,10 @@ static void KeepDogParts() {
     for (Il2CppObject* o : g_dog.joint) keep(o);
     for (Il2CppObject* o : g_dog.rbs) keep(o);
 }
+static void FleshGone();  // pvp.inc: blades in it are let go of first
 // Takes the hot dog out of the scene, and lets go of what was held for it
 static void DestroyHotdog() {
+    FleshGone();
     Il2CppObject* old = g_dog.go;
     if (g_dog.handle) il2cpp_gchandle_free(g_dog.handle);
     for (GcHandle h : g_dog.bonesHandle) if (h) il2cpp_gchandle_free(h);
@@ -1735,6 +1737,7 @@ static void ShowHotdog(bool on) {
     if (on == g_dog.visible || !Alive(g_dog.go)) return;
     // the joints take how the bones stand as they're switched on for straight: never the way they hung when it was hidden
     if (on && g_dog.physics && !TEST_SWITCH("BODYPLACE_OFF")) StraightenHotdog();
+    if (!on) FleshGone();
     SetActive(g_dog.go, on);
     g_dog.visible = on;
     if (on) g_dog.needsPlace = true;  // reappearing: teleport, don't swing in from afar
@@ -1813,7 +1816,7 @@ static void DriveHotdog(const Pose& h, const Pose& l, const Pose& r, const Finge
     }
     if (teleport) {
         // Physics lets the bones drift away from the root
-        if (g_dog.physics) StraightenHotdog();
+        if (g_dog.physics) FleshGone(), StraightenHotdog();
         // Swinging body: a pendulum hanging from the head
         Quat bodyRot = rootRot;
         if (g_dog.sway && dt < 1.f) {
@@ -1972,7 +1975,7 @@ struct StatePacket {
     uint32_t at;         // when this was so, by the sender's clock (0.1 ms; 0: not said)
 };
 #pragma pack(pop)
-static const uint8_t kProtocol = 61;  // StatePacket.version: both sides need the same
+static const uint8_t kProtocol = 63;  // StatePacket.version: both sides need the same
 // The most one packet may carry: 1200 bytes on the wire, less the encryption's 32 (net.inc)
 static const size_t kNetMaxPlain = 1168;
 static_assert(sizeof(StatePacket) <= kNetMaxPlain, "too big to send");
@@ -3001,6 +3004,7 @@ static bool SlotHere(int slot) {
 #include "coopmenu.inc"  // 20: Co-op in the main menu
 #include "wristcode.inc"  // 20: the code on your wrist, behind the game's version
 #include "wristlobby.inc"  // 139: who's in your lobby and where, on your wrist
+#include "realbody.inc"  // 133: the friend's body has weight, weapons meet it as they meet a Sosig
 #include "pvp.inc"  // 17: players can hurt each other, if both want it
 #include "touch.inc"  // your hands on your friend: they stop at them, and hold on
 #include "pausemenu.inc"  // 130: Co-op in the pause menu, where the wrist menu has none

@@ -226,6 +226,7 @@ static const int kDogLayer = 29, kLayerFloors = 3, kLayerWalkable = 17;
 // Three more layers of the mod's own, for solid hands and bodies
 static const int kMyBodyLayer = 26, kDogHands = 27, kDogSolid = 28;
 static const int kHitLayer = 25;    // PvP (17, pvp.inc): the friend's hit boxes
+static const int kFleshLayer = 24;  // ...those of their body, when it's a real one (realbody.inc): what you hold is told to meet it
 static bool g_hitLayerOk = false;
 typedef void (*IgnoreLayerFn)(int, int, bool);
 static IgnoreLayerFn g_ignoreLayers = nullptr;
@@ -253,9 +254,9 @@ static void SolidLayers() {  // once, as early as can be (OnFrame, when the game
     static bool done = false;
     if (done || !DogLayerReady()) return;
     done = true;
-    for (int k = 0; k < 32; k++) g_ignoreLayers(kHitLayer, k, true);
-    g_hitLayerOk = LayersIgnore(kHitLayer, 0) && LayersIgnore(kHitLayer, 6) && LayersIgnore(kHitLayer, kLayerFloors);
-    auto meets = [](int layer, unsigned with) { for (int k = 0; k < 32; k++) if (k != kDogLayer && k != kHitLayer) g_ignoreLayers(layer, k, !(with >> k & 1)); };
+    for (int k = 0; k < 32; k++) g_ignoreLayers(kHitLayer, k, true), g_ignoreLayers(kFleshLayer, k, true);
+    g_hitLayerOk = LayersIgnore(kHitLayer, 0) && LayersIgnore(kHitLayer, 6) && LayersIgnore(kHitLayer, kLayerFloors) && LayersIgnore(kFleshLayer, 0) && LayersIgnore(kFleshLayer, 6);
+    auto meets = [](int layer, unsigned with) { for (int k = 0; k < 32; k++) if (k != kDogLayer && k != kHitLayer && k != kFleshLayer) g_ignoreLayers(layer, k, !(with >> k & 1)); };
     // The bodies meet no floors, walls or door panels
     meets(kDogSolid, 1u << kMyBodyLayer);
     meets(kDogHands, 1u << kLayerFloors | 1u << 13 | 1u << kMyBodyLayer);

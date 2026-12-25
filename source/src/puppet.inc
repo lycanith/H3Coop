@@ -75,8 +75,9 @@ struct Pup {
     double carryAt = 0;
     Vec3 shakeAt[2] = {};                            // (for the log) how evenly your gun goes with their hand on it
     int shakeN = 0;
-    double shake = 0;
-    float shakeMost = 0;
+    double shake = 0, aimShake = 0;                  // aimShake: of where the game wants it, so without what bumps into it
+    float shakeMost = 0, offMost = 0;                // offMost: m from where the game wants it
+    Vec3 aimAt[2] = {};
     float carried = 0;                               // m, the most (for the log)
     PullWatch sure;                                  // does the game really turn the gun after it?
     Vec3 place = {};                                 // the grab point on the gun
@@ -548,11 +549,14 @@ static void PupSure(int h, float step) {
         const Vec3 hand = HrAdd(GetPos(CallObj0(U.mGoGetTransform, p.go)), HeldPos(o.last.want), -1.f), on = HeldPos(o.handAt[k]);
         const bool was = p.sure.deaf;
         const Vec3 front = HrAdd(HeldPos(o.last.is), QRot({o.last.is.qx, o.last.is.qy, o.last.is.qz, o.last.is.qw}, {0, 0, 0.3f}), 1.f);
+        const Vec3 aim = HrAdd(HeldPos(o.last.want), QRot({o.last.want.qx, o.last.want.qy, o.last.want.qz, o.last.want.qw}, {0, 0, 0.3f}), 1.f);
+        p.offMost = fmaxf(p.offMost, HrLen(HrAdd(HeldPos(o.last.is), HeldPos(o.last.want), -1.f)));
         if (p.shakeN >= 2) {
+            p.aimShake += HrLen({aim.x - 2 * p.aimAt[0].x + p.aimAt[1].x, aim.y - 2 * p.aimAt[0].y + p.aimAt[1].y, aim.z - 2 * p.aimAt[0].z + p.aimAt[1].z}) * 1000;
             const float s = HrLen({front.x - 2 * p.shakeAt[0].x + p.shakeAt[1].x, front.y - 2 * p.shakeAt[0].y + p.shakeAt[1].y, front.z - 2 * p.shakeAt[0].z + p.shakeAt[1].z}) * 1000;
             p.shake += s, p.shakeMost = fmaxf(p.shakeMost, s);
         }
-        p.shakeAt[1] = p.shakeAt[0], p.shakeAt[0] = front, p.shakeN++;
+        p.shakeAt[1] = p.shakeAt[0], p.shakeAt[0] = front, p.aimAt[1] = p.aimAt[0], p.aimAt[0] = aim, p.shakeN++;
         PullLook(p.sure, HrAdd(hand, QRot({o.last.want.qx, o.last.want.qy, o.last.want.qz, o.last.want.qw}, on), -1.f), QRot({g.qx, g.qy, g.qz, g.qw}, HrAdd(p.place, on, -1.f)), step);
         if (!p.steers) p.sure.deaf = was;  // nobody said the game would
         if (p.sure.deaf && !was) {
@@ -720,7 +724,8 @@ static void PupReleased(int h, uint8_t why, bool tell) {
     if (p.grip && gun && p.sure.age > 0.35f) {
         NLOG("...%.1f s on a grip: their hand pulled it round by up to %.0f degrees, your gun went along by %.0f (%s); you had moved it by up to %.0f mm before their word was here (3, 6)", NowSec() - p.since, p.sure.hand * 57.3f, p.sure.gun * 57.3f,
              p.sure.deaf ? "the game didn't, so the mod did" : p.steers ? "the game aims with both hands" : "by the shared pull", p.carried * 1000);
-        NLOG("...and your gun's front went unevenly by %.2f mm a step on average, %.1f at most, in %d steps (3, 6, 13)", p.shakeN > 2 ? p.shake / (p.shakeN - 2) : 0.0, p.shakeMost, p.shakeN);
+        NLOG("...and your gun's front went unevenly by %.2f mm a step on average, %.1f at most, in %d steps; where the game wanted it by %.2f, and it was up to %.0f mm from there (3, 6, 13)", p.shakeN > 2 ? p.shake / (p.shakeN - 2) : 0.0, p.shakeMost, p.shakeN,
+             p.shakeN > 2 ? p.aimShake / (p.shakeN - 2) : 0.0, p.offMost * 1000);
     }
     if (why == PN_GAME && NowSec() - p.since < 0.05) {  // at once: that isn't the game's own reason, the hand doesn't work
         PupFailed("the game takes the made hand off again at once");
@@ -731,6 +736,7 @@ static void PupReleased(int h, uint8_t why, bool tell) {
     FreeHandle(p.gp);
     PupNoGrips(p);
     p.led = -1, p.gap[0] = p.gap[1] = {}, p.gapAt = -1e9, p.carry = PullCarry(), p.carryAt = 0, p.carried = 0, p.sure = PullWatch();
+    p.shakeN = 0, p.shake = p.aimShake = 0, p.shakeMost = p.offMost = 0;  // each hold by itself
     p.own = nullptr, p.gp = 0, p.on = p.grip = p.aim = p.steers = false, p.gift = 0, p.offFrames = 0, p.unwanted = 0;
     for (int k = 0; k < 5; k++) p.key[k] = p.was[k] = p.down[k] = false;
     if (g_theirPart[h].part) g_theirPart[h].at = -1e9;
@@ -1129,7 +1135,7 @@ static void PuppetHeld(NetItem& gun, PartHold& p, int h, double now) {  // every
     const bool from = PullFromOn() && m.grip && HeldMainSeen(gun.id, &main);
     if (from) k.flags |= PF1_MAIN;
     const float goes = from ? ShareGoes(h, gun.id, HeldPos(w), main) : 0;
-    const Pose g = from ? PullTold(w, main, goes) : PoseRel(GoPose(KeyGo(gun.key)), w), d = DrawnOnGun(gun.id, CallObj0(H.mCompTransform, gp), h);
+    const Pose g = from ? PullTold(w, main, goes) : PoseRel(HeldSeat(gun), w), d = DrawnOnGun(gun.id, CallObj0(H.mCompTransform, gp), h);
     auto put = [](const Pose& a, float* at, int16_t* q) { at[0] = a.px, at[1] = a.py, at[2] = a.pz, q[0] = Q16(a.qx), q[1] = Q16(a.qy), q[2] = Q16(a.qz), q[3] = Q16(a.qw); };
     put(w, k.world, k.worldQ), put(g, k.onGun, k.onGunQ), put(d, k.drawn, k.drawnQ);
     m.track.push_back({g_time.frames, w, main, from, goes});
@@ -1260,15 +1266,30 @@ static void PupGifts(int h, double now) {  // what came off in your hand there: 
     if (m.epoch > c->epoch) c->epoch = m.epoch;
     if (m.known) c->rounds = m.rounds;
     PartnerLetGo(h);
+    MagCame(id);
     GripTake(id, h, in, gp, "%s came off your friend's gun in your hand: it's yours now (120)");
 }
 
 // ==== both ====
 
-static void PupPalms() {  // your palm and the copy let each other through while your hand is on it
+// Your palm and the copy let each other through while your hand is on it
+static bool PupPalmOff(int h) {
+    if (!PuppetOn() || !PU.wrist || !NU.offHandCol) return false;
+    if (PartnerHolding(h)) return !g_partHold[h].byGame;
+    if (!PartnerHolding(1 - h) || !PieceOn("FREEPALM_OFF")) return false;
+    NetItem* gun = NetById(g_partHold[1 - h].gun);
+    return gun && UAlive(gun->key) && UAlive(g_netPlayer) && UAlive(HandOf(g_netPlayer, h)) && Dist2(PosOf(PartnerHandPose(h)), GetPos(KeyTransform(gun->key))) < 0.45f * 0.45f;
+}
+static std::string PalmsSay(const NetItem& gun) {  // heldforce.inc, for the log: what of you could have turned it
+    char s[160];
+    auto one = [&](int h) { return PartnerHolding(h) && g_partHold[h].gun == gun.id ? g_partnerParts[g_partHold[h].entry].name : g_held[h].vrb ? "something in it" : "empty"; };
+    snprintf(s, sizeof(s), "your left hand: %s%s, right: %s%s", one(0), PupPalmOff(0) ? ", passes" : "", one(1), PupPalmOff(1) ? ", passes" : "");
+    return s;
+}
+static void PupPalms() {
     static bool set[2];
     for (int h = 0; h < 2; h++) {
-        const bool on = PuppetOn() && PU.wrist && NU.offHandCol && PartnerHolding(h) && !g_partHold[h].byGame;
+        const bool on = PupPalmOff(h);
         if (!on && !set[h]) continue;
         Il2CppObject *ih = g_netPlayer ? HandOf(g_netPlayer, h) : nullptr, *hc = UAlive(ih) && NU.offHandCol ? RefAt(ih, NU.offHandCol) : nullptr;
         if (UAlive(hc)) *(bool*)((char*)hc + PU.wrist) = on;  // the wrist menu writes it every frame, for the same

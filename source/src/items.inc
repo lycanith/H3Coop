@@ -41,7 +41,7 @@ static_assert(sizeof(ItemPacket) <= kNetMaxPlain, "too big to send");
 struct ItemApi {
     bool tried = false, ok = false, gloveOk = false;
     Il2CppClass* ItemDef = nullptr;
-    Il2CppObject *itemDefType = nullptr, *storableType = nullptr, *gloveDefType = nullptr, *compoundType = nullptr;
+    Il2CppObject *itemDefType = nullptr, *storableType = nullptr, *gloveDefType = nullptr, *springGloveType = nullptr, *compoundType = nullptr;
     size_t offCompRoot = 0, offVrbStorable = 0, offPropItem = 0, offBoxContents = 0;
     Il2CppObject* storeBoxType = nullptr;
     size_t offHover = 0, offHoverWas = 0;
@@ -134,10 +134,12 @@ static void ResolveItems() {
         LOG("glove switching takes %s, %s", il2cpp_type_get_name(il2cpp_method_get_param(IT.mSetGlovePerHand, 0)),
             il2cpp_type_get_name(il2cpp_method_get_param(IT.mSetGlovePerHand, 1)));
     }
+    if (Il2CppClass* FF = FindClass("Footlong", "GlovesFloppyFingers")) IT.springGloveType = TypeObj(FF);
     IT.mGetProperty = IT.ItemDef ? FindMethodArg(IT.ItemDef, "GetProperty", 1, 0, "System.Type") : nullptr;
     IT.gloveOk = IT.ok && IT.offPropItem && IT.mGetProperty && IT.mSetGlovePerHand && IT.gloveDefType && H.gloveSwitcherType;
     LOG("held items: %s; world items: %s; gloves: %s", IT.ok ? "available" : "unavailable",
         IT.ok && IT.storableType ? "available" : "unavailable", IT.gloveOk ? "available" : "unavailable");
+    LOG("jelly gloves on your friend: %s (54)", TEST_SWITCH("JELLYHAND_OFF") ? "switched off" : IT.springGloveType && H.mBehaviourEnabled ? "available" : "missing");
 }
 
 // Name of an object without Unity's "(Clone)" suffix, hashed
@@ -1273,8 +1275,45 @@ static PerFriend<Pin> g_glovesOnOf;
 static PerFriend<uint32_t[2]> g_glovePutOf;
 #define g_glovePut g_glovePutOf[g_who]  // what was put on each of its hands (the game can't tell us)
 
+// The ghost's animators are stopped, so nobody says anything, all of it stays zero, and the whole hand crumpled into the wrist
+static PerFriend<Pin> g_springsOnOf;                  // the ghost they were looked for on
+static PerFriend<int> g_springGlovesOf;               // how many it wears
+static PerFriend<double> g_handLookOf;                // when to see how the hands turned out
+
+static void StopGloveSprings() {
+    g_springGlovesOf[g_who] = 0, g_handLookOf[g_who] = NowSec() + 1;
+    if (!IT.springGloveType || !H.mBehaviourEnabled) return;
+    void* arr = GetComponentsDeep(g_dog.go, IT.springGloveType);
+    const bool off = TEST_SWITCH("JELLYHAND_OFF");
+    int n = 0;
+    for (uint32_t i = 0, all = arr ? il2cpp_array_length(arr) : 0; i < all; i++) {
+        Il2CppObject* c = (Il2CppObject*)ArrayAt(arr, i);
+        if (!UAlive(c)) continue;
+        if (!off) ((void (*)(Il2CppObject*, bool, const MethodInfo*))MethodPtr(H.mBehaviourEnabled))(c, false, H.mBehaviourEnabled);
+        n++;
+    }
+    g_springGlovesOf[g_who] = n;
+}
+
+// Once, a second after a change: from the wrist to the middle finger's knuckle it's 96 mm, however the fingers are bent
+static void LookAtGhostHands() {
+    double& at = g_handLookOf[g_who];
+    if (at == 0 || NowSec() < at) return;
+    at = 0;
+    for (int h = 0; h < 2; h++) {
+        if (!g_dog.bones[h] || g_dog.boneCount[h] < 13) continue;
+        Il2CppObject *wrist = (Il2CppObject*)ArrayAt(g_dog.bones[h], 1), *knuckle = (Il2CppObject*)ArrayAt(g_dog.bones[h], 12);
+        if (!UAlive(wrist) || !UAlive(knuckle)) continue;
+        const Pose a = ReadPose(wrist), b = ReadPose(knuckle);
+        const float x = b.px - a.px, y = b.py - a.py, z = b.pz - a.pz, mm = sqrtf(x * x + y * y + z * z) * 1000;
+        if (mm < 50) LOG("your friend's %s hand is crumpled: %.0f mm from the wrist to the knuckles (54)", h ? "right" : "left", mm);
+        else if (g_springGlovesOf[g_who]) LOG("your friend's %s hand in gloves with springs has its shape: %.0f mm from the wrist to the knuckles (54)", h ? "right" : "left", mm);
+    }
+}
+
 // When the friend's gloves change, or the ghost is new: put them on
 static void UpdateGhostGloves() {
+    if (Alive(g_dog.go) && g_springsOnOf[g_who] != g_dog.go) g_springsOnOf[g_who] = g_dog.go, StopGloveSprings();  // it may be a copy of you in jelly gloves
     if (!IT.gloveOk || !g_haveRemoteItems || !Alive(g_dog.go) || !g_dog.visible || !H.handAnimType) return;
     double now = NowSec();
     PER_FRIEND_N(double, 2, retry);
@@ -1283,6 +1322,7 @@ static void UpdateGhostGloves() {
         g_glovePut[0] = g_glovePut[1] = 0;
         retry[0] = retry[1] = 0;
     }
+    LookAtGhostHands();
     bool changed = false;
     for (int h = 0; h < 2; h++) {
         uint32_t want = g_remoteItems.wear[6 + h];
@@ -1317,7 +1357,7 @@ static void UpdateGhostGloves() {
         }
         changed = true;
     }
-    if (changed) RefreshGhostGloves(g_dog.go);
+    if (changed) StopGloveSprings(), RefreshGhostGloves(g_dog.go);
 }
 
 // ==== the friend's world items ====

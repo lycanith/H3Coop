@@ -201,6 +201,7 @@ struct NetItem {
     Pose nudgeSeen = {};              // where theirs lies, and since when
     uint8_t nudgeKind = 255;
     double nudgeStill = 0;
+    double handAt = -1e9;             // follower: it was last anywhere but lying loose in their world
 };
 // Wait for their yes before it's put into anything
 static bool Unanswered(const NetItem& n) { return n.mine && n.claimed && NowSec() - n.claimedAt < 10.0; }
@@ -4590,7 +4591,12 @@ static bool BladeOut(const BladeIgnore& b, double now) {
         if (UAlive(ltr)) d2 = std::min(d2, Dist2(p, GetPos(ltr)));
     }
     if (d2 <= 0.3f * 0.3f) return false;
-    if (LogMore(g_bladeOutLogs, 20)) LOG("your friend's blade came out of an enemy (part %d): it touches it again (%.2f m clear)", b.link, sqrtf(d2));
+    // asked for each pair of colliders, 16 of them for a knife: said once
+    static uint32_t saidItem = 0, saidEnemy = 0;
+    static double saidAt = -1e9;
+    if ((saidItem != b.item || saidEnemy != b.enemy || now - saidAt > 0.2) && LogMore(g_bladeOutLogs, 20))
+        LOG("your friend's blade came out of an enemy (part %d): it touches it again (%.2f m clear)", b.link, sqrtf(d2));
+    saidItem = b.item, saidEnemy = b.enemy, saidAt = now;
     return true;
 }
 static std::vector<BladeIgnore> g_bladeIgnores;

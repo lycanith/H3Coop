@@ -86,7 +86,7 @@ static void ShareLeave(int hand) {
     if (s.closed && s.most > 0.01f) {
         static int logs = 0;
         NetItem* n = NetById(s.id);
-        if (n && LogMore(logs, 60)) NLOG("your hand let go of your friend's %s: it had moved it by up to %.0f mm beside where they had it; it went along with the gun by %.0f %% (120)", NN(*n), s.most * 1000, s.from ? s.goes * 100 : 0.f);
+        if (n && LogMore(logs, 60)) NLOG("your hand let go of your friend's %s: it had moved it by up to %.0f mm beside where they had it; it went along with the gun by %.0f %%%s (120)", NN(*n), s.most * 1000, s.from ? s.goes * 100 : 0.f, s.from ? "" : " (their main grip wasn't known)");
     }
     s.closed = false, s.ends = 3;
 }

@@ -28,6 +28,7 @@ static struct {
     size_t gHammers = 0, hMany = 0, hFrom = 0;       // BreachLoadingFirearm.hammers, HammerCollection._multiHammers, Hammer._droppedFromPosNrm
     size_t gDoor = 0, gRolling = 0;
     Il2CppObject* selfType = nullptr;                // SelfLoadingFirearm (it has the selectors)
+    struct { Il2CppObject* type = nullptr; size_t gun = 0, index = 0; } drives[2];  // scripts that work a selector by themselves (SelectorDriven)
     const MethodInfo *mDirect = nullptr, *mTarget = nullptr, *mClick = nullptr;                         // FCGSelector
     const MethodInfo *mAngle = nullptr, *mPos = nullptr, *mNotch = nullptr;                             // FCGLeverSelectorInteraction
     size_t lRef = 0, lAxis = 0, lRange = 0, lEnd = 0, lTr = 0;
@@ -63,6 +64,9 @@ static void StateResolve() {
         k.name = "selector", k.off[0] = field(S, "posNrm"), k.off[1] = field(S, "targetPosNrm"), k.draws = true;
         if (S) k.draw = FindMethod(S, "UpdateAnimation", 0), PST.mDirect = FindMethod(S, "SetPositionDirect", 1), PST.mTarget = FindMethod(S, "SetTargetPosition", 3), PST.mClick = FindMethod(S, "PlaySound", 1);
         k.ok = PST.selfType && k.off[0] && k.off[1] && k.draw;
+        auto drive = [](int i, Il2CppClass* C, size_t gun, size_t index) { PST.drives[i].gun = gun, PST.drives[i].index = index, PST.drives[i].type = C && gun && index ? TypeObj(C) : nullptr; };
+        if (Il2CppClass* D = FindClass("Footlong", "SPASActionLock")) drive(0, D, field(D, "_firearm"), field(D, "_selectorIndex"));
+        if (Il2CppClass* D = FindClass("Footlong", "FCGGripSafety")) drive(1, D, field(D, "firearm"), field(D, "selectorIndex"));
         if (Il2CppClass* L = FindClass("Footlong", "FCGLeverSelectorInteraction")) {
             PST.lRef = field(L, "_referenceSpaceTransform"), PST.lAxis = field(L, "_selectorAxis"), PST.lRange = field(L, "_selectorPositionRange"), PST.lEnd = field(L, "_selectorPoint"), PST.lTr = field(L, "_selectorTransform");
             PST.mAngle = FindMethod(L, "PositionFromIndex", 1), PST.mPos = FindMethod(L, "PosNrmFromAngle", 1), PST.mNotch = FindMethod(L, "ProcessPosNrm", 1);
@@ -177,6 +181,18 @@ static StatePart& StatePartOf(StateItem& s, uint8_t kind, uint8_t index) {
 static Il2CppObject* StateObj(const StatePart& p) {
     return p.part && p.on && UAlive(il2cpp_gchandle_get_target(p.on)) ? il2cpp_gchandle_get_target(p.part) : nullptr;
 }
+// The SPAS's action lock and the 1911s' grip safety are selectors too
+static bool SelectorDriven(Il2CppObject* go, Il2CppObject* gun, int index) {
+    static const bool off = TEST_SWITCH("DRIVENSEL_OFF");
+    for (auto& d : PST.drives) {
+        void* a = d.type && !off ? GetComponentsDeep(go, d.type) : nullptr;
+        for (uint32_t i = 0, c = a ? il2cpp_array_length(a) : 0; i < c; i++) {
+            Il2CppObject* o = (Il2CppObject*)ArrayAt(a, i);
+            if (UAlive(o) && RefAt(o, d.gun) == gun && *(int*)((char*)o + d.index) == index) return true;
+        }
+    }
+    return false;
+}
 // Which parts an item has
 static bool StateLook(NetItem& n, StateItem& s, double now) {
     s.lookAt = now, s.looked = true;
@@ -202,7 +218,11 @@ static bool StateLook(NetItem& n, StateItem& s, double now) {
     if (PST.k[SK_SELECTOR].ok) {
         Il2CppObject *g = first(PST.selfType), *f = g ? RefAt(g, SF.gFcg) : nullptr, *set = f ? RefAt(f, SF.fSet) : nullptr;
         void* all = set ? RefAt(set, SF.setAll) : nullptr;
-        for (uint32_t i = 0, c = all ? il2cpp_array_length(all) : 0; i < c && i < 4; i++) add(SK_SELECTOR, (int)i, (Il2CppObject*)ArrayAt(all, i), g);
+        for (uint32_t i = 0, c = all ? il2cpp_array_length(all) : 0; i < c && i < 4; i++) {
+            static int logs = 0;
+            if (!SelectorDriven(go, g, (int)i)) add(SK_SELECTOR, (int)i, (Il2CppObject*)ArrayAt(all, i), g);
+            else if (LogMore(logs, 20)) NLOG("%s: the gun works its selector %u by itself: left to it (120)", NN(n), i);
+        }
     }
     Il2CppObject* breech = first(AC.gunType);
     if (Il2CppObject* g = breech) {
@@ -250,10 +270,11 @@ static StateAt StateRead(Il2CppObject* o, const StateKind& k) {
     return s;
 }
 static bool StateDiffers(const StateAt& a, const StateAt& b, float by = 0.002f);
+static uint32_t g_stateItem = 0;  // whose part is written just now (for the log)
 static void StateWrite(Il2CppObject* o, const StateKind& k, const StateAt& s) {
     const StateAt was = StateRead(o, k);
     static int logs = 0;
-    if (StateDiffers(was, s, 0.25f) && LogMore(logs, 60)) NLOG("a gun's %s was set in one jump here, as the friend has it: %.2f %.2f to %.2f %.2f (11)", k.name ? k.name : "part", was.v[0], was.v[1], s.v[0], s.v[1]);
+    if (StateDiffers(was, s, 0.25f) && LogMore(logs, 60)) NLOG("a gun's %s was set in one jump here, as the friend has it: %.2f %.2f to %.2f %.2f (%s) (11)", k.name ? k.name : "part", was.v[0], was.v[1], s.v[0], s.v[1], NetById(g_stateItem) ? NN(*NetById(g_stateItem)) : "?");
     for (int i = 0; i < 3; i++) {
         char* p = StateSlot(o, k, i);
         if (p && k.whole[i]) *(int*)p = (int)lroundf(s.v[i]);
@@ -444,6 +465,7 @@ static void PartDraw(int kind, Il2CppObject* o, float v);
 static void HammerDraw(Il2CppObject* h, float at);  // the looks alone: a copy's hammer set between two places would fall, and fire
 static void StateShow(NetItem& n, StateItem& s, double now) {
     const double play = StatePlay();
+    g_stateItem = n.id;
     for (auto& p : s.parts) {
         const StateKind& k = PST.k[p.kind];
         Il2CppObject* o = StateObj(p);
@@ -499,6 +521,7 @@ static void StateShow(NetItem& n, StateItem& s, double now) {
 }
 static void StateTaken(NetItem& n, StateItem& s) {  // it's yours now, as theirs stood
     CoverForget(n.id);
+    g_stateItem = n.id;
     std::string l;
     for (auto& p : s.parts) {
         const StateKind& k = PST.k[p.kind];
@@ -850,6 +873,8 @@ static float AngleSigned(Vec3 a, Vec3 b, Vec3 axis) {  // Vector3.SignedAngle, d
     const float c = VDot(a, b) / l, deg = acosf(c > 1 ? 1.f : c < -1 ? -1.f : c) * 57.29578f;
     return VDot(axis, VCross(a, b)) < 0 ? -deg : deg;
 }
+// from where their gun belongs, not from the copy as something shoves it: a lever never moves by what the copy does
+static Pose LeverRef(NetItem& n, Il2CppObject* ref) { return PoseMul(HeldSeat(n), PoseRel(GoPose(KeyGo(n.key)), ReadPose(ref))); }
 static bool LeverGrab(int hand, NetItem& n, PartHold& p, Vec3 to) {  // the first frame
     MyLever& m = g_myLever[hand];
     FreeHandle(m.script);
@@ -870,7 +895,7 @@ static bool LeverGrab(int hand, NetItem& n, PartHold& p, Vec3 to) {  // the firs
     void* places = RefAt(sel, SF.places);
     if (!got) return false;
     m.angle = BoxedFloat(got), m.lo = fminf(range[0], range[1]), m.hi = fmaxf(range[0], range[1]), m.top = places ? (float)(il2cpp_array_length(places) - 1) : 1;
-    m.axis = *(Vec3*)((char*)l + PST.lAxis), m.end = InPose(r, OutOfPose(w, *(Vec3*)((char*)l + PST.lEnd))), m.spot = InPose(r, to);
+    m.axis = *(Vec3*)((char*)l + PST.lAxis), m.end = InPose(r, OutOfPose(w, *(Vec3*)((char*)l + PST.lEnd))), m.spot = InPose(LeverRef(n, ref), to);
     if (!SaneF(m.angle) || !(m.hi > m.lo) || VDot(m.axis, m.axis) < 0.01f) return false;
     m.script = il2cpp_gchandle_new(l, false), m.ok = true;
     return true;
@@ -880,7 +905,7 @@ static bool LeverLead(int hand, NetItem& n, PartHold& p, Vec3 to, double now) {
     Il2CppObject *l = m.ok && m.script ? il2cpp_gchandle_get_target(m.script) : nullptr, *ref = UAlive(l) ? RefAt(l, PST.lRef) : nullptr;
     if (!UAlive(ref)) return false;
     // as the game does it [V
-    Vec3 way = VAdd(InPose(ReadPose(ref), to), m.spot, -1.f);
+    Vec3 way = VAdd(InPose(LeverRef(n, ref), to), m.spot, -1.f);
     way = VAdd(way, m.axis, -VDot(way, m.axis));
     float angle = m.angle + AngleSigned(m.end, VAdd(m.end, way), m.axis);
     angle = angle < m.lo ? m.lo : angle > m.hi ? m.hi : angle;

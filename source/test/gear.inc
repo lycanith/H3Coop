@@ -55,6 +55,7 @@ static void o_fire(Il2CppObject* gun, Il2CppObject* ch, Il2CppObject*, const Met
     SetChamber(go, nullptr);
     NewRoundObj(MkRound(true), {go->pos.x + 0.05f, go->pos.y, go->pos.z});  // the casing
 }
+#include "jellygloves.inc"
 static FClass kThrow{"Throwable"};
 static int g_copyMuted = 0;
 static int g_leftBundle = 0;
@@ -62,6 +63,8 @@ static bool g_armedGun = false, g_armedClub = false;
 static bool GearInvoke(const MethodInfo* m, void* self, void** a, Il2CppObject** out) {
     static struct { uint8_t h[0x10]; uint64_t a, b; } box;
     *out = nullptr;
+    if (m == IT.mSetGlovePerHand && m) { PutJelly(*(int*)a[1]); return true; }
+    if (m == IT.mGetProperty && m) { *out = (Il2CppObject*)self; return true; }
     if (m == NA.mLeaveGroup) { g_leftBundle += ((FObj*)a[0])->go->cached != nullptr; return true; }
     if (m == FX.mPlay) { *out = o_play((Il2CppObject*)self, *(uint64_t*)a[0], 0, (Il2CppObject*)a[1], nullptr); return true; }
     if (m == FX.mParamsCtor || m == FX.mGunshotCtor || m == FX.mImpactCtor) return true;
@@ -331,6 +334,7 @@ static int Gear(bool host, double secs) {
         check(joined && wellLocked, "taking the loaded gun: the magazine is really in it, seated");
         check(myMagRounds == 7, "...with its rounds");
     }
+    JellyGloves(check);
     printf(failures ? "SOME FAILED\n" : "ALL OK\n");
     _exit(failures ? 1 : 0);
 }

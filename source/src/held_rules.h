@@ -11,6 +11,7 @@ static const float kHeldFade = 0.06f;     // s: what a late packet corrects fade
 static const float kHeldFixRate = 6.f, kHeldFixLeak = 1.f, kHeldFixMost = 0.10f, kHeldFixTurn = 0.5f;  // see HeldFix
 static const float kHeldLost = 0.25f;     // m off for...
 static const float kHeldLostFor = 0.4f;   // ...s: put where they have it
+static const float kHeldSpun = 1.2f, kHeldSpunFor = 0.15f, kHeldSpunMost = 2.4f;  // rad turned away from theirs, for so many s; at once
 
 static Vec3 HrAdd(Vec3 a, Vec3 b, float k = 1.f) { return {a.x + b.x * k, a.y + b.y * k, a.z + b.z * k}; }
 static float HrLen(Vec3 v) { return sqrtf(v.x * v.x + v.y * v.y + v.z * v.z); }
@@ -222,6 +223,7 @@ struct HeldBody {              // the copy's own memory
     Vec3 walk = {0, 0, 0};     // the walking speed it was given in the last step (taken off again, as the game does)
     Vec3 fix = {0, 0, 0}, fixTurn = {0, 0, 0};
     float lost = 0;            // s it has been far off
+    float spun = 0;            // s it has been turned far away from theirs
 };
 struct HeldPull { Vec3 v, w; bool put; Pose at; };
 // The two games differ a little in what lies in the way
@@ -232,6 +234,8 @@ static void HeldFix(HeldBody& b, const Pose& is, const Pose& theirs, const Pose&
     b.fix = HrMost(HrAdd(HrAdd({0, 0, 0}, b.fix, keep), HrMost(d, 0.1f), kHeldFixRate * step), far < kHeldFixMost ? far : kHeldFixMost);
     b.fixTurn = HrMost(HrAdd(HrAdd({0, 0, 0}, b.fixTurn, keep), HrMost(r, 0.5f), kHeldFixRate * step), turned < kHeldFixTurn ? turned : kHeldFixTurn);
     b.lost = HrLen(d) > kHeldLost ? b.lost + step : 0;
+    const float away = HrLen(r);  // counted down slowly: one that spins comes past the right way round at every turn
+    b.spun = away > kHeldSpunMost ? kHeldSpunFor * 2 : away > kHeldSpun ? b.spun + step : fmaxf(0.f, b.spun - step / 2);
 }
 static float HeldPart(float resp, float step, float theirStep) {  // the same share of the way in the same time at another refresh rate
     if (resp >= 1 || !(resp > 0) || !(theirStep > 0.001f)) return resp > 0 && resp < 1 ? resp : 1;
@@ -244,13 +248,13 @@ static HeldPull HeldSharePull(const Pose& t, const Pose& shared, float resp, flo
     return r;
 }
 // `t`: what their hand wants for the end of this step; `now`: theirs just now, and where it was wanted then
-static HeldPull HeldForce(HeldBody& b, const Pose& is, Vec3 v, Vec3 w, const HeldAt& t, const HeldAt& now, float resp, float theirStep, float most, float step, float quiet = 1) {
+static HeldPull HeldForce(HeldBody& b, const Pose& is, Vec3 v, Vec3 w, const HeldAt& t, const HeldAt& now, float resp, float theirStep, float most, float step, float quiet = 1, bool turns = true) {
     HeldPull r = {};
     if (quiet > 0.5f) HeldFix(b, is, now.is, now.want, step);
-    else b.fix = HrAdd({0, 0, 0}, b.fix, 1 - 4 * step), b.fixTurn = HrAdd({0, 0, 0}, b.fixTurn, 1 - 4 * step), b.lost = 0;
+    else b.fix = HrAdd({0, 0, 0}, b.fix, 1 - 4 * step), b.fixTurn = HrAdd({0, 0, 0}, b.fixTurn, 1 - 4 * step), b.lost = 0, b.spun = 0;
     Vec3 d = {t.want.px - is.px, t.want.py - is.py, t.want.pz - is.pz};
     const bool hop = HrLen(d) > 2.f;  // the game's own rule too
-    if (hop || b.lost > kHeldLostFor) {
+    if (hop || b.lost > kHeldLostFor || (turns && b.spun > kHeldSpunFor)) {
         b = HeldBody();
         r.put = true, r.at = hop ? t.want : now.is;
         return r;

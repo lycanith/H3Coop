@@ -1,7 +1,7 @@
 // ==== what the shopkeepers sell ====
 // Each game stocks its stores at random
 
-enum { SM_WANT = 0, SM_STOCK = 1, SM_HELD = 2, SM_AT = 3, SM_SOLD = 4, SM_GONE = 5, SM_NO = 6, SM_TAG = 7, SM_OPENED = 8, SM_ITEMTAG = 9, SM_ITEMOPEN = 10 };  // the last two: boxes.inc
+enum { SM_WANT = 0, SM_STOCK = 1, SM_HELD = 2, SM_AT = 3, SM_SOLD = 4, SM_GONE = 5, SM_NO = 6, SM_TAG = 7, SM_OPENED = 8, SM_ITEMTAG = 9, SM_ITEMOPEN = 10, SM_PULL = 11 };  // the last two: boxes.inc
 enum { SB_SOLD = 1, SB_LEFT = 2, SB_RIGHT = 4 };
 enum { AT_MOVES = 0, AT_LIES = 1, AT_PULLED = 2 };  // SM_AT: on its way, lies still, its tag is being pulled
 enum { BT_SHOWN = 1, BT_PULLED = 2 };               // SM_TAG
@@ -21,7 +21,7 @@ struct ShopApi {
     const MethodInfo *mVfx = nullptr, *mHandOver = nullptr;
     Il2CppObject* fromRefType = nullptr;
 } SH;
-static struct { bool ok = false; size_t offSale = 0; const MethodInfo* mEnableTag = nullptr; } IB;  // 105: the boxes in the level (boxes.inc)
+static struct { bool ok = false; size_t offSale = 0; const MethodInfo *mEnableTag = nullptr, *mOpen = nullptr; } IB;  // 105: the boxes in the level (boxes.inc)
 static void ItemBoxesFrame(Il2CppObject* player, double now);
 static void OnItemBoxMsg(uint8_t what, Rd& r);
 static void GiftsFrame(uint32_t scene, double now);  // gifts.inc
@@ -87,6 +87,8 @@ static void ResolveStores() {
     IB.offSale = FieldOff(B, "purchasable");
     IB.mEnableTag = FindMethod(B, "EnablePullTag", 0);
     IB.ok = SH.tagOk && SH.offTag && IB.offSale && IB.mEnableTag;
+    IB.mOpen = FindMethod(B, "Open", 0);
+    LOG("shops: a friend can pull the tag of a box you hold: %s", SH.tagOk && IB.mOpen && PT.mGrip ? "available" : "missing");
     LOG("shops: the boxes' tags: %s, their opening: %s", SH.tagOk ? "the same for both" : "each game's own",
         SH.tagOk && SH.offVfx && SH.mVfx ? "shown to both" : "each game's own");
 }
@@ -133,6 +135,9 @@ struct ShopBox {
     bool tears = false, tagLogged = false;
     GcHandle tearSnd = 0;
     Pose lastPose = {};      // where the box was: that's where it bursts
+    BoxTag their;            // you hold it, a friend pulls its tag (TagPull): as they have it, when they said so last, and once it's off
+    double theirAt = -1e9;
+    bool theirOpen = false;
 };
 struct StockEntry { uint16_t num; uint32_t def; std::string ref, section; int price; uint8_t flags; Pose at; bool have; BoxTag tag; int who = 1; };
 struct Shop {
@@ -396,12 +401,14 @@ static void ShowTag(ShopBox& b, Il2CppObject* box, Il2CppObject* group, double n
     sc.x = ((Vec3*)((char*)box + SH.offBoxSize))->y * b.tearCur;
     ((void (*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(U.mSetLocalScale))(rip, sc, U.mSetLocalScale);
 }
+static bool TheirPull(ShopBox& b, Il2CppObject* box, Il2CppObject* group, double now, float dt);  // below
 // Each frame for a bought box. mine: you say how its tag is
 static void TagFrame(ShopBox& b, Il2CppObject* box, bool mine, bool pulled, double now, float dt) {
     if (pulled) b.pulledAt = now;
     if (!mine && !b.tagNews && !(b.tag.flags & BT_PULLED) && !b.tears) return;
     Il2CppObject* group = RefAt(box, SH.offTagGroup);
     if (!UAlive(group) || !GoActive(group)) return TearSound(b, false);  // the game hangs it up a few frames after the sale
+    if (mine && !pulled && TheirPull(b, box, group, now, dt)) return;
     if (mine && b.tagNews) b.tag.flags &= ~BT_PULLED;  // they pulled it, now it's yours
     if (pulled) b.tagNews = false;                     // both pulled at once: what they said of theirs doesn't count, later either
     if (!mine || b.tagNews) ShowTag(b, box, group, now, dt);
@@ -428,6 +435,110 @@ static void TagFrame(ShopBox& b, Il2CppObject* box, bool mine, bool pulled, doub
     if (pulled) HowItTears(box, t);
     b.tag = t;
     SendTag(b, now);
+}
+static void BuzzHand(int h, float strong, float secs);  // pvp.inc
+// ==== one holds the box, the other opens it ====
+static struct TagPull { bool on = false, item = false, off = false; uint32_t id = 0; Pose rel = {}; float tear = 0, felt = 0; double told = 0, since = 0; } g_tagPull[2];
+static bool TagPullOn() { return BoxTags() && IB.mOpen && PT.mGrip && !TEST_SWITCH("TAGPULL_OFF"); }
+static TagPull* TagPullOf(const ShopBox& b) {
+    for (auto& p : g_tagPull) if (p.on && p.item == (b.item != 0) && p.id == (b.item ? b.item : b.num)) return &p;
+    return nullptr;
+}
+// How far it's torn when the tag is at d, in the game's own measure. size: how long the tear can get
+static float TagTear(float tear, Vec3 d, float size) {
+    const float len = sqrtf(VDot(d, d)), up = len > 1e-5f ? d.y / len : 0;
+    const float more = len * powf(fmaxf(0.5f - 0.5f * up, 0.f), 0.2f) - (size * tear + 0.01f);
+    return more > 0 ? fminf(tear + more, 1.f) : tear;
+}
+static void SendPull(const TagPull& p, const Pose& tag, bool on, double now) {
+    Wr w = ShopMsg(SM_PULL);
+    w.u8(p.item), w.u32(p.id), w.u8(on), w.pose(tag), w.f(p.tear);
+    MsgSend(w.s);
+}
+// Your hand is on the tag of a box a friend holds
+static void TagPullBegin(ShopBox& b, Il2CppObject* box, int h, double now) {
+    Il2CppObject *in = RefAt(box, SH.offTagInter), *tt = CompTransform(in);
+    if (!UAlive(tt) || !NA.mForceDrop) return;
+    const Pose at = ReadPose(tt);
+    SafeInvoke(NA.mForceDrop, in, nullptr, "a box's tag goes with your hand");
+    if (!TagPullOn() || TagPullOf(b)) return;
+    TagPull& p = g_tagPull[h];
+    p = TagPull();
+    p.on = true, p.item = b.item != 0, p.id = b.item ? b.item : b.num, p.rel = PoseRel(PartnerHandPose(h), at), p.since = now;
+    p.tear = p.felt = fminf(fmaxf(b.tag.tear, 0.f), 1.f);
+    LOG("box: you pull the tag of the one with %s that your friend holds (105)", b.name);
+}
+// Every frame for a box a friend holds: their tag can be taken hold of, and goes with your hand
+static void TagPullFrame(ShopBox& b, Il2CppObject* box, double now) {
+    if (!TagPullOn()) return;
+    Il2CppObject *in = RefAt(box, SH.offTagInter), *group = RefAt(box, SH.offTagGroup);
+    const bool shown = UAlive(in) && UAlive(group) && GoActive(group);
+    if (shown && NA.offGrabAllowed) *(bool*)((char*)in + NA.offGrabAllowed) = true;
+    TagPull* p = TagPullOf(b);
+    if (!p) return;
+    const int h = (int)(p - g_tagPull);
+    Il2CppObject* ih = g_netPlayer ? HandOf(g_netPlayer, h) : nullptr;
+    const bool grip = UAlive(ih) && BoxedBool(SafeInvoke(PT.mGrip, ih, nullptr, "reading the grip"));
+    if (!shown || (!grip && p->tear < 1) || (p->off && now - p->since > 2)) {
+        SendPull(*p, b.tag.tag, false, now);
+        NLOG("box: you let go of the tag of the one with %s, %.0f%% torn (105)", b.name, p->tear * 100);
+        p->on = false;
+        b.tag.flags &= ~BT_PULLED, b.tag.string = 0, b.tagNews = true;
+        return;
+    }
+    const float size = ((Vec3*)((char*)box + SH.offBoxSize))->y;
+    Pose t = PoseRel(ReadPose(CallObj0(U.mGoGetTransform, group)), PoseMul(PartnerHandPose(h), p->rel));
+    Vec3 d = {t.px, t.py + p->tear * size, t.pz};
+    if (!(size > 0.001f) || !SaneF(d.x + d.y + d.z)) return;
+    const float len = sqrtf(VDot(d, d)), most = size * p->tear, k = len > most ? most / len : 1;
+    t.px = d.x * k, t.py = d.y * k - p->tear * size, t.pz = d.z * k;
+    p->tear = TagTear(p->tear, d, size);
+    if (p->tear - p->felt > 0.05f) p->felt = p->tear, BuzzHand(h, 0.25f, 0.02f);
+    BoxTag is = b.tag;
+    is.known = true, is.flags = BT_SHOWN | BT_PULLED, is.tag = t, is.tear = p->tear, is.string = 1;
+    TakeTag(b, is);
+    b.tagCur = t, b.tearCur = p->tear;
+    const bool torn = p->tear >= 1 && !p->off;
+    if (torn) p->off = true, p->since = now;
+    if (torn || now - p->told > 0.06) p->told = now, SendPull(*p, t, true, now);
+}
+// A box you have, a friend's hand on its tag
+static bool TheirPull(ShopBox& b, Il2CppObject* box, Il2CppObject* group, double now, float dt) {
+    if (now - b.theirAt > 0.6 || !TagPullOn()) return false;
+    BoxTag t = b.their;
+    t.known = true, t.flags = BT_SHOWN | BT_PULLED, t.string = 1, t.group = LocalPoseOf(CallObj0(U.mGoGetTransform, group));
+    const bool news = !(b.tag.flags & BT_PULLED) || PoseFar(t.tag, b.tag.tag, 0.002f, 0.99996f) || fabsf(t.tear - b.tag.tear) > 0.01f;
+    TakeTag(b, t);
+    b.tagNews = false;
+    ShowTag(b, box, group, now, dt);
+    if (news && now - b.tagAt > 0.09) SendTag(b, now);  // for whoever else is here
+    if (!b.theirOpen) return true;
+    b.theirOpen = false;
+    b.pulledAt = now;  // it bursts for the others: TellBurst, MoveBoxes
+    b.theirAt = -1e9;
+    LOG("box: your friend tore open the one with %s that you hold: your game opens it (105)", b.name);
+    const Pose at = GoPose(CallObj0(H.mCompGameObject, box));
+    if (g_opened.size() >= 8) g_opened.erase(g_opened.begin());
+    g_opened.push_back({{at.px, at.py, at.pz}, now});  // before it opens: what comes out is new, and shared
+    SafeInvoke(IB.mOpen, box, nullptr, "opening a box your friend tore open");
+    return true;
+}
+static ShopBox* ItemBoxShop(uint32_t id, bool* mine);  // boxes.inc
+static void OnPullMsg(Rd& r) {
+    const bool item = r.u8();
+    const uint32_t id = r.u32();
+    const bool on = r.u8();
+    BoxTag t;
+    t.tag = r.pose(), t.tear = r.f();
+    if (r.bad || !(t.tear >= 0 && t.tear <= 1) || !TagPullOn()) return;
+    bool mine = false;
+    ShopBox* b = item ? ItemBoxShop(id, &mine) : ShopBoxNo((uint16_t)id);
+    if (b && !item) mine = b->sold && !b->follows;
+    if (!b || !mine || TagPullOf(*b)) return;
+    if (!on) { b->theirAt = -1e9; return; }
+    static int logs = 0;
+    if (NowSec() - b->theirAt > 0.6 && LogMore(logs, 20)) LOG("box: your friend pulls the tag of the one with %s that you hold (105)", b->name);
+    b->their = t, b->theirAt = NowSec(), b->theirOpen |= t.tear >= 1;
 }
 // The friend tore it open: it bursts here too, where they had it
 static void BurstBox(ShopBox& b, const Pose& at) {
@@ -742,6 +853,7 @@ static void OnShopMsg(Rd& r) {
     uint8_t what = r.u8();
     if (!SH.ok) return;
     if (what == SM_ITEMTAG || what == SM_ITEMOPEN) return OnItemBoxMsg(what, r);
+    if (what == SM_PULL) return OnPullMsg(r);
     if (what == SM_WANT) {
         g_shopAsked |= KeepsPlace();
         return;
@@ -851,7 +963,7 @@ static void OnShopMsg(Rd& r) {
         b->paid = 0;
         if (denied) BoxBackOnShelf(*b);
     } else if (what == SM_TAG) {
-        if (b->myHand < 0 && !b->pulls && BoxTags()) TakeTag(*b, tag);
+        if (b->myHand < 0 && !b->pulls && BoxTags() && !TagPullOf(*b)) TakeTag(*b, tag);
     } else if (what == SM_OPENED) {
         NLOG("shop: your friend opened the box with %s: it bursts here too", b->name);
         BurstBox(*b, p);
@@ -913,6 +1025,10 @@ static void MoveBoxes(Il2CppObject* player, double now, float dt) {
         for (int h = 1; h >= 0; h--)
             if (HoldsBox(h, box)) hand = h;
         int tagHand = b.sold && BoxTags() ? TagHand(player, box) : -1;
+        if (b.follows && b.hand >= 0 && b.sold && BoxTags() && TagPullOn()) {  // in their hand: you can pull its tag
+            if (tagHand >= 0) TagPullBegin(b, box, tagHand, now), tagHand = -1;
+            TagPullFrame(b, box, now);
+        }
         if (b.follows && (hand >= 0 || tagHand >= 0)) {  // both reached for it at once, whoever noticed first: the host keeps it
             if (MineBefore(b.who)) FriendMoves(b, false);
             else if (NA.mForceDrop) {
@@ -924,7 +1040,7 @@ static void MoveBoxes(Il2CppObject* player, double now, float dt) {
         }
         if (b.sold && BoxTags()) {  // one nobody touches: a look now and then is enough
             bool mine = !b.follows && (hand >= 0 || tagHand >= 0 || b.settling || lead);
-            if (!mine || hand >= 0 || tagHand >= 0 || b.settling || b.tagNews || b.pulls || !b.tagTold || (turn + i) % 15 == 0)
+            if (!mine || hand >= 0 || tagHand >= 0 || now - b.theirAt < 0.7 || b.settling || b.tagNews || b.pulls || !b.tagTold || (turn + i) % 15 == 0)
                 TagFrame(b, box, mine, mine && tagHand >= 0, now, dt);
         }
         if (b.follows && !SlotHere(b.who)) FriendMoves(b, false);

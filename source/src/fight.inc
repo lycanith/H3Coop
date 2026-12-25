@@ -43,7 +43,7 @@ static void FightSay(EnemyInfo& e, double now, bool ends) {  // 2 s after its de
 }
 
 // How they move, as drawn, and where the fallen ones' parts lie beside the host's
-static struct { double since, sum[2], lie; int n[2], lies, frame, looked; float most; } g_fightMove;
+static struct { double since, sum[2], lie, frame; int n[2], lies, wide, looked; float most; } g_fightMove;
 static void FightMove(EnemyInfo& e, Il2CppObject* body, double now) {
     auto& g = g_fightMove;
     static int logs = 0;
@@ -51,12 +51,13 @@ static void FightMove(EnemyInfo& e, Il2CppObject* body, double now) {
     if (!g.since) g.since = now;
     if (now - g.since >= 60) {
         if ((g.n[0] + g.n[1] + g.lies) && LogMore(logs, 10))
-            LOG("fight: enemies near you as drawn, from picture to picture: walking, the speed changes by %.1f cm/s (%d pictures), falling by %.1f (%d); fallen ones' parts %.0f mm from the host's, %.0f at most (%d looks); %s", g.n[0] ? g.sum[0] / g.n[0] * 100 : 0.0,
-                g.n[0], g.n[1] ? g.sum[1] / g.n[1] * 100 : 0.0, g.n[1], g.lies ? g.lie / g.lies * 1000 : 0.0, g.most * 1000, g.lies, Leads() ? "your game leads them" : "the host's leads them");
+            LOG("fight: enemies near you as drawn, from picture to picture: walking, the speed changes by %.1f cm/s (%d pictures), falling by %.1f (%d); fallen ones' parts %.0f mm from the host's, %.0f at most (%d looks), %.0f %% of them over 10 cm; %s", g.n[0] ? g.sum[0] / g.n[0] * 100 : 0.0,
+                g.n[0], g.n[1] ? g.sum[1] / g.n[1] * 100 : 0.0, g.n[1], g.lies ? g.lie / g.lies * 1000 : 0.0, g.most * 1000, g.lies, g.lies ? 100.0 * g.wide / g.lies : 0.0, Leads() ? "your game leads them" : "the host's leads them");
         g = {}, g.since = now;
     }
     Fight& f = e.fight;
-    if (g.frame != (int)(now * 1e4)) g.frame = (int)(now * 1e4), g.looked = 0;  // one `now` for all of a frame
+    // one `now` for all of a frame
+    if (g.frame != now) g.frame = now, g.looked = 0;
     Vec3 at;
     if (g.looked >= 6 || Len2(Minus(f.at, g_myHeadPos)) > 100.f + (f.atWhen ? 0 : 1e9f) || !EnemyCorePos(e.sosig, &at)) {
         if (now - f.atWhen > 0.5 && EnemyCorePos(e.sosig, &at)) f.at = at, f.atWhen = now, f.moves = 0;  // far away: where it is, now and then
@@ -64,7 +65,7 @@ static void FightMove(EnemyInfo& e, Il2CppObject* body, double now) {
     }
     g.looked++;
     const double dt = now - f.atWhen;
-    const int down = BodyState(body) == 1;
+    const int down = BodyLies(body);
     if (dt > 0.002 && dt < 0.05) {
         const Vec3 v = {(float)((at.x - f.at.x) / dt), (float)((at.y - f.at.y) / dt), (float)((at.z - f.at.z) / dt)};
         const float goes = Len2(v);
@@ -77,6 +78,6 @@ static void FightMove(EnemyInfo& e, Il2CppObject* body, double now) {
         Pose p;
         if (!(e.bodyHave >> i & 1) || !PartAt(body, i, &p)) continue;
         const float far = PoseGap(p, e.bodyPose[i]);
-        g.lie += far, g.lies++, g.most = fmaxf(g.most, far);
+        g.lie += far, g.lies++, g.wide += far > 0.1f, g.most = fmaxf(g.most, far);
     }
 }

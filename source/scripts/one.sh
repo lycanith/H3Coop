@@ -2,10 +2,10 @@
 # one.sh <port> <suite>...: runs suites already built by tbuild.sh, all at once (run_<suite>.sh, or else <suite>_test)
 . "$(dirname "$0")/suites.sh"
 cd ${WORKDIR:-$HOME/h3coop-t}/test; sed -i 's/\r$//' *.sh; P=$1; shift; O=${OUT:-$HOME/h3coop-out}; rm -rf $O; mkdir -p $O
-long_enough; i=0
+long_enough; i=0  # (20 ports each: run_sync.sh takes 18)
 # everything is put in place before anything runs, the big test programs as links
 for j in "$@"; do d=$O/$j; mkdir -p $d/test; cp *.sh *.py $d/test; cp -l *_test $d/test 2>/dev/null; done
-for j in "$@"; do i=$((i+1)); p=$((P+i*10)); d=$O/$j
+for j in "$@"; do i=$((i+1)); p=$((P+i*20)); d=$O/$j
  ( ( cd $d/test; case $j in
    host) mkdir h j; ./host_test host $p 0 5 "$PWD/h" 12345 & ./host_test join $p 5 4.5 "$PWD/j" 999; wait;;
    units) # its slow parts wait for the clock most of the time: beside the rest, as programs of their own (ONLY=pvp: that part alone)

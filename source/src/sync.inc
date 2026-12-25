@@ -822,6 +822,10 @@ struct EnemyInfo {
     Vec3 mineVel[kBodyLinks];   // 75: how fast each was moving as last sent
     Pose gripPose[kBodyLinks];  // where their hand has each
     double gripHeard[kBodyLinks];  // ...and when each was last heard
+    double layAt, fellMineAt;      // 155: it lies (or is dead) since; your hit felled it then
+    double leftAt;                 // ...joiner: it's the host's to lead again since; how far off it lay, and where (for the log)
+    float leftGap;
+    Vec3 leftPos;
     double handledSince;           // ...since; how far its parts were from theirs (for the log)
     float handledSum, handledWorst;
     int handledN;
@@ -1557,9 +1561,27 @@ static bool GettingUp(EnemyInfo& e, Il2CppObject* body, double now) {
 }
 static bool TornOff();  // 124, below
 static bool BladeEven();  // 29, below
+// 155, "Sosig positions are a little strange"
+static bool LyingPushOff() {
+    static const bool off = TEST_SWITCH("LYINGPUSH_OFF");
+    return off;
+}
+static bool YourFallOff() {
+    static const bool off = TEST_SWITCH("YOURFALL_OFF");
+    return off;
+}
+static double g_swungAt[2] = {-1e9, -1e9};  // each hand of yours last went faster than 1 m/s past your head (walking isn't a swing; PushFrame)
+static float Dist2(const Vec3& a, const Vec3& b);  // shareditems.inc
+static bool PartPos(Il2CppObject* body, uint32_t i, Vec3* at);
+static float LiesOff(const EnemyInfo& e, Il2CppObject* body);  // sosigs.inc: its part furthest from the host's
+static void LeftNote(EnemyInfo& e, Il2CppObject* body, double now);
 static void DriveBody(EnemyInfo& e, Il2CppObject* body, double now, bool standing = false) {
     e.standAt = 0;
     if (standing) e.bodyIs = (uintptr_t)body;
+    else LeftNote(e, body, now);
+    // felled by you just now, or shot again as it lies: yours, also while the word of the host's is missing
+    const bool felled = !standing && !YourFallOff() && now - e.gripAt > 0.3 && (now - e.fellMineAt < 1.0 || now - e.pushSent < 0.4);
+    if (felled) e.bodyMineAt = now;
     if (now - e.bodyAt > 0.3 || !S.offLinkVrb || !H.mRbLinVel || !H.mRbAngVel) return;
     if (GettingUp(e, body, now)) return;
     // 97: a standing one you fight
@@ -1614,20 +1636,30 @@ static void DriveBody(EnemyInfo& e, Il2CppObject* body, double now, bool standin
     const float gain = fminf(8.f, rate * 0.5f);
     // your hand at a fallen one: not pulled meanwhile, it's yours to punch or grab; the push or the hold goes to the host's game
     static const bool latch = TEST_SWITCH("BODYTOUCH_OFF");
-    bool near = false;
+    bool near = felled;
+    // 155: swung at; not in the first second of a fall that's the host's
+    const bool swing = !YourFallOff() && !standing && e.layAt && now - e.layAt > 1.0 && now - e.gripAt > 0.3;
+    float reach[2] = {0, 0};
+    for (int h = 0; h < 2 && swing; h++)
+        if (now - g_swungAt[h] < 0.1) reach[h] = HandFull(h) ? 1.3f * 1.3f : 0.4f * 0.4f;
     for (uint32_t i = 0; i < kBodyLinks && !standing && !(latch && e.bodyMine); i++) {
         Il2CppObject* l = BodyLink(body, i);
         Il2CppObject* tr = UAlive(l) ? CallObj0(H.mCompTransform, l) : nullptr;
         if (!Alive(tr)) continue;
         Vec3 p = GetPos(tr);
-        for (const Vec3& h : g_myHandPos) near |= (p.x - h.x) * (p.x - h.x) + (p.y - h.y) * (p.y - h.y) + (p.z - h.z) * (p.z - h.z) < 0.35f * 0.35f;
+        for (int h = 0; h < 2; h++) near |= Dist2(p, g_myHandPos[h]) < fmaxf(reach[h], 0.35f * 0.35f);
     }
     // BLADEEVEN_OFF
     near |= !standing && BladeEven() && e.mineLinks && now - e.gripMineAt < 0.25;
     if (latch) e.bodyMine |= near;
     else {
         if (near) e.bodyMineAt = now;
+        const bool was = e.bodyMine;
         e.bodyMine = !standing && now - e.bodyMineAt < 0.5;
+        if (was && !e.bodyMine && !standing) {
+            Vec3 at;
+            e.leftAt = PartPos(body, 0, &at) ? now : 0, e.leftGap = LiesOff(e, body), e.leftPos = at;
+        }
     }
     if (e.bodyMine) return;
     // 98: just thrown by you: the host's pose still has it in your hand, it was pulled back there out of its flight
@@ -2101,7 +2133,8 @@ static void FollowHandled(EnemyInfo& e, double now) {
         return;
     }
     Il2CppObject* body = SosigBodyOf(e.sosig);
-    if (!Alive(body) || !BodyLies(body) || now - e.gripMineAt < 0.5 || now - e.pushedAt < 0.4) return;  // a push of theirs just came: it flies
+    if (!Alive(body) || !BodyLies(body) || now - e.gripMineAt < 0.5) return;
+    if (LyingPushOff() && now - e.pushedAt < 0.4) return;  // a push of theirs just came: it flies
     float worst = 0;
     for (int i = 0; i < kBodyLinks; i++) {
         Il2CppObject* l = BodyLink(body, i);
@@ -2133,10 +2166,12 @@ static void SendHandled(double now) {
     GripPacket p = {};
     memcpy(p.magic, "H3G1", 4);
     p.levelKey = g_enemyLevelKey;
+    int told = 0;
     for (auto& e : g_enemies) {
         if (!e.netId || !Alive(e.sosig) || !(e.bodyMine || now - e.bodyMineAt < 0.5)) continue;
         Il2CppObject* body = SosigBodyOf(e.sosig);
         if (!Alive(body) || !BodyLies(body)) continue;
+        if (++told > 6 && !YourFallOff()) break;  // a grenade among many
         if (p.count + kBodyLinks > 8) NetSend(&p, offsetof(GripPacket, e) + p.count * sizeof(GripEntry)), p.count = 0;
         for (int i = 0; i < kBodyLinks; i++) {
             Il2CppObject* l = BodyLink(body, i);
@@ -2849,6 +2884,8 @@ static void WatchEnemies() {
         FightSay(e, now, false);
         if (e.deadSent) {
             // 75: a dead one can still be torn apart (muscle meat) or sliced apart (a blade)
+            if (Alive(e.sosig))
+                if (Il2CppObject* lying = SosigBodyOf(e.sosig); Alive(lying)) FightMove(e, lying, now);
             if (TEST_SWITCH("DEADLINKS_OFF") || !e.netId || !Alive(e.sosig) || (turn + nth) % 6) continue;
             Il2CppObject* body = SosigBodyOf(e.sosig);
             if (!Alive(body)) continue;
@@ -2915,6 +2952,7 @@ static void PushLink(EnemyInfo& e, uint32_t i, Vec3 v) {
     Il2CppObject* body = SosigBodyOf(e.sosig);
     Il2CppObject* rb = Alive(body) ? LinkBody(body, i) : nullptr;
     if (!rb) return;
+    if (!LyingPushOff() && Leads() && e.handled && NowSec() - e.handledAt < 0.25 && BodyLies(body)) return;  // 155: whoever is at it tells its places: it's in them
     Vec3 is = SpeedOf(rb), to = {is.x + v.x, is.y + v.y, is.z + v.z};
     ((void (*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(H.mRbLinVel))(rb, to, H.mRbLinVel);
     if (i < (uint32_t)kBodyLinks) e.lastVel[i] = to;
@@ -2942,7 +2980,7 @@ static bool LimpInHand(EnemyInfo& e, Il2CppObject* body);  // sosigs.inc
 static void PushFrame() {
     if (!S.offLinkVrb || !H.mRbGetLin || !H.mRbLinVel || !PeerLive()) return;
     double now = NowSec();
-    static Vec3 handWas[2] = {}, handSpeed[2] = {};
+    static Vec3 handWas[2] = {}, handSpeed[2] = {}, headWas = {};
     static double handAt = 0, fastAt[2] = {-1e9, -1e9};
     if (now - handAt > 0.03) {
         for (int h = 0; h < 2; h++) {
@@ -2950,8 +2988,10 @@ static void PushFrame() {
             handSpeed[h] = {(g_myHandPos[h].x - handWas[h].x) * s, (g_myHandPos[h].y - handWas[h].y) * s, (g_myHandPos[h].z - handWas[h].z) * s};
             handWas[h] = g_myHandPos[h];
             if (Len2(handSpeed[h]) > 1.f) fastAt[h] = now;
+            const Vec3 head = {(g_myHeadPos.x - headWas.x) * s, (g_myHeadPos.y - headWas.y) * s, (g_myHeadPos.z - headWas.z) * s};
+            if (Len2(Minus(handSpeed[h], head)) > 1.f) g_swungAt[h] = now;
         }
-        handAt = now;
+        handAt = now, headWas = g_myHeadPos;
     }
     bool full[2] = {HandFull(0), HandFull(1)};
     for (auto& e : g_enemies) {
@@ -2965,6 +3005,13 @@ static void PushFrame() {
             continue;
         }
         bool hitNow = now - e.hitMine < 0.15 && e.hitMine > 0, old = now - e.velAt > 0.1;
+        if (!BodyLies(body)) e.layAt = 0;
+        else if (!e.layAt) {
+            e.layAt = now;
+            if ((now - e.hitMine < 0.5 && e.hitMine > 0) || now - e.pushSent < 0.5) e.fellMineAt = now;
+        }
+        // 155: what lies for more than a moment is told by its places, by whoever leads it
+        const bool places = !LyingPushOff() && !HandledOff() && e.layAt && now - e.layAt > 0.1 && (Leads() ? now - e.handledAt > 0.25 : now - e.bodyMineAt < 0.5);
         for (uint32_t i = 0; i < (uint32_t)kBodyLinks; i++) {
             Il2CppObject* rb = LinkBody(body, i);
             if (!rb) {
@@ -2982,6 +3029,12 @@ static void PushFrame() {
             Vec3 at = GetPos(CallObj0(H.mCompTransform, BodyLink(body, i)));
             bool byHand = false;
             for (int h = 0; h < 2; h++) byHand |= now - fastAt[h] < 0.1 && Len2(Minus(at, g_myHandPos[h])) < (full[h] ? 1.3f * 1.3f : 0.4f * 0.4f);
+            if (places && byHand) {
+                static int logs = 0;
+                if (LogMore(logs, 20)) LOG("155: part %u of a fallen enemy (%08x) went %.1f m/s faster or slower at once: not told as a push, only where it lies is", i, e.netId, sqrtf(d2));
+                if (Leads()) e.corpseMoveUntil = now + 2;
+                continue;
+            }
             if ((!byHand && !hitNow) || (now - e.pushSent < 0.15 && now > e.pushTail) || (now - e.pushedAt < 0.25 && !hitNow)) continue;
             if (!e.pushAt) e.pushAt = now, e.push = {0, 0, 0}, e.pushLink = -1, e.pushShot = !byHand;
             if (e.pushLink == (int)i) e.push = {e.push.x + d.x, e.push.y + d.y, e.push.z + d.z};

@@ -115,7 +115,7 @@ static void MagMixTest(const std::function<void(bool, const char*)>& check) {
             for (int round = 0; round < 2; round++) {
                 std::vector<std::string> l; for (auto& f : M.out) l.push_back(f.data); M.out.clear();
                 for (auto& s : l) { const uint8_t t = s[0]; if (t != NM_PLEASE && t != NM_ANSWER && t != NM_CLAIM && t != NM_KEEP && t != NM_YES && t != NM_GONE) continue; const uint32_t id = swapId(s, 1); const int dir = id == 1301 || id == 1302 || id == 1306 ? 0 : 1; if (t == NM_PLEASE) swapId(s, 19); if (t == NM_ANSWER) swapId(s, 20);
-                    if (t == NM_ANSWER && s[13] == 1 && s[18] && pup >= 0) fail(F_TWO, "taken out for the friend with their real hand on it"); if (trace) printf("  %d: %s says %d for %u, what %d, yes %d\n", step, dir ? "owner" : "friend", t, id, s.size() > 13 ? s[13] : 0, s.size() > 18 ? s[18] : 0);
+                    uint32_t gave = 0; if (s.size() >= 24) memcpy(&gave, &s[20], 4); if (t == NM_ANSWER && s[13] == 1 && s[18] && pup >= 0 && gave == fid[pup]) /* that one: their real hand may still have the other one, that nobody took yet */ fail(F_TWO, "taken out for the friend with their real hand on it"); if (trace) printf("  %d: %s says %d for %u, what %d, yes %d\n", step, dir ? "owner" : "friend", t, id, s.size() > 13 ? s[13] : 0, s.size() > 18 ? s[18] : 0);
                     post(dir, s, now); if ((t == NM_PLEASE || t == NM_ANSWER) && !R(8)) post(dir, s, now); }
                 for (int dir = 0; dir < 2; dir++) while (!wire[dir].empty() && wire[dir].front().at <= now) {
                     std::string s = wire[dir].front().s; wire[dir].pop_front();

@@ -256,7 +256,9 @@ struct HeldIn {
     Vec3 v = {}, w = {};           // as it was last pulled: goes over to another body (HeldRebody)
     std::vector<GcHandle> blades;  // switched off meanwhile
     double since = 0;
-    float worst = 0;               // m off where theirs is (for the log)
+    float worst = 0, turned = 0;   // m off where theirs is, rad turned away from it (for the log)
+    Pose seat = {}, seatWas = {};  // where it belongs after the last step, whatever shoved it here, and after the one before (HeldSeat)
+    double seatAt = -1e9;
     Pose now = {}, drawn = {};     // the thing in this frame; as the last picture showed it (DrawnThen)
     uint32_t seenFrame = 0, drawnFrame = 0;
     int puts = 0;
@@ -403,7 +405,7 @@ static void HeldBegin(NetItem& n, HeldIn& k, double now) {
     HeldLoosen(n);
     Il2CppObject *rb = VrbBody(n.key), *tr = KeyTransform(n.key);
     if (!UAlive(rb) || !UAlive(tr)) return;
-    k.free = true, k.rb = rb, k.tr = tr, k.since = now, k.worst = 0, k.puts = 0, k.body = HeldBody();
+    k.free = true, k.rb = rb, k.tr = tr, k.since = now, k.worst = k.turned = 0, k.puts = 0, k.seatAt = -1e9, k.body = HeldBody();
     k.hadMass = RbFloat(HF.mMass, rb), k.hadInter = RbInt(HF.mInter, rb), k.hadGrav = CallBool0(HF.mGrav, rb);
     RbSetInt(HF.mSetInter, rb, 1);
     const bool again = now - k.goneAt < 0.5;  // made anew in their hand: it goes on as fast as the one before
@@ -437,6 +439,8 @@ static void HeldEnd(NetItem* n, HeldIn& k, const char* why) {
     static int logs = 0;
     if (n && UAlive(n->key)) n->cur = CopyPose(*n);
     if (n && LogMore(logs, 60)) NLOG("your friend's %s is held still here again: %s (loose for %.1f s, at most %.0f mm from theirs, put right %d times) (120)", NN(*n), why, NowSec() - k.since, k.worst * 1000, k.puts);
+    static int turns = 0;
+    if (n && k.turned > 0.5f && LogMore(turns, 40)) NLOG("...and turned away from how they held it by up to %.0f degrees (120)", k.turned * 57.3f);
 }
 // It's yours from now on, or goes away: its own weight again
 static void HeldGone(NetItem& n, const char* why) {
@@ -460,6 +464,15 @@ static bool HeldMainSeen(uint32_t id, Vec3* at) {
     *at = HrAt(HeldLook(k->track, g_track.play).want, HeldInMain(*k, g_track.play));
     return std::isfinite(HrLen(*at));
 }
+// Where their gun belongs in this picture: where they really have it, with what your own hand on a grip adds
+static Pose HeldSeat(NetItem& gun) {
+    static const bool off = TEST_SWITCH("SEAT_OFF");
+    HeldIn* k = off ? nullptr : HeldOf(gun.id);
+    if (!k || !k->free || NowSec() - k->seatAt > 0.1) return GoPose(KeyGo(gun.key));
+    const double part = g_time.step > 0 ? (g_time.frameAt - g_time.stepAt) / g_time.step : 1;  // between two steps, as Unity shows the copy itself
+    return Lerp(k->seatWas, k->seat, (float)fmin(1, fmax(0, part)));
+}
+static std::string PalmsSay(const NetItem& gun);  // puppet.inc
 static void HeldInStep(HeldIn& k, double at, float step) {
     if (k.free)
         if (NetItem* n = NetById(k.id)) if (!n->mine && UAlive(n->key)) HeldSwap(*n);
@@ -467,10 +480,13 @@ static void HeldInStep(HeldIn& k, double at, float step) {
     const double t = g_track.play + (FrameClock(at) - g_time.frames);
     HeldAt want = HeldLook(k.track, t + step);
     HeldAt then = HeldLook(k.track, t);
+    const Pose off = PoseRel(want.want, want.is);
     // your hand on it pulls at it too, at once
     const Vec3 m = HeldInMain(k, t);
     const float aim = k.hands == 3 ? 0.5f : 1.f, quiet = ShareQuiet(k.id, FrameClock(at));
     want.want = ShareTheirs(k.id, want.want, m, aim, k.steers, k.seen + (t + step - k.seenOf), k.from), then.want = ShareTheirs(k.id, then.want, m, aim, k.steers, k.seen + (t - k.seenOf), k.from);
+    const Pose seat = PoseMul(want.want, off);
+    k.seatWas = NowSec() - k.seatAt < 0.1 ? k.seat : seat, k.seat = seat, k.seatAt = NowSec();
     then.is = PoseMul(then.is, k.rel), then.want = PoseMul(then.want, k.rel);
     const Pose is = ReadPose(k.tr), &theirs = then.is;
     want.want = PoseMul(want.want, k.rel);
@@ -478,7 +494,16 @@ static void HeldInStep(HeldIn& k, double at, float step) {
     if (CallBool0(HF.mGrav, k.rb)) SetOn(HF.mSetGrav, k.rb, false);
     Vec3 g = HeldPos(PoseRel(k.rel, {k.grip.x, k.grip.y, k.grip.z, 0, 0, 0, 1})), c = RbVec(HF.mCom, k.rb);
     if (HrLen(HrAdd(g, c, -1.f)) > 0.001f) RbSetVec(HF.mSetCom, k.rb, g);
-    HeldPull p = HeldForce(k.body, is, RbVec(H.mRbGetLin, k.rb), RbVec(H.mRbGetAng, k.rb), want, then, k.resp, k.step, kHeldMost, step, quiet);
+    // One that something here turns round and round is put right (HeldForce)
+    static const bool spins = TEST_SWITCH("HELDSPIN_OFF");
+    const float turned = HrLen(HrTurn(is, theirs)), far = HrLen({theirs.px - is.px, theirs.py - is.py, theirs.pz - is.pz});
+    HeldPull p = HeldForce(k.body, is, RbVec(H.mRbGetLin, k.rb), RbVec(H.mRbGetAng, k.rb), want, then, k.resp, k.step, kHeldMost, step, quiet, !spins);
+    if (quiet > 0.5f) k.turned = fmaxf(k.turned, turned);
+    if (p.put && turned > kHeldSpun && far < 1.f) {
+        static int logs = 0;
+        NetItem* n = NetById(k.id);
+        if (n && LogMore(logs, 40)) NLOG("your friend's %s was turned %.0f degrees away from how they hold it: put right; %s (120)", NN(*n), turned * 57.3f, PalmsSay(*n).c_str());
+    }
     if (p.put) SetPosRot(k.tr, {p.at.px, p.at.py, p.at.pz}, {p.at.qx, p.at.qy, p.at.qz, p.at.qw}), k.puts++;
     else k.worst = fmaxf(k.worst, HrLen({theirs.px - is.px, theirs.py - is.py, theirs.pz - is.pz}));
     RbSetVec(H.mRbLinVel, k.rb, k.v = p.v), RbSetVec(H.mRbAngVel, k.rb, k.w = p.w);
@@ -594,15 +619,44 @@ static bool TouchTakes(NetItem& n, double now) {  // what speaks against taking 
     const char* why = NudgeWhyNot(n, now);
     return !why || !strcmp(why, "a round near what you hold") || !strcmp(why, "it's just coming");
 }
+// A round your friend loads into the gun you hold: for a moment the rest of the handful is loose in their game, beside your gun
+static std::vector<Touched> g_touchLater;
+static bool JustLeftThem(NetItem& n, double now) {
+    static const bool off = TEST_SWITCH("BUNCHKEEP_OFF");
+    return !off && now - n.handAt < 0.4 && IsRoundKind(StorableItemDef(KeyStorable(n.key)));
+}
+static float TouchGap(NetItem& n, NetItem& on) {
+    const Vec3 at = GetPos(KeyTransform(n.key)), e = EdgeOf(VrbBody(on.key), GetPos(KeyTransform(on.key)), at), m = EdgeOf(VrbBody(n.key), at, e);
+    return VLen(VAdd(e, m, -1.f));
+}
+static void TouchLater(std::vector<Touched>& list, double now) {
+    for (size_t i = 0; i < g_touchLater.size();) {
+        const Touched t = g_touchLater[i];
+        NetItem *n = NetById(t.id), *on = InHand(t.slot);
+        const bool gone = !n || !on || n->mine || !UAlive(n->key), back = !gone && n->kind != NK_WORLD;
+        if (!gone && !back && JustLeftThem(*n, now)) { i++; continue; }
+        static int logs = 0;
+        if (back && LogMore(logs, 20)) NLOG("your friend's %s was out of their hand for a moment beside your %s, and is back in it: left alone (99, 122)", NN(*n), NN(*on));
+        if (!gone && !back && TouchGap(*n, *on) < 0.04f) list.push_back(t);
+        g_touchLater.erase(g_touchLater.begin() + (long)i);
+    }
+}
 static void CarryFrame(double now) {
     std::vector<Touched> list;
     list.swap(g_touched);
     if (!CarryOn()) return void(g_riding.clear());
+    TouchLater(list, now);
     for (auto& t : list) {
         NetItem *n = NetById(t.id), *on = InHand(t.slot);
         if (!n || !on || n->lookalike || !UAlive(n->key) || KeyVrb(n->key) != n->key) continue;
         if (!n->mine) {
             if (!TouchTakes(*n, now)) continue;
+            if (JustLeftThem(*n, now)) {
+                bool have = false;
+                for (auto& l : g_touchLater) have |= l.id == t.id;
+                if (!have && g_touchLater.size() < 32) g_touchLater.push_back(t);
+                continue;
+            }
             const uint32_t onId = on->id;
             static int logs = 0;
             if (LogMore(logs, 80)) NLOG("your friend's %s lies on %s in your hand: it's yours now, it goes with it (122)", NN(*n), NN(*on));

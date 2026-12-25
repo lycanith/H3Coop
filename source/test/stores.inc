@@ -42,6 +42,7 @@ static FObj* PutBox(FObj* def, int price, const char* section, Vec3 p) {
 // one that lies in the level: not for sale, its tag only out while it's in a hand
 static std::vector<FObj*> g_lootBoxes;
 static void AddLootBox(FObj* st) { FObj* b = BoxOn(st, Def("Item_Prize"), 0, ""); FLD(b, O_BX_SALE, bool) = false; g_lootBoxes.push_back(b); }
+static void TagOpens(FObj* b); static bool g_gripped[2];
 static FObj* LootBox() { for (FObj* b : g_lootBoxes) if (Live(b)) return b; return nullptr; }
 static FObj* BoxWith(const char* def) { for (auto* b : StoreBoxes()) if (Live(b) && FLD(b, O_BX_DEF, FObj*)->name == def) return b; return nullptr; }
 static int LiveBoxes() { int n = 0; for (auto* b : StoreBoxes()) n += Live(b); return n; }
@@ -64,6 +65,8 @@ static bool StoresInvoke(const MethodInfo* m, void* self, void** a, Il2CppObject
         return true;
     }
     if (m == SH.mVfx) { g_bursts += a[0] == g_vfxPrefab; g_burstAt = ((FObj*)self)->go->pos; g_tagVfx = New(&kGO, "Burst"); *out = (Il2CppObject*)g_tagVfx; return true; }
+    if (m == IB.mOpen && IB.mOpen) { TagOpens((FObj*)self); return true; }
+    if (m == PT.mGrip && PT.mGrip) { static char box[2][0x20]; const int h = self == (void*)g_hand[1]; *(bool*)(box[h] + 0x10) = g_gripped[h]; *out = (Il2CppObject*)box[h]; return true; }
     if (m == IB.mEnableTag) { FObj* b = (FObj*)self; FLD(b, O_BX_TGROUP, FObj*)->active = true; FLD(b, O_BX_TGROUP, FObj*)->pos = {9, 9, 9}; FLD(b, O_BX_TEAR, float) = 0; return true; }
     if (m == SH.mHandOver) { g_handOvers += a[0] == g_tagVfx; return true; }
     if (m == FX.mParamsCtor) return true;
@@ -95,6 +98,7 @@ static bool GrabTag(int h, FObj* b, bool force = false) {
     if (!FLD(b, O_BX_TGROUP, FObj*)->active || (!force && !FLD(t, O_IN_GRAB, bool))) return false;
     FLD(g_hand[h], O_HOLD, FObj*) = nullptr; FLD(g_hand[h], O_HOLD_IN, FObj*) = t; return true;
 }
+static void TagOpens(FObj* b);
 static void TagsUpdate() {
     static std::map<FObj*, int> timer;
     std::vector<FObj*> all = StoreBoxes(); all.insert(all.end(), g_lootBoxes.begin(), g_lootBoxes.end());
@@ -121,16 +125,19 @@ static void TagsUpdate() {
             if (!FLD(b, O_BX_TPLAYS, FObj*)) { FObj *s = New(&kPlayingS), *p = New(&kParamsS); FLD(p, 0x40, void*) = TupleArray("TearSpeed", 0.7f); FLD(s, 0x20, FObj*) = p; FLD(b, O_BX_TPLAYS, FObj*) = s; }
         }
         if (tear < 1) continue;
-        g_boxOpens++;  // StoreBox.Open
+        TagOpens(b);
+    }
+}
+static void TagOpens(FObj* b) {  // StoreBox.Open
+        g_boxOpens++;
         GiftBoxOpens(b);
         LetTagGo(b); Vec3 p = b->go->pos; FObj* o = MakeItem(FLD(b, O_BX_DEF, FObj*)->name.c_str(), {p.x, p.y + 0.1f, p.z}, 0);
         for (int h = 0; h < 2; h++) if (FLD(g_hand[h], O_HOLD, FObj*) == FLD(b, O_BX_ST, FObj*)) Drop(h);
         Kill(b->go); g_itemSceneSince = NowSec() - 30; hk_StorableStart((Il2CppObject*)o, nullptr);
-    }
 }
 static void TagsSetup(bool host) {
     g_storesHost = host; g_audioS = New(&kAudioS); g_vfxPrefab = New(&kGO, "OpenVFX");
-    IB.ok = true; IB.offSale = O_BX_SALE; IB.mEnableTag = MI(209); SH.boxType = (Il2CppObject*)&kSBox;
+    IB.ok = true; IB.offSale = O_BX_SALE; IB.mEnableTag = MI(209); IB.mOpen = MI(210); PT.mGrip = MI(211); SH.boxType = (Il2CppObject*)&kSBox;
     SH.tagOk = true; SH.offTagGroup = O_BX_TGROUP; SH.offTagInter = O_BX_TINTER; SH.offRip = O_BX_RIP; SH.offTear = O_BX_TEAR; SH.offStrLerp = O_BX_STRING; SH.offHoldPos = O_BX_THOLD;
     SH.offBoxSize = O_BX_SIZE; SH.offTearSnd = O_BX_TSND; SH.offTearPlays = O_BX_TPLAYS; SH.offVfx = O_BX_VFX; SH.mVfx = MI(205); SH.mHandOver = MI(206); SH.fromRefType = (Il2CppObject*)&kFromRef;
     H.mGetLocalScale = MI(f_getLP); U.mSetLocalScale = MI(f_setLP);  // the rip has nothing but a size
@@ -259,6 +266,7 @@ static int Stores(bool host, double secs) {
 }
 
 // The tags of bought boxes
+static bool CopyIsMine(FObj* b) { NetItem* n = b ? NetByKey((Il2CppObject*)VrbOf(FLD(b, O_BX_ST, FObj*))) : nullptr; return !n || n->mine; }
 static int StoresTags(bool host, double secs) {
     int failures = 0;
     auto check = [&](bool ok, const char* what) { printf("  %-84s %s\n", what, ok ? "OK" : "FAIL"); if (!ok) failures++; };
@@ -272,13 +280,16 @@ static int StoresTags(bool host, double secs) {
     MakeItem("Item_LootBox", {5, 0, 5}, 0);  // 105: the level's, in both games
     double start = NowSec(); std::vector<bool> done(60);
     auto at = [&](int i, double t) { if (done[i] || NowSec() - start + (host ? 0 : 0.2) < t) return false; done[i] = true; return true; };
-    double pullSince = 0; float pullFrom = 0; bool pulling = false, grabbed = false;
+    bool grabbed = false; int opensWas = 0, burstsWas = 0; double tugAt = 0; auto tug = [&](int h, FObj* b) { grabbed = b && GrabTag(h, b); g_gripped[h] = grabbed; tugAt = NowSec(); };
+    double pullSince = 0; float pullFrom = 0; bool pulling = false;
     auto pull = [&](float from) { pulling = true; pullSince = NowSec(); pullFrom = from; };
     while (NowSec() - start < secs) {
         if (!host && !g_havePeer) g_havePeer = ResolvePeer();
         Receive();
         g_pull = pulling ? fminf(1.f, pullFrom + (float)(NowSec() - pullSince) / 1.2f) : 0;
         for (int h = 0; h < 2; h++) if (FObj* st = FLD(g_hand[h], O_HOLD, FObj*)) st->go->pos = {g_handT[h]->pos.x, g_handT[h]->pos.y, g_handT[h]->pos.z + 0.1f};
+        if (tugAt > 0) { const float down = fminf((float)(NowSec() - tugAt - 0.2) / 2.6f, 1.f); g_handT[1]->pos.y = 1.2f - 0.9f * fmaxf(down, 0.f); if (down >= 1) tugAt = 0, g_gripped[1] = false; } else if (NowSec() - start > 18.7) g_handT[1]->pos.y = 1.2f;
+        for (int h = 0; h < 2; h++) g_hand[h]->pos = g_handT[h]->pos;
         TagsUpdate();
         if (g_havePeer) {
             static uint32_t seq = 0; StatePacket sp = {}; memcpy(sp.magic, "H3C1", 4); sp.version = kProtocol; sp.seq = ++seq; sp.sceneHash = 7;
@@ -327,6 +338,12 @@ static int StoresTags(bool host, double secs) {
             }
             if (at(15, 15.75)) check(lb && !lg->active && !FLD(lb, O_BX_SALE, bool) && !FLD(lb, O_BX_SOLD, bool), "put down half torn: its tag is in again (105)");
             if (at(16, 18.6)) printf("  (box %d, bursts %d at %.2f %.2f %.2f, prizes %d, opened %d)\n", lb != nullptr, g_bursts, g_burstAt.x, g_burstAt.y, g_burstAt.z, Count("Item_Prize"), g_boxOpens), check(!lb && g_bursts == 3 && near(g_burstAt, {-0.3f, 1.2f, 0.5f}, 0.06f) && Count("Item_Prize") == 1 && !g_boxOpens, "torn open: it bursts here too, and what was in it is here once (105)");
+            // ==== one holds it, the other pulls its tag ====
+            if (at(20, 19.0)) Grab(0, item(BoxWith("Item_C"))), opensWas = g_boxOpens, burstsWas = g_bursts;
+            if (at(21, 20.5)) { FObj* b = BoxWith("Item_C"); const float f = tear("Item_C"); printf("  (torn %.2f)\n", f); check(b && FLD(g_hand[0], O_HOLD, FObj*) == item(b) && f > 0.1f && f < 0.95f && FLD(b, O_BX_STRING, float) > 0.8f, "we hold a box, the friend pulls its tag: it tears in our hand (3121)"); }
+            if (at(22, 22.9)) printf("  (box %d, opened %d, bursts %d, Item_C %d)\n", BoxWith("Item_C") != nullptr, g_boxOpens - opensWas, g_bursts - burstsWas, Count("Item_C")), check(!BoxWith("Item_C") && g_boxOpens == opensWas + 1 && g_bursts == burstsWas && Count("Item_C") == 1, "...all the way: our game opens it, once, and what's in it is here once (3122)"), Drop(0);
+            if (at(23, 25.4)) { FObj* b = LootBox(); tug(1, b); check(grabbed && !CopyIsMine(b), "the friend holds a box out of the level: we can take hold of its tag (3123)"); burstsWas = g_bursts, opensWas = g_boxOpens; }
+            if (at(24, 28.6)) printf("  (box %d, opened %d, bursts %d, prizes %d)\n", LootBox() != nullptr, g_boxOpens - opensWas, g_bursts - burstsWas, Count("Item_Prize")), check(!LootBox() && g_boxOpens == opensWas && g_bursts == burstsWas + 1 && Count("Item_Prize") == 2, "...and tear it open in their hand: it bursts here, once, and our game made nothing (3124)");
         } else {
             if (at(1, 4.2)) check(hangs("Item_C", hostCorner), "bought before we came: its tag hangs where the host has it");
             if (at(2, 5.0)) { check(hangs("Item_B", hostCorner), "the host bought a box: its tag hangs on the host's corner here too"); Grab(0, item(BoxWith("Item_A"))); }
@@ -353,7 +370,13 @@ static int StoresTags(bool host, double secs) {
             if (at(15, 15.35)) { LetTagGo(LootBox()); pulling = false; Drop(0); LootBox()->go->pos = {2, 0, 2}; }
             if (at(16, 15.9)) Grab(0, FLD(LootBox(), O_BX_ST, FObj*));
             if (at(17, 16.1)) { GrabTag(1, LootBox()); pull(0); }
-            if (at(18, 18.6)) check(!LootBox() && g_boxOpens == 3 && !g_bursts && Count("Item_Prize") == 1, "a box out of the level, torn open: once, what was in it is here once (105)");
+            if (at(18, 18.6)) pulling = false, check(!LootBox() && g_boxOpens == 3 && !g_bursts && Count("Item_Prize") == 1, "a box out of the level, torn open: once, what was in it is here once (105)");
+            if (at(20, 19.7)) { FObj* b = BoxWith("Item_C"); tug(1, b); check(grabbed && !GrabAllowed(item(b)), "the host holds a box: only its tag can be taken hold of (3125)"); opensWas = g_boxOpens, burstsWas = g_bursts; }
+            if (at(21, 20.4)) check(BoxWith("Item_C") && !PullsTag(BoxWith("Item_C")) && tear("Item_C") > 0.1f && tear("Item_C") < 0.95f && g_boxOpens == opensWas, "...it goes with our hand and tears here, though our game's own hand lets go (3126)");
+            if (at(22, 23.35)) printf("  (box %d, opened %d, bursts %d, Item_C %d)\n", BoxWith("Item_C") != nullptr, g_boxOpens - opensWas, g_bursts - burstsWas, Count("Item_C")), check(!BoxWith("Item_C") && g_boxOpens == opensWas && g_bursts == burstsWas + 1 && Count("Item_C") == 1, "...open: it bursts here, and what's in it comes from the host, once (3127)");
+            if (at(23, 23.4)) { MakeItem("Item_LootBox", {2, 0, 2}, 0); Hover(0, FLD(LootBox(), O_BX_ST, FObj*)); }
+            if (at(24, 23.7)) Grab(0, FLD(LootBox(), O_BX_ST, FObj*)), opensWas = g_boxOpens;
+            if (at(25, 28.4)) printf("  (box %d, opened %d, prizes %d)\n", LootBox() != nullptr, g_boxOpens - opensWas, Count("Item_Prize")), check(!LootBox() && g_boxOpens == opensWas + 1 && Count("Item_Prize") == 2, "we hold a box out of the level, the host tears it open: our game opens it, once (3128)");
         }
         usleep(11000);
     }

@@ -653,6 +653,8 @@ static int Units(bool host) {
         frames(40, 0);
         check(!theirsB->kin && fabsf(mass[1] - 2) < 0.001f && !grav && inter == 1 && fabsf(com.z + 0.1f) < 0.002f, "1620: what the friend holds is a loose body here, as heavy as in their hand, turning about their grip (120)");
         check(VrbOf(mag)->kin && through.size() == 1 && through[0] == VrbOf(mag) && !blade->active, "1621: ...the magazine in it doesn't push it, its blade cuts nothing by itself here (120)");
+        { const Pose was = GoPose((Il2CppObject*)theirsS->go); theirsS->go->pos.x += 0.08f, theirsS->go->rot = QMul({0, sinf(0.4f), 0, cosf(0.4f)}, theirsS->go->rot); const Pose seat = HeldSeat(b); theirsS->go->pos = PosOf(was), theirsS->go->rot = {was.qx, was.qy, was.qz, was.qw};
+          check(sqrtf(Dist2(PosOf(seat), PosOf(was))) < 0.01f && HrLen(HrTurn(seat, was)) < 0.02f, "3171: their gun is shoved aside here: a hand on a part of it is measured from where they really have it (SEAT_OFF)"); }
         worst = 0; frames(90, 1.0f);
         check(worst < 0.15f && far == 0 && theirsS->go->pos.x > 80.8f, "1622: their hand moves: it goes along, a little later (120)");
         {   // 0.46: a magazine goes in or out: the game makes its body anew (HELDKEEP_OFF); its group is worked out anew (GUNFAR_OFF)
@@ -723,6 +725,16 @@ static int Units(bool host) {
         check(r.mine && !roundB->kin, "1628: their round touches the sword in your hand: it's yours at once and lies loose on it (122)");
         ItemPlace at = PlaceOf(r); if (at.kind == NK_WORLD) RideSay(r, at);
         check((at.flags & NF_RIDES) && at.parent == 1601 && fabsf(at.rel.py - 0.02f) < 0.001f && fabsf(at.rel.px) < 0.001f, "1629: ...the friend hears where on the sword it lies (122)");
+        {   // a round out of the friend's handful, for a moment, as they load your gun
+            const auto propsWas = NA.offDefProps; NA.offDefProps = 0x70; FObj* def = (FObj*)StorableItemDef(KeyStorable(r.key)); char* hadProps = FLD(def, 0x70, char*); FLD(def, 0x70, char*) = MkList({New(&kRoundKind)});
+            auto theirs = [&](double left) { r.mine = false, r.claimed = false, r.kind = r.curKind = NK_WORLD; MakeFollower(r); r.madeAt = NowSec() - 0.2, r.handAt = NowSec() - left, r.unplaced = 0, r.nudge.againAt = 0; g_touched.clear(), g_touchLater.clear(), g_riding.clear(); };
+            auto touch = [&] { NudgeBump(r, (Il2CppObject*)mineB); CarryFrame(NowSec()); };
+            theirs(0.02); touch(); const bool at1 = r.mine; r.kind = r.curKind = NK_RIGHT; CarryFrame(NowSec()); const bool at2 = r.mine; r.kind = r.curKind = NK_WORLD; r.handAt = NowSec() - 1; CarryFrame(NowSec());
+            check(!at1 && !at2 && !r.mine && IsRoundKind((Il2CppObject*)def), "3201: a round that left your friend's hand just now touches your gun, and is back in their hand: it stays theirs (BUNCHKEEP_OFF)");
+            theirs(0.02); touch(); const bool early = r.mine; r.handAt = NowSec() - 0.5; CarryFrame(NowSec()); check(!early && r.mine, "3202: ...it stays lying there: yours, 0.4 s later, though nothing bumps again (122)");
+            theirs(0.02); touch(); r.handAt = NowSec() - 0.5; const Vec3 lay = round->go->pos; round->go->pos.y += 0.5f; CarryFrame(NowSec()); check(!r.mine, "3203: ...it fell off meanwhile: not yours"); round->go->pos = lay;
+            FLD(def, 0x70, char*) = hadProps; NA.offDefProps = propsWas; r.handAt = -1e9; g_touchLater.clear();
+        }
         r.mine = false, r.claimed = false, r.kind = r.curKind = NK_WORLD; MakeFollower(r);  // now the other way round: it lies on THEIR sword
         b.kind = NK_RIGHT; frames(20, 0); NetPosePacket np = {}; np.session = 5, np.level = g_netLevel, np.count = 1, np.seq = r.lastSeq + 1; np.e[0].id = 1604, np.e[0].epoch = r.epoch, np.e[0].parent = 1602, np.e[0].kind = NK_WORLD, np.e[0].flags = NF_RIDES, np.e[0].p[1] = 0.02f, np.e[0].q[3] = 32767;
         OnNetPosePacket((char*)&np, offsetof(NetPosePacket, e) + sizeof(NetPoseEntry)); frames(40, 0); worst = 0; float apart = 0; for (int q = 0; q < 60; q++) { frames(1, 1.5f); apart = fmaxf(apart, fabsf(round->go->pos.x - theirsS->go->pos.x)); }
@@ -801,7 +813,7 @@ static int Units(bool host) {
             g_remote.flags = 4; run(0.1f); const bool tube = !g_solid[0].on && g_solid[1].on; g_remote.flags = 0; g_localGrinding = true; run(0.1f); check(tube && !g_solid[1].on, "2027: in the grinder nobody's body is solid"); g_localGrinding = false;
             {   FObj *who = New(&kObj), *motor = New(&kObj); const size_t c0 = HB.offChar, m0 = HB.offMotor, l0 = HB.offMeets; HB.offChar = 0x70, HB.offMotor = 0x30, HB.offMeets = 0x38; FObj* pl = New(&kObj, "player2"); FLD(pl, 0x70, FObj*) = who; FLD(who, 0x30, FObj*) = motor; FLD(motor, 0x38, uint32_t) = 0xfff00048u;
                 Il2CppObject* was = g_netPlayer; g_netPlayer = (Il2CppObject*)pl; MoverPasses(0); g_netPlayer = was; HB.offChar = c0, HB.offMotor = m0, HB.offMeets = l0;
-                check(FLD(motor, 0x38, uint32_t) == 0xc1f00048u, "2028: a player that was there before the layers: their mover doesn't meet the friend's body any more"); }
+                check(FLD(motor, 0x38, uint32_t) == 0xc0f00048u, "2028: a player that was there before the layers: their mover doesn't meet the friend's body any more"); }
             {   // an enemy beside both
                 FObj *so = New(&kObj), *bod = New(&kObj, "sosigbody"), *lk = New(&kObj, "link"), *lgo = New(&kGO, "linkgo"), *hat = New(&kGO, "hat"); so->go = bod->go = lk->go = lgo; lgo->kids = {hat}; lgo->pos = {x + 0.6f, 1, 0};
                 FObj* flesh = shape("flesh"); lgo->comps = {flesh}; static FObj* core; core = lk; auto to = [&] { return meets[flesh]; };
@@ -820,6 +832,10 @@ static int Units(bool host) {
                 g_heldOut[1].id = 2995, g_heldOut[1].mass = 3; g_heldOut[0].id = 2997, g_heldOut[0].mass = 0.1f; run(0.3f); const uint32_t held = meets[gun];
                 check(held == (hands | body), "2995: a gun in your hand meets your friend's empty hand, and still what it met before"); check(!meets[lies] && !meets[round], "2996: ...what lies about and a single round don't");
                 PvWeapon w; MeetsBits((Il2CppObject*)gun, body, false); (void)w; check(meets[gun] == hands, "2997: ...a blade that's let through their body is still met by their hand");
+                { const auto clWas = BL.mClosest; auto invWas = il2cpp_runtime_invoke; static decltype(invWas) before; before = invWas; BL.mClosest = MI(3129); static char boxed[0x20]; const Vec3 g = gun->go->pos;
+                  il2cpp_runtime_invoke = [](const MethodInfo* m, void* s, void** a, Il2CppObject** e) -> Il2CppObject* { if (m != BL.mClosest) return before(m, s, a, e); *e = nullptr; *(Vec3*)(boxed + 0x10) = ((FObj*)s)->go->pos; return (Il2CppObject*)boxed; };
+                  const bool in = InWhatYouHold({g.x + 0.03f, g.y, g.z}, 0.06f), out = InWhatYouHold({g.x + 0.1f, g.y, g.z}, 0.06f); il2cpp_runtime_invoke = invWas; BL.mClosest = clWas;
+                  check(in && !out, "3129: their hand let go of a part of your gun: it's solid again once it's out of there (HANDCLEAR_OFF)"); }
                 g_heldOut[1] = HeldOut(); run(0.3f); check(!meets[gun], "2998: ...let go of it: not any more"); g_heldOut[0] = o0, g_heldOut[1] = o1; for (auto& m : g_heldMeets) HeldMeetsEnd(m); g_net.clear(); g_cfg.handBody = false;
             }
             x += 0.5f; run(0.25f); const bool hop = !g_solid[0].on && g_solid[1].on; run(1.f); check(hop && g_solid[0].on && fabsf(bx[0]->pos.x - x) < 0.01f, "2031: a teleport of half a metre: their body isn't dragged through what's on the way");
@@ -827,7 +843,7 @@ static int Units(bool host) {
                 const auto was0 = g_held[0], was1 = g_held[1]; g_held[0] = g_held[1] = {};
                 const size_t nc = NU.offHandCol, a0 = HB.offHolding, b0 = HB.offClear, w0 = HB.offWrist; void* h0[2]; NU.offHandCol = 0x30, HB.offHolding = 0x20, HB.offClear = 0x21, HB.offWrist = 0x22; FObj* hc[2]; for (int h = 0; h < 2; h++) h0[h] = FLD(g_hand[h], 0x30, void*), hc[h] = New(&kObj, "hc"), FLD(g_hand[h], 0x30, FObj*) = hc[h];
                 const size_t p0 = HB.offPalm, f0 = HB.offFinger; HB.offPalm = 0x38, HB.offFinger = 0x40; FObj *palm = shape("palm"), *tip = shape("tip"); FLD(hc[0], 0x38, FObj*) = palm, FLD(hc[0], 0x40, FObj*) = tip; run(0.3f);
-                check(meets[palm] == (1u << kDogSolid | 1u << kDogHands | 1u << kHitLayer) && meets[tip] == meets[palm], "2023: your own hand meets your friend's body and hands, though no item does (0.48)"); HB.offPalm = p0, HB.offFinger = f0;
+                check(meets[palm] == (1u << kDogSolid | 1u << kDogHands | 1u << kHitLayer | 1u << kFleshLayer) && meets[tip] == meets[palm], "2023: your own hand meets your friend's body and hands, though no item does (0.48)"); HB.offPalm = p0, HB.offFinger = f0;
                 const int free = MyHandsSolid(g_netPlayer); FLD(hc[1], 0x20, bool) = true; const int one = MyHandsSolid(g_netPlayer); FLD(hc[0], 0x21, bool) = true; const int none = MyHandsSolid(g_netPlayer); FLD(hc[0], 0x21, bool) = FLD(hc[1], 0x20, bool) = false; FLD(hc[0], 0x22, bool) = true; const int menu = MyHandsSolid(g_netPlayer);
                 check(free == 3 && one == 1 && none == 0 && menu == 2, "2033: your friend is told which of your hands is solid: not one that holds something, has just let go or is on the wrist menu");
                 for (int h = 0; h < 2; h++) FLD(g_hand[h], 0x30, void*) = h0[h]; NU.offHandCol = nc, HB.offHolding = a0, HB.offClear = b0, HB.offWrist = w0; g_held[0] = was0, g_held[1] = was1;
