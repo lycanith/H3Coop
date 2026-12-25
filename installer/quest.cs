@@ -334,7 +334,7 @@ namespace H3Coop
             }
             finally { File.Delete(tmp); }
             if (!Look().Installed) throw new Stop("The game isn't installed after all. Install H3VR2 from the store, then try again.");
-            ui.Say("Done. H3Coop " + mod.Version + " is on the headset. Unplug it and start H3VR2.", Kind.Ok);
+            ui.Say("Done. You can unplug the headset.", Kind.Ok);
         }
 
         public void Setup()

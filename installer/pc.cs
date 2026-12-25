@@ -47,7 +47,7 @@ namespace H3Coop
                 List<string> why;
                 if (Setup(ui, kit, answers, out need, out why))
                 {
-                    ui.Say("Done. Start H3VR2 in Venture. In the main menu, press Co-op before you pick a save.", Kind.Ok);
+                    ui.Say("Done.", Kind.Ok);
                     return;
                 }
                 if (need == null) throw new Stop(why.Count > 0 ? string.Join("\n", why) : "The setup stopped without saying why. Try again.");
@@ -111,7 +111,7 @@ namespace H3Coop
         static void Main()
         {
             Look.Start();
-            Window w = new Window("H3Coop for PC", "For H3VR2 in Venture. Version " + Res.Text("version.txt"), "Quit H3VR2, then press Install.");
+            Window w = new Window("H3Coop for PC", "For H3VR2 in Venture. Version " + Res.Text("version.txt"), "Quit H3VR2, then press Install. Venture can stay open.");
             w.Add("Install H3Coop", true, delegate { PcSetup.Run(w); });
             Application.Run(w);
         }

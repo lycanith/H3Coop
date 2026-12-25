@@ -18,6 +18,7 @@ For PC through Venture, and Quest 3 and 3S (barely tested there so far).
 - More enemies and loot for bigger groups, if the host wants
 - PvP, if you both turn it on
 - Kick, ban and whitelist
+- You're all hot dogs
 
 ## Install
 

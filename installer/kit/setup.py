@@ -237,12 +237,33 @@ def is_patched(apk):
     with zipfile.ZipFile(apk) as z:
         return "lib/arm64-v8a/libmain_orig.so" in z.namelist()
 
+def is_game(line):
+    """Venture starts venture-runtime.exe for the game, and with --prepare by itself while it's open: that isn't the game."""
+    return PKG in line and "--prepare" not in line
+
 def game_running():
+    """Is H3VR2 running? Venture may be open (Admin, 24 Dec 2026)."""
     try:
         r = subprocess.run(["tasklist"], capture_output=True, text=True, errors="replace")
     except OSError:
         return False
-    return "venture-runtime" in r.stdout.lower()
+    if "venture-runtime" not in r.stdout.lower():
+        return False
+    ask = "Get-CimInstance Win32_Process -Filter \"Name='venture-runtime.exe'\" | ForEach-Object { 'runs ' + $_.CommandLine }"
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ask], capture_output=True, text=True, errors="replace",
+                           stdin=subprocess.DEVNULL, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return False  # (Windows doesn't say: a running game holds its files, and swap() notices that)
+    return any(is_game(x) for x in r.stdout.splitlines() if x.startswith("runs "))
+
+def swap(new, old):
+    """Puts the new file in the old one's place, or leaves everything as it was."""
+    try:
+        os.replace(new, old)
+    except OSError:
+        os.remove(new)
+        sys.exit("H3VR2's files are in use. Close the game and Venture, then try again.")
 
 def install(new_apk, folder, plan):
     """Swaps the APK in the game folder and writes its new size into plan.json."""
@@ -255,7 +276,7 @@ def install(new_apk, folder, plan):
     if text.count(str(old).encode()) != 1:
         os.remove(apk + ".new")
         sys.exit("plan.json doesn't look as expected; nothing was installed.")
-    os.replace(apk + ".new", apk)
+    swap(apk + ".new", apk)
     text = text.replace(str(old).encode(), str(os.path.getsize(apk)).encode())
     was = next(f.get("sha256") for f in plan["files"] if f["name"] == f"{PKG}.apk")
     if was:
@@ -334,7 +355,7 @@ def main():
     java = find_java()
     print(f"\nUsing Java: {java or 'none, not needed'}")
     if game_running():
-        print("\nH3VR2 is running. Quit the game, then run setup again.")
+        print("\nH3VR2 is running. Quit the game, then try again.")
         return 1
 
     # The mod goes into the game's own folder, with the game's own version number

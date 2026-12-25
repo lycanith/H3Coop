@@ -51,7 +51,7 @@ csc("H3Coop-Quest-Setup.exe", ["/target:winexe", ...look, ...QUEST], ["window.cs
 if (TEST) {
     csc("work/flow.exe", ["/target:exe", "/define:TEST", ...PC, ...QUEST.filter((r) => !PC.includes(r))], ["window.cs", "pc.cs", "apk.cs", "quest.cs", "test/flow.cs"]);
     // a kit whose setup.py finds no game until it's told the right folder (the real one would look on all drives, and find ours)
-    const stub = `import os, sys\nd = os.environ.get("H3COOP_GAMES", "")\nprint("Looking for H3VR2 on all drives (a few seconds)...")\nif d.endswith("right"):\n    print("Your game: here")\n    sys.exit(0)\nif d.endswith("running"):\n    print("H3VR2 is running. Quit the game, then run setup again.")\n    sys.exit(1)\nprint("@need games")\nprint("not for the window")\nsys.exit(1)\n`;
+    const stub = `import os, sys\nd = os.environ.get("H3COOP_GAMES", "")\nprint("Looking for H3VR2 on all drives (a few seconds)...")\nif d.endswith("right"):\n    print("Your game: here")\n    sys.exit(0)\nif d.endswith("running"):\n    print("H3VR2 is running. Quit the game, then try again.")\n    sys.exit(1)\nprint("@need games")\nprint("not for the window")\nsys.exit(1)\n`;
     const items = [await newEntry("H3Coop/setup.py", new TextEncoder().encode(stub), DEFLATED)];
     for (const f of readdirSync(join(KIT, "python"))) items.push(await newEntry("H3Coop/python/" + f, new Uint8Array(readFileSync(join(KIT, "python", f))), DEFLATED));
     const z = writeZip(items);

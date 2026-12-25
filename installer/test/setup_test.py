@@ -25,6 +25,25 @@ def get(path):
     with open(path, "rb") as f:
         return f.read()
 
+# ==== the game or only Venture? ====
+run = 'runs "C:\\x\\venture-runtime.exe" "--game" "C:\\x\\games\\%s\\1" "--package" "%s" "--account" "local"'
+game, other = run % (setup.PKG, setup.PKG), run % ("com.other", "com.other")
+check(setup.is_game(game), "the game is running")
+check(not setup.is_game(game + ' "--prepare" "--log" "x"') and not setup.is_game(other), "Venture preparing the game, or another game: not H3VR2")
+with tempfile.TemporaryDirectory() as t:
+    new, old = put(os.path.join(t, "a.new"), b"new"), put(os.path.join(t, "a"), b"old")
+    if os.name == "nt":
+        with open(old, "rb"):
+            try:
+                setup.swap(new, old)
+                said = ""
+            except SystemExit as e:
+                said = str(e.code)
+        check("in use" in said and get(old) == b"old" and not os.path.exists(new), "a file in use: said, and nothing changed")
+        put(new, b"new")
+    setup.swap(new, old)
+    check(get(old) == b"new" and not os.path.exists(new), "a free one is swapped")
+
 with tempfile.TemporaryDirectory() as t:
     kit, local = os.path.join(t, "kit"), os.path.join(t, "local")
     setup.HERE, setup.MINE = kit, os.path.join(kit, "my-setup.json")

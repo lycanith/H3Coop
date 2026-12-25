@@ -4,7 +4,7 @@ Download the installer from the [latest release](../../../releases/latest). If W
 
 ## PC
 
-1. Install H3VR2 in Venture, start it once, and quit.
+1. Install H3VR2 in Venture, start it once, then quit the game.
 2. Run `H3Coop-PC-Setup.exe`.
 
 If it asks for a folder, it wants the one where Venture keeps its games (it's in Venture's settings). If Windows asks about Venture and the network, allow it.
