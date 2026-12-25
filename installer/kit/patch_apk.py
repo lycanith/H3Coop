@@ -77,6 +77,46 @@ def set_version_code(manifest, new=None):
         chunk += csize
     sys.exit("could not find versionCode in AndroidManifest.xml")
 
+MICROPHONE = "android.permission.RECORD_AUDIO"
+
+def with_microphone(manifest):
+    """The binary AndroidManifest.xml with the permission for the microphone (voice chat): the game itself has none, and
+    without it Android doesn't even ask. A copy of the element for INTERNET, naming one more string."""
+    out, chunk, new, pool = bytearray(manifest[:8]), 8, None, []
+    while chunk < len(manifest):
+        ctype, hsize, csize = struct.unpack_from("<HHI", manifest, chunk)
+        piece = bytes(manifest[chunk:chunk + csize])
+        if ctype == 0x0001:  # RES_STRING_POOL_TYPE, UTF-16
+            n, styles, flags, start, _ = struct.unpack_from("<5I", piece, 8)
+            if styles or flags & 0x100:
+                sys.exit("unexpected strings in AndroidManifest.xml")
+            at = struct.unpack_from("<%dI" % n, piece, hsize)
+            pool = [piece[start + o + 2:start + o + 2 + 2 * struct.unpack_from("<H", piece, start + o)[0]].decode("utf-16le") for o in at]
+            if MICROPHONE in pool:
+                return bytes(manifest)
+            data, new = piece[start:], n
+            word = struct.pack("<H", len(MICROPHONE)) + MICROPHONE.encode("utf-16le") + b"\0\0"
+            offsets = struct.pack("<%dI" % (n + 1), *at, len(data))
+            data += word + b"\0" * (-len(word) % 4)
+            piece = struct.pack("<HHIIIIII", 1, hsize, hsize + len(offsets) + len(data), n + 1, 0, flags, hsize + len(offsets), 0) + offsets + data
+        out += piece
+        if ctype == 0x0103 and new and pool[struct.unpack_from("<I", piece, hsize + 4)[0]] == "uses-permission":  # its end
+            size = struct.unpack_from("<I", manifest, last + 4)[0]
+            copy = bytearray(manifest[last:last + size])
+            a = 16 + 20  # its one attribute: namespace, name, text; then size, 0, type, the text again
+            if size != 56 or pool[struct.unpack_from("<I", copy, a + 8)[0]] != "android.permission.INTERNET":
+                sys.exit("unexpected permission in AndroidManifest.xml")
+            struct.pack_into("<I", copy, a + 8, new)
+            struct.pack_into("<I", copy, a + 16, new)
+            out += copy + piece
+            new = None
+        last = chunk
+        chunk += csize
+    if new is not None or not pool:
+        sys.exit("could not add the microphone to AndroidManifest.xml")
+    struct.pack_into("<I", out, 4, len(out))
+    return bytes(out)
+
 def aligned_write(zout, info, data, compress):
     """Write one entry. Uncompressed entries get their data 4-byte aligned
     (16 KB for .so files), like Android's zipalign."""
@@ -185,7 +225,7 @@ def main():
                 data = zin.read(info)
                 compress = info.compress_type != zipfile.ZIP_STORED
                 if n == "AndroidManifest.xml":
-                    data, old_vc, new_vc = set_version_code(data, a.version_code)
+                    data, old_vc, new_vc = set_version_code(with_microphone(data), a.version_code)
                     print(f"versionCode {new_vc}" + (f" (was {old_vc})" if old_vc != new_vc else ""))
                 if n == LIB_DIR + "libmain.so":
                     orig = zipfile.ZipInfo(LIB_DIR + "libmain_orig.so", date_time=info.date_time)

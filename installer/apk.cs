@@ -199,6 +199,57 @@ namespace H3Coop
             throw new Exception("libh3coop.so has no settings block: wrong file?");
         }
 
+        // the manifest with the permission for the microphone, for voice chat, as patch_apk.py's with_microphone
+        const string Microphone = "android.permission.RECORD_AUDIO";
+        public static byte[] WithMicrophone(byte[] x)
+        {
+            string odd = "the game's manifest has another form now";
+            List<byte[]> r = new List<byte[]>();
+            List<string> pool = null;
+            int fresh = -1, last = 0;
+            for (int c = 8; c < x.Length; )
+            {
+                int type = BitConverter.ToUInt16(x, c), head = BitConverter.ToUInt16(x, c + 2), size = BitConverter.ToInt32(x, c + 4);
+                if (size < 8 || c + size > x.Length) throw new Exception("the game's manifest is broken");
+                byte[] piece = Cut(x, c, size);
+                if (type == 0x0001)
+                {
+                    int n = BitConverter.ToInt32(x, c + 8), flags = BitConverter.ToInt32(x, c + 16), start = BitConverter.ToInt32(x, c + 20);
+                    if (BitConverter.ToInt32(x, c + 12) != 0 || (flags & 0x100) != 0) throw new Exception(odd);
+                    pool = new List<string>();
+                    for (int i = 0; i < n; i++)
+                    {
+                        int o = c + start + BitConverter.ToInt32(x, c + head + 4 * i);
+                        pool.Add(Encoding.Unicode.GetString(x, o + 2, 2 * BitConverter.ToUInt16(x, o)));
+                    }
+                    if (pool.Contains(Microphone)) return x;
+                    byte[] word = Join(BitConverter.GetBytes((ushort)Microphone.Length), Encoding.Unicode.GetBytes(Microphone + "\0"));
+                    byte[] data = Join(Cut(x, c + start, size - start), word, new byte[(4 - word.Length % 4) % 4]);
+                    byte[] offsets = Join(Cut(x, c + head, 4 * n), N32((uint)(size - start)));
+                    fresh = n;
+                    piece = Join(Cut(x, c, 4), N32((uint)(head + offsets.Length + data.Length)), N32((uint)n + 1), N32(0), N32((uint)flags), N32((uint)(head + offsets.Length)), N32(0), offsets, data);
+                }
+                r.Add(piece);
+                if (type == 0x0103 && fresh >= 0 && pool[BitConverter.ToInt32(x, c + head + 4)] == "uses-permission")
+                {
+                    byte[] copy = Cut(x, last, BitConverter.ToInt32(x, last + 4));
+                    if (copy.Length != 56 || pool[BitConverter.ToInt32(copy, 44)] != "android.permission.INTERNET") throw new Exception(odd);
+                    N32((uint)fresh).CopyTo(copy, 44);
+                    N32((uint)fresh).CopyTo(copy, 52);
+                    r.Add(copy);
+                    r.Add(piece);
+                    fresh = -1;
+                }
+                last = c;
+                c += size;
+            }
+            if (pool == null || fresh >= 0) throw new Exception(odd);
+            byte[] all = Join(Cut(x, 0, 8), Join(r.ToArray()));
+            N32((uint)all.Length).CopyTo(all, 4);
+            return all;
+        }
+        static byte[] Cut(byte[] b, int at, int n) { byte[] r = new byte[n]; Buffer.BlockCopy(b, at, r, 0, n); return r; }
+
         static List<Entry> Game(Zip z)   // the game's own entries, from the store's copy or from one with H3Coop in it
         {
             bool patched = z.Find(Lib + "libmain_orig.so") != null;
@@ -220,6 +271,7 @@ namespace H3Coop
             bool found = false;
             foreach (Entry it in Game(z))
             {
+                if (it.Name == "AndroidManifest.xml") { items.Add(Zip.New(it.Name, WithMicrophone(it.Content()), it.Method == 0 ? 0 : 8, it)); continue; }
                 if (it.Name != Lib + "libmain.so") { items.Add(it); continue; }
                 found = true;
                 int method = it.Method == 0 ? 0 : 8;
