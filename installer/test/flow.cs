@@ -115,17 +115,17 @@ esac
             Console.WriteLine("# the store's copy");
             Device(store, b, true);
             Script ui = new Script();
-            On(ui, "0.55.0").Setup();
+            On(ui, "0.55.1").Setup();
             Ok(Mine() && ui.Has("Ok: Done."), "the game is the H3Coop copy, with our signature");
             Ok(SaveAt(false) && ObbAt(false), "save and game data are where the game looks for them");
             Ok(TmpGone() && !Directory.Exists(P("sdcard/Android/data/h3coop-backup-com.rustltd.h3vr2")), "nothing left behind");
             Ok(Kept() == 1 && ui.Asked.Count == 1, "a copy of the save is on this PC; asked once");
-            Ok(File.ReadAllText(P("sdcard/Android/data/com.rustltd.h3vr2/files/h3coop-patch.txt")).StartsWith("version=0.55.0\nkey=h3coop-headset\n"), "the version mark is there");
+            Ok(File.ReadAllText(P("sdcard/Android/data/com.rustltd.h3vr2/files/h3coop-patch.txt")).StartsWith("version=0.55.1\nkey=h3coop-headset\n"), "the version mark is there");
             string l = ShellLog();
             Ok(l.IndexOf("stat -c %s '/data/local/tmp/h3coop-game.apk'") >= 0 && l.IndexOf("stat -c %s '/data/local/tmp/h3coop-game.apk'") < l.IndexOf("pm uninstall"), "the new copy was whole on the headset before the old one went");
             Zip was = Zip.Read(store), now = Zip.Read(File.ReadAllBytes(P(App + "/base.apk")));
             Ok(Apk.Same(was.Find(Apk.Lib + "libmain.so").Content(), now.Find(Apk.Lib + "libmain_orig.so").Content()) && Apk.Same(was.Find("assets/bin/Data/data.unity3d").Content(), now.Find("assets/bin/Data/data.unity3d").Content()), "the game's own files are unchanged");
-            Ok(Apk.Same(now.Find(Apk.Lib + "libmain.so").Content(), Res.Bytes("libmain.so")) && now.Find("META-INF/CERT.RSA") == null && now.Find("META-INF/services/kept") != null && Apk.Version(now) == "0.55.0", "the mod is in, the old signature's files are out");
+            Ok(Apk.Same(now.Find(Apk.Lib + "libmain.so").Content(), Res.Bytes("libmain.so")) && now.Find("META-INF/CERT.RSA") == null && now.Find("META-INF/services/kept") != null && Apk.Version(now) == "0.55.1", "the mod is in, the old signature's files are out");
             Ok(now.Entries.TrueForAll(delegate(Entry e) { return e.Method != 0 || e.Data.At % (e.Name.EndsWith(".so") ? 16384 : 4) == 0; }), "libraries lie at 16 KB, the rest at 4 bytes");
             foreach (Entry e in now.Entries) if (Zip.Crc32(e.Content()) != e.Crc) Ok(false, "checksum of " + e.Name);
 
@@ -153,10 +153,10 @@ esac
             Console.WriteLine("# the install fails after the uninstall");
             Device(store, b, true);
             Put("state/fail", "");
-            string m = Stops(delegate { On(new Script(), "0.55.0").Setup(); });
+            string m = Stops(delegate { On(new Script(), "0.55.1").Setup(); });
             Ok(m.Contains("safe on the headset") && !Installed() && SaveAt(true) && ObbAt(true), "stops, and says where save and data are");
-            Ok(Stops(delegate { On(new Script(), "0.55.0").Setup(); }).Contains("Put back first") && SaveAt(true), "install again: Put back comes first");
-            On(new Script(), "0.55.0").Recover();
+            Ok(Stops(delegate { On(new Script(), "0.55.1").Setup(); }).Contains("Put back first") && SaveAt(true), "install again: Put back comes first");
+            On(new Script(), "0.55.1").Recover();
             Ok(Mine() && SaveAt(false) && ObbAt(false) && TmpGone(), "Put back finishes it");
 
             Console.WriteLine("# the cable comes out");
@@ -164,27 +164,27 @@ esac
             {
                 Device(store, b, true);
                 Put("state/gone-after", at);
-                m = Stops(delegate { On(new Script(), "0.55.0").Setup(); });
+                m = Stops(delegate { On(new Script(), "0.55.1").Setup(); });
                 bool half = m.Contains("stopped answering") && (SaveAt(true) || SaveAt(false)) && (ObbAt(true) || ObbAt(false));
-                On(new Script(), "0.55.0").Recover();
+                On(new Script(), "0.55.1").Recover();
                 Ok(half && Installed() && SaveAt(false) && ObbAt(false), "after \"" + at + "\": nothing lost, Put back finishes it");
             }
             Device(store, b, true);
             Put("state/cut-pull", "");
             string before = Snapshot();
-            Ok(Stops(delegate { On(new Script(), "0.55.0").Setup(); }).Contains("didn't arrive complete") && Snapshot() == before, "the game arrives cut off: nothing changed");
+            Ok(Stops(delegate { On(new Script(), "0.55.1").Setup(); }).Contains("didn't arrive complete") && Snapshot() == before, "the game arrives cut off: nothing changed");
             Put("state/cut-push", "");
-            Ok(Stops(delegate { On(new Script(), "0.55.0").Setup(); }).Contains("isn't complete") && Installed() && !Mine() && SaveAt(false) && ObbAt(false), "the new copy arrives cut off: the game stays as it was");
-            On(new Script(), "0.55.0").Setup();
+            Ok(Stops(delegate { On(new Script(), "0.55.1").Setup(); }).Contains("isn't complete") && Installed() && !Mine() && SaveAt(false) && ObbAt(false), "the new copy arrives cut off: the game stays as it was");
+            On(new Script(), "0.55.1").Setup();
             Ok(Mine() && SaveAt(false) && ObbAt(false) && TmpGone(), "...and the next try works");
 
             Console.WriteLine("# a new save in between");
             Device(store, b, true);
             Put("state/fail", "");
-            Stops(delegate { On(new Script(), "0.55.0").Setup(); });
+            Stops(delegate { On(new Script(), "0.55.1").Setup(); });
             Put(App + "/base.apk", store);
             Put("sdcard/Android/data/com.rustltd.h3vr2/files/SaveData/Profile1/new.gz", "new");
-            On(new Script(), "0.55.0").Recover();
+            On(new Script(), "0.55.1").Recover();
             string[] news = Directory.GetDirectories(P("sdcard/Android/data"), "h3coop-new-*");
             Ok(SaveAt(false) && news.Length == 1 && File.Exists(Path.Combine(news[0], "files\\SaveData\\Profile1\\new.gz")), "the real save is back, the new one is kept aside");
 
@@ -193,7 +193,7 @@ esac
             {
                 Device(store, b, true);
                 prepare();
-                string s = Snapshot(), said = Stops(delegate { On(new Script(yes), "0.55.0").Setup(); });
+                string s = Snapshot(), said = Stops(delegate { On(new Script(yes), "0.55.1").Setup(); });
                 Ok(said.Contains(want) && Snapshot() == s, what);
             };
             no("not enough room", delegate { Put("state/free", "100000"); }, new bool[0], "Make room");
@@ -206,22 +206,22 @@ esac
             Console.WriteLine("# the rest");
             Device(store, "200700", true);
             ui = new Script(true, true);
-            On(ui, "0.55.0").Setup();
+            On(ui, "0.55.1").Setup();
             Ok(Mine() && ui.Asked.Count == 2 && ui.Asked[0].Contains("200700"), "another game version, wanted anyway");
             Device(store, b, true);
             Put("state/refuse", "");
-            Ok(Stops(delegate { On(new Script(), "0.55.0").Setup(); }).Contains("Everything is as it was") && Installed() && !Mine() && SaveAt(false) && ObbAt(false) && TmpGone(), "the uninstall is refused: all put back");
+            Ok(Stops(delegate { On(new Script(), "0.55.1").Setup(); }).Contains("Everything is as it was") && Installed() && !Mine() && SaveAt(false) && ObbAt(false) && TmpGone(), "the uninstall is refused: all put back");
             Device(store, b, false);
             ui = new Script();
-            On(ui, "0.55.0").Setup();
+            On(ui, "0.55.1").Setup();
             Ok(Mine() && ObbAt(false) && ui.Has("Warn: There's no save"), "never started: works, and says there's no save yet");
             Device(Flat(Apk.Patch(store, Res.Bytes("libmain.so"), Res.Bytes("libh3coop.so"), "0.40.0", Other())), b, true);
-            On(new Script(), "0.55.0").Setup();
+            On(new Script(), "0.55.1").Setup();
             Zip z = Zip.Read(File.ReadAllBytes(P(App + "/base.apk")));
-            Ok(Mine() && SaveAt(false) && Apk.Version(z) == "0.55.0" && Apk.Same(z.Find(Apk.Lib + "libmain_orig.so").Content(), was.Find(Apk.Lib + "libmain.so").Content()), "a copy with another key's H3Coop: replaced, the game's own library kept");
+            Ok(Mine() && SaveAt(false) && Apk.Version(z) == "0.55.1" && Apk.Same(z.Find(Apk.Lib + "libmain_orig.so").Content(), was.Find(Apk.Lib + "libmain.so").Content()), "a copy with another key's H3Coop: replaced, the game's own library kept");
             Put("sdcard/Android/data/com.rustltd.h3vr2/files/h3coop.log", "log");
             ui = new Script();
-            On(ui, "0.55.0").GetLog();
+            On(ui, "0.55.1").GetLog();
             Ok(ui.Has("The log is on this PC") && Directory.GetFiles(keep, "*.log").Length == 1, "the log comes over");
             byte[] bad = File.ReadAllBytes(P(App + "/base.apk"));
             bad[bad.Length / 3] ^= 1;
@@ -234,7 +234,7 @@ esac
                 Device(store, b, true);
                 Put("state/devices", list);
                 ui = new Script(yes);
-                string got = Stops(delegate { On(ui, "0.55.0"); });
+                string got = Stops(delegate { On(ui, "0.55.1"); });
                 Ok((got + string.Join("\n", ui.Said.ToArray()) + string.Join("\n", ui.Asked.ToArray())).Contains(want) && (got.Length == 0) == list.EndsWith(quest) || got.Length > 0 && got.Contains(want), what);
             };
             find("nothing plugged in", "List of devices attached\n", new bool[0], "No headset answered");
@@ -249,7 +249,7 @@ esac
             string was2 = keep;
             keep += "-file";   // (a file where the folder should be: nothing can be written there)
             ui = new Script();
-            On(ui, "0.55.0").Setup();
+            On(ui, "0.55.1").Setup();
             Ok(Mine() && ui.Said.Exists(delegate(string x) { return x.Contains("saves\\h3vr2-save-"); }), "Documents can't be written to: the copy goes elsewhere, and it says where");
             keep = was2;
             find("only a phone, not wanted", "PHONE1 device model:Pixel_9\n", new[] { false }, "Nothing was changed");
