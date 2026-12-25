@@ -23,8 +23,18 @@ static NetItem* SocketsGun(Il2CppObject* socket) {
     NetItem* n = UAlive(v) ? NetByKey(v) : nullptr;
     return n || !UAlive(v) ? n : NetByKey(KeyVrb(v));
 }
+// For a moment it stays out
+static struct { uint32_t id = 0; double at = -1e9; } g_clipOuted;
+static const double kClipOutFor = 0.8;
+static bool ClipStays() { return PieceOn("CLIPSTAY_OFF"); }
 static void hk_ClipTrigger(Il2CppObject* self, Il2CppObject* other, const MethodInfo* mi) {
     if (ClipDockOn() && NetOn() && self) {
+        NetItem* outed = NowSec() - g_clipOuted.at < kClipOutFor && ClipStays() ? NetById(g_clipOuted.id) : nullptr;
+        Il2CppObject* sock = outed && UAlive(outed->key) ? RefAt(self, CD.offSocket) : nullptr;
+        if (UAlive(sock) && Dist2(GetPos(KeyTransform(outed->key)), GetPos(CallObj0(H.mCompTransform, sock))) < 0.35f * 0.35f) {
+            NLOG("%s was just taken out of your rifle: it doesn't go back in yet (116)", NN(*outed));
+            return;
+        }
         bool bring = false;
         for (auto& n : g_net) bring |= n.heldLocal && ClipInHand(n);
         NetItem* gun = bring ? SocketsGun(RefAt(self, CD.offSocket)) : nullptr;
@@ -115,10 +125,12 @@ static struct {
     // the pushing hand; may be missing
     size_t offPushGp = 0, offTilt = 0, offOwnPose = 0, offAnimGp = 0, offPose = 0;  // StripperClip, StripperClipSocket, RoundInsertAnimator, GrabPoint
     const MethodInfo* mPose = nullptr;
+    size_t offUpside = 0;  // StripperClip.InsertedUpsideDown
 } CP;
 enum { CLIP_PUSH = 1, CLIP_OUT = 2 };
 enum { CW_BAD = PW_PIECE, CW_NOTIN, CW_YOURHAND, CW_EMPTY, CW_FULL, CW_STUCK };
-static const float kClipStep = 0.02f, kClipPull = 0.05f;
+static double LeadWait();  // partstate.inc: how long their game may take to answer
+static const float kClipStep = 0.02f, kClipPull = 0.05f, kClipPullFull = 0.09f;
 static const double kClipFeed = 3.0;                      // s: a round that hasn't gone in by then doesn't any more
 static const uint8_t kClipWhat = 6;
 
@@ -138,6 +150,7 @@ static void ResolveClipPush() {
         CP.offPushGp = FieldOff(C, "_loadInsertGrabPoint"), CP.offTilt = FieldOff(C, "_loadHandRotateWithRound"), CP.mPose = FindMethod(C, "SetLoadInsertPoseOverride", 1);
         CP.offOwnPose = FieldOff(S1, "_useMagazineInsertionPose"), CP.offAnimGp = FieldOff(A, "grabPoint"), CP.offPose = FieldOff(G, "mainPose");
     }
+    if (C) CP.offUpside = FieldOff(C, "InsertedUpsideDown");
     if (C) CP.mInter = FindMethod(C, "get_interactable", 0);
     if (Il2CppClass* I = FindClass("Footlong", "Interactable")) CP.mRoot = FindMethod(I, "get_Root", 0);
     if (Il2CppClass* IH = FindClass("Footlong", "InteractionHand")) CP.mGrab = FindMethod(IH, "ForceGrab", 3);
@@ -218,6 +231,36 @@ static bool ClipReach(NetItem& gun, Vec3, PartSpot& s) {
     }
     return false;
 }
+// What your hand pushes in is gone from the clip you see at once
+static struct { uint32_t id = 0; int gone = 0; size_t told = 0; double at = -1e9; } g_clipAhead;
+static NetItem::RoundList ClipShown(NetItem& n, const NetItem::RoundList& told) {
+    auto& a = g_clipAhead;
+    if (!a.id || a.id != n.id) return told;
+    if (told.size() < a.told) a.gone -= (int)(a.told - told.size()), a.at = NowSec();
+    a.told = told.size();
+    if (a.gone <= 0) return a.id = 0, told;
+    NetItem::RoundList l = told;
+    Il2CppObject* c = ClipOf(n);
+    const bool last = c && CP.offUpside && *(bool*)((char*)c + CP.offUpside);  // TryLoadRoundIntoMagazine: the first one, of a clip put in upside down the last
+    for (int i = 0; i < a.gone && !l.empty(); i++) l.erase(last ? l.end() - 1 : l.begin());
+    return l;
+}
+static void ClipAheadOver(const char* why) {  // what they've told is shown again
+    NetItem* n = g_clipAhead.id ? NetById(g_clipAhead.id) : nullptr;
+    const int gone = g_clipAhead.gone;
+    g_clipAhead.id = 0;
+    if (!n || n->mine) return;
+    ApplyCarrier(*n);
+    if (why) NLOG("%d round(s) you pushed into your friend's rifle are back in the clip: %s (116)", gone, why);
+}
+static void ClipAheadBy(NetItem& n, Il2CppObject* clip, int more) {
+    if (!PieceOn("CLIPAHEAD_OFF") || n.mine) return;
+    if (n.carried.size() != 1) n.carried.assign(1, ReadHolder(RefAt(clip, HL.offClipHolder)));
+    auto& a = g_clipAhead;
+    if (a.id != n.id) ClipAheadOver(nullptr), a.id = n.id, a.gone = 0, a.told = n.carried[0].size();
+    a.gone += more, a.at = NowSec();
+    ApplyCarrier(n);
+}
 static uint32_t ClipAsk(NetItem& gun, uint32_t clip, uint8_t what, int rounds) {
     Wr w;
     w.u8(what), w.u32(clip), w.u8((uint8_t)rounds);
@@ -238,7 +281,7 @@ static void ClipHeld(NetItem& gun, PartHold& p, int hand, double) {
     if (button && !me.pushing) me.from = down;  // counted from where the button went down, as the game does
     if (down < me.from) me.from = down;  // up again, for the next push
     ClipPushPose(gun, p, hand, c, socket, left && (button || (me.pushing ? down > me.from : down > me.from + 0.008f)));
-    if (down < -kClipPull && !me.out && !button && (!me.carriedOn || !left)) {
+    if (down < -(left && ClipStays() ? kClipPullFull : kClipPull) && !me.out && !button && (!me.carriedOn || !left)) {
         me.out = true;
         const uint32_t no = ClipAsk(gun, p.which, CLIP_OUT, 0);
         if (ClipHandOn()) me.no = no;
@@ -247,15 +290,16 @@ static void ClipHeld(NetItem& gun, PartHold& p, int hand, double) {
     const int more = (int)((down - me.from) / kClipStep + 1e-3f);
     if (more < 1) return;
     me.from += more * kClipStep;
-    if (left) ClipAsk(gun, p.which, CLIP_PUSH, more < left ? more : left);
+    const int in = more < left ? more : left;
+    if (left) ClipAsk(gun, p.which, CLIP_PUSH, in), ClipAheadBy(*n, c, in);
 }
 static void ClipDoAnswer(uint32_t no, uint32_t, int result, uint8_t, Rd& in) {
     int h = -1;
     for (int i = 0; i < 2 && no; i++) if (g_clipHand[i].no == no) h = i;
-    if (h < 0) return;  // a push
+    if (h < 0) return void(result == PA_NO && g_clipAhead.id ? ClipAheadOver("their game says no") : (void)0);  // a push
     g_clipHand[h].no = 0;
     if (result == PA_NO) return;
-    in.u8();
+    const int has = in.u8();  // how many are in it, as their game has it; 0 from 0.56 too
     const uint32_t id = in.u32(), epoch = in.u32();
     NetItem* n = NetById(id);
     if (in.bad || !n) return;
@@ -269,6 +313,12 @@ static void ClipDoAnswer(uint32_t no, uint32_t, int result, uint8_t, Rd& in) {
     if (Il2CppObject* s = RefAt(c, CD.offInserted)) if (UAlive(s)) SafeInvoke(CD.mRemove, s, nullptr, "a clip out of the copy of a rifle");
     if (HostOf(*n)) DetachBody(n->key);  // or the hand would have the rifle
     if (epoch > n->epoch) n->epoch = epoch;
+    if (g_clipAhead.id == id) ClipAheadOver(nullptr);
+    if (has && ClipRounds(c) > has) {  // the last ones that went in weren't told yet
+        NetItem::RoundList l = ReadHolder(RefAt(c, HL.offClipHolder));
+        while ((int)l.size() > has) l.erase(l.begin());
+        WriteHolder(RefAt(c, HL.offClipHolder), l);
+    }
     MakeMine(id);
     n = NetById(id);
     c = n && UAlive(n->key) ? ClipOf(*n) : nullptr;
@@ -349,7 +399,8 @@ static bool ClipDo(NetItem& gun, Rd& in, int, Wr& out, uint8_t& why) {
         if (f < g_clipFeeds.size()) g_clipFeeds.erase(g_clipFeeds.begin() + (long)f);
         SafeInvoke(CD.mRemove, socket, nullptr, "your friend takes the clip out");
         if (UAlive(RefAt(script, CD.offInserted))) return why = CW_STUCK, false;
-        out.u8(0), out.u32(clip->id), out.u32(clip->epoch);
+        g_clipOuted.id = clip->id, g_clipOuted.at = NowSec();
+        out.u8((uint8_t)ClipRounds(script)), out.u32(clip->id), out.u32(clip->epoch);
         return true;
     }
     const int left = ClipRounds(script);
@@ -404,12 +455,14 @@ static int ClipStray(NetItem& n, Il2CppObject* clip, Il2CppObject* shown, int ha
 static void ClipLeftOver(double now) {
     static double next = 0;
     if (now < next || !CP.offShown || !ClipDockOn() || !HL.offClipHolder || !PieceOn("CLIPLEFT_OFF")) return;
-    next = now + 0.5;
+    const bool quick = PieceOn("CLIPQUICK_OFF");
+    next = now + (quick ? 0.1 : 0.5);
     const bool all = PieceOn("CLIPALL_OFF");
     if (g_clipSeen.size() > 200) g_clipSeen.clear();
     for (auto& n : g_net) {
         if (n.lookalike || !UAlive(n.key) || (n.mine && !all)) continue;
-        if (!n.mine && (n.carried.size() != 1 || n.roundsDirty || now - n.roundsAt < 1.0)) continue;
+        // a second was seen: "casings left behind"
+        if (!n.mine && (n.carried.size() != 1 || n.roundsDirty || now - n.roundsAt < (quick ? 0.1 : 1.0))) continue;
         Il2CppObject *c = ClipOf(n), *shown = c ? RefAt(c, CP.offShown) : nullptr;
         if (!c) continue;
         const int has = ClipRounds(c), k = shown ? (int)il2cpp_array_length(shown) : 0;
@@ -428,10 +481,32 @@ static void ClipLeftOver(double now) {
         if (left + stray) NLOG("%s %s has %d round(s) and %d more were still seen in it: gone now%s (120)", n.mine ? "your" : "your friend's", NN(n), has, left + stray, stray ? ", they had fallen out of its list" : "");
     }
 }
+// With the clip in one player's hand at the rifle in the other's, the two shoved each other in both games, a fifth of a second apart
+static void ClipPasses(double now) {
+    if (!ClipDockOn() || !MagMeetOn() || !PieceOn("CLIPPASS_OFF")) return;
+    static std::unordered_map<uint32_t, bool> takes;  // has that gun a place for a clip?
+    if (takes.size() > 200) takes.clear();
+    for (auto& n : g_net) {
+        if (n.lookalike || !UAlive(n.key) || !(n.mine ? n.heldLocal : n.kind == NK_LEFT || n.kind == NK_RIGHT) || !ClipOf(n)) continue;
+        const Vec3 at = GetPos(KeyTransform(n.key));
+        for (auto& g : g_net) {
+            if (&g == &n || g.lookalike || !UAlive(g.key) || (g.mine && n.mine) || !(g.mine ? g.heldLocal : KeptByPeer(g))) continue;
+            if (Dist2(GetPos(KeyTransform(g.key)), at) > 0.8f * 0.8f) continue;
+            auto t = takes.find(g.id);
+            if (t == takes.end()) {
+                void* arr = GetComponentsDeep(KeyGo(g.key), CD.socketType);
+                t = takes.emplace(g.id, arr && il2cpp_array_length(arr)).first;
+            }
+            if (t->second) MagMeetWant(n, KeyVrb(g.key), false, now);
+        }
+    }
+}
 static void ClipPushFrame(double now) {  // after PartnerFrame
     static uint32_t level = 0;
     if (level != g_netLevel) level = g_netLevel, g_clipFeeds.clear(), g_clipGiven.hand = -1;
     if (!NetOn()) return;
+    if (g_clipAhead.id && now - g_clipAhead.at > 0.4 + LeadWait()) ClipAheadOver("nothing heard of them");
+    ClipPasses(now);
     ClipLeftOver(now);
     ClipCarryOn(now);
     for (size_t i = 0; i < g_clipFeeds.size();) {

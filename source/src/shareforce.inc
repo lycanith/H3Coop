@@ -15,6 +15,7 @@ static void ResolveShare() {
     if (SF2.tried) return;
     SF2.tried = true;
     if (Il2CppClass* R = H.Rigidbody) SF2.mForce = FindMethod(R, "AddForce", 2), SF2.mTorque = FindMethod(R, "AddTorque", 2);
+    g_handsPast = PieceOn("HANDSPAST_OFF"), g_turnSoon = PieceOn("TURNSOON_OFF");
     SF2.ok = HF.ok && SF2.mForce && SF2.mTorque && MethodPtr(SF2.mForce) && MethodPtr(SF2.mTorque);
     LOG("both players' hands pull at one thing: %s (120)", !SF2.ok ? "something missing, the second one only holds on" : ShareOn() ? "available" : "switched off");
 }
@@ -38,7 +39,7 @@ static float ShareGoes(int h, uint32_t id, Vec3 hand, Vec3 main) {
 struct SharePacket {
     char magic[4];
     uint32_t session, level, id, epoch;
-    uint8_t hand, on, count, spare;  // spare: 1, a pump: ShareOut::slides; 2, `off` is filled
+    uint8_t hand, on, count, spare;  // spare: 1, a pump: ShareOut::slides; 2, `off` is filled; 4, an open hand presses: `want` is how far, as the thing sees it
     float a[3];                  // where on the thing the hand is
     HeldSay say[kHeldSaid];      // where it wants the thing
 };
@@ -67,6 +68,9 @@ struct ShareOut {
     Vec3 main = {};              // their main grip, as seen here when `want` was looked at
     bool from = false;           // ...known
     float goes = 0;              // ...and how much the hand goes along with it
+    bool push = false;           // an open hand that only presses on it (palmpush.inc)
+    Vec3 met = {}, dir = {}, palm = {};
+    PalmWay in;
 };
 static ShareOut g_shareOut[2], g_shareOutWas[2];  // Was: the hold before, still fading away while the new one comes
 static bool ShareKeepOn() { return PieceOn("SHAREKEEP_OFF"); }
@@ -74,7 +78,7 @@ static bool LeadFadeOn() { return PieceOn("LEADFADE_OFF"); }
 static void ShareTake(int hand, NetItem& n, const Pose& handNow, Vec3 a) {  // every frame it's on a grip
     ShareOut& s = g_shareOut[hand];
     if (!ShareOn()) return;
-    if (s.closed && s.id == n.id && HrLen(HrAdd(s.a, a, -1.f)) < 0.02f) return void(s.epoch = n.epoch);
+    if (s.closed && !s.push && s.id == n.id && HrLen(HrAdd(s.a, a, -1.f)) < 0.02f) return void(s.epoch = n.epoch);
     // Taken anew the pull before fades out beside the new one
     if (ShareKeepOn() && s.id && s.on > g_shareOutWas[hand].on) g_shareOutWas[hand] = s, g_shareOutWas[hand].closed = false;
     s = ShareOut();
@@ -104,6 +108,12 @@ static Pose ShareTheirs(uint32_t id, Pose t, Vec3 m, float aim, uint8_t steers, 
         if (i > 1) s.steers = steers >> h & 1, s.led = steers >> (h + 2) & 1;
         if (!LeadFadeOn()) s.lead = steers >> (h + 2) & 1;
         const Vec3 pm = HrAt(t, m), before = HrAt(t, s.a);
+        if (s.push) {
+            if (s.closed) s.in = HeldPalm(t, s.met, s.dir, s.palm);
+            t = HeldShare(t, HeldPushed(t, HrAdd({0, 0, 0}, s.dir, s.in.by)), m, s.a, aim, s.on);
+            s.most = fmaxf(s.most, HrLen(HrAdd(HrAt(t, s.a), before, -1.f)));
+            continue;
+        }
         const Pose want = s.from ? PullLay(s.want, s.main, s.goes, pm) : s.want;
         if (s.ahead < 1) t = HeldShare(t, s.slides ? HeldAcross(t, want, m, s.a) : want, m, s.a, aim, s.on * (1 - s.ahead));
         Pose was, is;
@@ -123,6 +133,7 @@ static float ShareQuiet(uint32_t id, double at) {  // has your friend's game hea
     }
     return q;
 }
+static bool PushPalm(int hand, Vec3* wants, Vec3* is);  // palmpush.inc
 static void ShareOutStep(double at, float step) {  // before the pulls of this step
     PuppetStep(at, step);  // puppet.inc
     for (int h = 0; h < 2; h++) {
@@ -132,9 +143,10 @@ static void ShareOutStep(double at, float step) {  // before the pulls of this s
         s.on = ShareStep(s.on, s.closed, step), s.ahead = ShareStep(s.ahead, s.steers, step), s.lead = ShareStep(s.lead, s.led, step);
         if (s.closed) {
             const Pose hand = PartnerHandPose(h);
-            Pose w = PoseMul(hand, s.thing);
+            Pose w = s.push ? HeldPushed({0, 0, 0, 0, 0, 0, 1}, HrAdd({0, 0, 0}, s.dir, s.in.by)) : PoseMul(hand, s.thing);
+            if (s.push) PushPalm(h, &s.palm, nullptr);
             if (SanePose(&w)) s.want = w;
-            s.from = PullFromOn() && HeldMainSeen(s.id, &s.main);
+            s.from = !s.push && PullFromOn() && HeldMainSeen(s.id, &s.main);
             s.goes = s.from ? ShareGoes(h, s.id, HeldPos(hand), s.main) : 0;
             HeldAt a = {FrameClock(at), s.want, PullTold(s.want, s.main, s.goes), s.from ? s.main : Vec3{0, 0, 0}, s.from};  // is: only its share is used; walk, hop: the main grip, and if it's known
             while (!s.was.empty() && a.t - s.was.front().t > 0.35) s.was.erase(s.was.begin());
@@ -154,6 +166,7 @@ static size_t ShareFill(const ShareOut& s, int hand, SharePacket& p) {
     bool from = !s.said.empty();
     for (auto& a : s.said) from = from && a.hop && HrLen({a.walk.x - a.want.px, a.walk.y - a.want.py, a.walk.z - a.want.pz}) < 3.f;
     if (from) p.spare |= 2;
+    if (s.push) p.spare |= 4;
     for (auto& a : s.said) {
         HeldSay& y = p.say[p.count++];
         y.t = (uint32_t)(int64_t)(a.t * 1e4);
@@ -192,7 +205,7 @@ struct ShareIn {
     PullCarry carry;
     float most = 0;
     double ran = -1e9;           // the last step it pulled in, or could have
-    bool slides = false;
+    bool slides = false, push = false;
 };
 static PerFriend<ShareIn[2]> g_shareInWasOf;
 #define g_shareInWas g_shareInWasOf[g_who]  // as g_shareOutWas
@@ -217,11 +230,12 @@ static void OnSharePacket(const char* buf, size_t n) {
         b[i] = a[i], b[i].want = b[i].is = PullTold(w, {w.px + s.off[0] * 1e-4f, w.py + s.off[1] * 1e-4f, w.pz + s.off[2] * 1e-4f}, fmaxf(0.f, fminf(1.f, s.offTurn[0] * 1e-4f)));
     }
     ShareIn& s = g_shareIn[p.hand];
-    if (s.id != p.id || (p.on && !s.closed && s.on <= 0) || HrLen(HrAdd(s.a, {p.a[0], p.a[1], p.a[2]}, -1.f)) > 0.02f) {
+    const bool push = p.spare & 4;
+    if (s.id != p.id || s.push != push || (p.on && !s.closed && s.on <= 0) || HrLen(HrAdd(s.a, {p.a[0], p.a[1], p.a[2]}, -1.f)) > 0.02f) {
         if (ShareKeepOn() && s.id && s.on > g_shareInWas[p.hand].on) g_shareInWas[p.hand] = s, g_shareInWas[p.hand].closed = false;
         s = ShareIn(), s.id = p.id;
     }
-    s.slides = p.spare & 1;
+    s.slides = p.spare & 1, s.push = push;
     s.a = {p.a[0], p.a[1], p.a[2]}, s.closed = p.on, s.heard = NowSec();
     HeldHear(s.track, a, p.count, g_track.pace >= 0 ? g_track.play : -1);
     if (from && !s.from) s.rel = HeldTrack();
@@ -257,8 +271,9 @@ static Pose ShareFrom(Pose r, uint32_t id, const Pose& t, Vec3 m, bool both, dou
         if (g_track.pace < 0) continue;
         const double when = g_track.play + (FrameClock(at) - g_time.frames) + step;
         HeldAt w = HeldLook(s.track, when);
+        if (s.push) w.want = HeldPushed(r, HrMost({w.want.px, w.want.py, w.want.pz}, kPalmDeep));
         Vec3 now, by = {0, 0, 0};
-        const bool can = s.from && s.rel.n > 1 && PullFromOn() && HeldMainNow(id, &now);  // known, and for long enough
+        const bool can = s.from && !s.push && s.rel.n > 1 && PullFromOn() && HeldMainNow(id, &now);  // known, and for long enough
         if (can) { const Pose rel = HeldLook(s.rel, when).want; by = HrAdd({0, 0, 0}, HrAdd(HrAdd(HeldPos(rel), HrAt(t, m), 1.f), HeldPos(w.want), -1.f), PullToldShare(rel)); }
         PullStep(s.carry, can, by, step, s.on <= 1.01f * step / kShareFade);
         w.want = PullOnto(w.want, HrAdd({0, 0, 0}, s.carry.by, s.carry.on));
@@ -267,7 +282,7 @@ static Pose ShareFrom(Pose r, uint32_t id, const Pose& t, Vec3 m, bool both, dou
         if (s.most < 0.02f && far >= 0.02f) {
             static int logs = 0;
             NetItem* n = NetById(id);
-            if (n && LogMore(logs, 60)) NLOG("your friend's hand moves the %s in your hand (120)", NN(*n));
+            if (n && LogMore(logs, 60)) NLOG(s.push ? "your friend's open hand pushes the %s in your hand (133)" : "your friend's hand moves the %s in your hand (120)", NN(*n));
         }
         s.most = fmaxf(s.most, far);
     }

@@ -5,6 +5,8 @@ struct WoundApi {
     bool tried = false, ok = false;
     Il2CppObject* type = nullptr;
     size_t offSinceBleed = 0;  // SosigBody.timeSinceLastBleed
+    size_t offSkel = 0;        // SosigDamageRenderer.skeleton...
+    const MethodInfo* mSkin = nullptr;  // ...and its ClosestPointOnSosigSurface(point)
     const MethodInfo *mAdd = nullptr, *mLine = nullptr, *mInv = nullptr, *mFwd = nullptr, *mBleedAt = nullptr;  // the last: SosigBody.AddBleeding(amount, position, normal, transform)
 } WD;
 typedef void (*AddDamageFn)(Il2CppObject*, Vec3, float, float, float, float, const MethodInfo*);
@@ -24,6 +26,8 @@ static void ResolveWounds() {
     WD.mFwd = FindMethod(T, "TransformPoint", 1);
     WD.mBleedAt = S.SosigBody ? FindMethod(S.SosigBody, "AddBleeding", 4) : nullptr;
     WD.offSinceBleed = S.SosigBody ? FieldOff(S.SosigBody, "timeSinceLastBleed") : 0;
+    Il2CppClass* K = FindClass("Footlong", "SosigSkeleton");
+    WD.offSkel = FieldOff(R, "skeleton"), WD.mSkin = K ? FindMethod(K, "ClosestPointOnSosigSurface", 1) : nullptr;
     WD.ok = WD.mAdd && WD.mLine && WD.mInv && WD.mFwd && H.mGetComponentsInternal;
     if (WD.ok) WD.type = TypeObj(R);
     LOG("Sosig wounds: %s", WD.ok ? "the same for both" : "each game's own (something wasn't found)");
@@ -336,6 +340,47 @@ static Il2CppObject* WoundOnLink(EnemyInfo& e, Vec3 p, uint8_t* link, Vec3* loca
     return best;
 }
 
+// So an end that's off the body is told from the part the blade is IN (nearest to the line)
+static Il2CppObject* CutLink(EnemyInfo& e, Vec3 a, Vec3 b, uint8_t* link) {
+    static const bool off = TEST_SWITCH("WOUNDCUT_OFF");
+    Il2CppObject *body = SosigBodyOf(e.sosig), *best = nullptr;
+    if (off || !Alive(body) || !S.offLinkIndex) return nullptr;
+    const Vec3 d = Minus(b, a);
+    const float l2 = Len2(d);
+    float bd = 0.3f * 0.3f;  // a part is 15 cm thick each way; further off it's in none
+    for (uint32_t i = 0; i < 64; i++) {
+        Il2CppObject* l = BodyLink(body, i);
+        if (!l) break;
+        Il2CppObject* tr = Alive(l) ? CallObj0(H.mCompTransform, l) : nullptr;
+        if (!Alive(tr)) continue;
+        const Vec3 p = GetPos(tr), ap = Minus(p, a);
+        const float t = l2 > 1e-8f ? fmaxf(0.f, fminf(1.f, (ap.x * d.x + ap.y * d.y + ap.z * d.z) / l2)) : 0;
+        const float far = Len2({ap.x - d.x * t, ap.y - d.y * t, ap.z - d.z * t});
+        if (far < bd) bd = far, best = l;
+    }
+    if (best) *link = (uint8_t)(*(uint32_t*)((char*)best + S.offLinkIndex) & 63);
+    return best;
+}
+// 132: how far a spot is from the skin the game bends for it (metres; -1: can't be told), and where that skin is
+static float OffSkin(Il2CppObject* rend, Vec3 p, Vec3* skin) {
+    Il2CppObject* k = WD.mSkin && WD.offSkel ? RefAt(rend, WD.offSkel) : nullptr;
+    if (!UAlive(k)) return -1;
+    void* a[1] = {&p};
+    Il2CppObject* r = SafeInvoke(WD.mSkin, k, a, "looking for an enemy's skin");
+    if (!r) return -1;
+    memcpy(skin, (char*)r + 0x10, sizeof(*skin));  // a boxed vector
+    const float l = sqrtf(Len2(Minus(*skin, p)));
+    return SaneF(l) ? l : -1;
+}
+static const char* const kWoundName[4] = {"wound", "shot", "blow", "cut"};
+static void WoundLook(Il2CppObject* rend, const WoundOut& w, Vec3 at, bool theirs) {  // the same line in both logs: laid side by side they say what differs
+    static int logs[2][4] = {};
+    if (!LogMore(logs[theirs][w.kind & 3], 6)) return;
+    Vec3 s;
+    const float far = OffSkin(rend, at, &s);
+    LOG("132: %s %s (%08x, part %d): %.1f cm wide, wound %.2f, dent %.2f, %.1f cm off the skin", theirs ? "your friend's" : "your", kWoundName[w.kind & 3], theirs ? w.net : 0, w.link, w.ra * 100, w.dmg, w.deform, far * 100);
+}
+
 // Whose renderer is it?
 static EnemyInfo* FindWoundOwner(Il2CppObject* rend, uint8_t* idx) {
     static const bool old = TEST_SWITCH("WOUNDREND_OFF");
@@ -379,6 +424,12 @@ static void NoteWound(Il2CppObject* rend, bool line, Vec3 a, float ra, Vec3 b, f
         if (A && !B) B = A, w.linkB = w.link, w.b = WoundPoint(WD.mInv, A, b);
         if (B && !A && !oneEnd) A = B, w.link = w.linkB, w.a = WoundPoint(WD.mInv, B, a);
     }
+    uint8_t in = 255;
+    const bool outA = A && line && !oneEnd && Len2(w.a) > 0.25f * 0.25f, outB = B && line && !oneEnd && Len2(w.b) > 0.25f * 0.25f;
+    if (Il2CppObject* cut = outA || outB ? CutLink(*en, a, b, &in) : nullptr) {
+        if (outA) A = cut, w.link = in, w.a = WoundPoint(WD.mInv, cut, a);
+        if (outB) w.linkB = in, w.b = WoundPoint(WD.mInv, cut, b);
+    }
     if (!A) w.a = WoundPoint(WD.mInv, rend, a), w.b = line ? WoundPoint(WD.mInv, rend, b) : w.a;
     w.bInA = line ? WoundPoint(WD.mInv, A ? A : rend, b) : w.a;
     w.ra = ra, w.rb = rb, w.dmg = dmg, w.deform = deform, w.charred = charred;
@@ -386,6 +437,7 @@ static void NoteWound(Il2CppObject* rend, bool line, Vec3 a, float ra, Vec3 b, f
     w.through = ShotThrough(w, a, b, w.at, true) || ShotThrough(w, a, b, w.at, false);
     if (!line || w.through) {
         w.kind = w.byHand ? 2 : 1;
+        if (!w.mirror) WoundLook(rend, w, a, false);
         NewWound(w);
         return;
     }
@@ -401,6 +453,7 @@ static void NoteWound(Il2CppObject* rend, bool line, Vec3 a, float ra, Vec3 b, f
         return;
     }
     FlushWoundLine();
+    if (!w.mirror && w.kind == 3) WoundLook(rend, w, b, false);
     p = w;
     g_woundLineOn = true;
 }
@@ -439,6 +492,17 @@ static int DrawWound(const WoundOut& w, uint32_t key, bool late) {
         return WT_NO_PART;
     }
     Vec3 a = WoundPoint(WD.mFwd, la ? la : rend, w.a);
+    if (w.kind != 3 && !late) {  // 132: a hole beside the skin has its colour at the rim and no crater
+        static const bool off = TEST_SWITCH("WOUNDSKIN_OFF");
+        static int logs = 0;
+        Vec3 skin;
+        const float far = off ? -1 : OffSkin(rend, a, &skin);
+        if (far > w.ra * 0.35f && far < 0.12f) {
+            if (LogMore(logs, 10)) LOG("132: your friend's %s was %.1f cm beside the skin here (%.1f cm wide): put on it", kWoundName[w.kind & 3], far * 100, w.ra * 100);
+            a = skin;
+        }
+    }
+    WoundLook(rend, w, w.kind == 3 && lb ? WoundPoint(WD.mFwd, lb, w.b) : a, true);
     g_woundReplay = true;
     if (w.line) {
         Vec3 b = WoundPoint(WD.mFwd, lb ? lb : rend, w.b);

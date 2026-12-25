@@ -63,6 +63,38 @@ static inline float StFade(float x, float from, float to) {
     x = x < 0 ? 0 : x > 1 ? 1 : x;
     return x * x * (3 - 2 * x);
 }
+// 29, one that walks or stumbles: its game makes the sway itself
+struct StandOwn {  // all zeros: off
+    float share;   // how much of it is its own
+    Vec3 off, turn;
+};
+static const float kOwnFar = 0.45f;  // m: further off than this it isn't the same walk; the host's place counts
+static inline float StPull(float quick) { return quick <= 0 ? 0.f : quick < kStandQuick ? 1.f : 2.f; }
+// own: where its own game wants the core; goal: the host's
+static inline bool StandSway(StandOwn& o, const Stand& s, const Pose& own, const Pose& goal, bool moves, float quick, float dt, Pose* out) {
+    Quat q = StNorm({own.qx, own.qy, own.qz, own.qw});
+    Vec3 d = {goal.px - own.px, goal.py - own.py, goal.pz - own.pz}, t = StTurn(StNorm({goal.qx, goal.qy, goal.qz, goal.qw}), q);
+    if (StLen(d) > kOwnFar) moves = false;
+    if (!(o.share > 0)) {
+        if (!moves) return false;
+        o.off = d, o.turn = t;
+    }
+    const float a = 1 - expf(-StPull(quick) * dt);
+    o.off = {o.off.x + (d.x - o.off.x) * a, o.off.y + (d.y - o.off.y) * a, o.off.z + (d.z - o.off.z) * a};
+    o.turn = {o.turn.x + (t.x - o.turn.x) * a, o.turn.y + (t.y - o.turn.y) * a, o.turn.z + (t.z - o.turn.z) * a};
+    o.share += moves ? 5 * dt : -5 * dt;
+    if (!(o.share > 0)) {
+        o.share = 0;
+        return false;
+    }
+    if (o.share > 1) o.share = 1;
+    const float k = o.share * o.share * (3 - 2 * o.share);
+    Quat mine = StSpin(q, o.turn);
+    Vec3 by = StTurn(mine, s.q);
+    q = StSpin(s.q, {by.x * k, by.y * k, by.z * k});
+    *out = {s.p.x + (own.px + o.off.x - s.p.x) * k, s.p.y + (own.py + o.off.y - s.p.y) * k, s.p.z + (own.pz + o.off.z - s.p.z) * k, q.x, q.y, q.z, q.w};
+    return true;
+}
 // Another part: `want` is where it hangs on the core as the host's does
 static inline bool StandPart(const Pose& at, const Pose& want, Vec3 along, float help, float dt, Vec3* v, Vec3* w) {
     if (!(help > 0)) return false;

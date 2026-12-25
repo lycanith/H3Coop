@@ -2,7 +2,8 @@
 static const char* const kHubParts[][2] = {  // class, file
     {"FlagsSaveData", "Flags"}, {"VendOsSaveData", "VendOS"}, {"SavedMeatmasTreeState", "Meatmas2026"}, {"SavedMeatmasGiftState", "MeatmasGifts2026"}, {"EconomySaveData", "Economy"},
     {"ExperienceSaveData", "Experience"}, {"LessonSaveData", "Lessons"}, {"ActivitySaveData", "Activities"}, {"RunHistorySaveData", "FacilityRunHistory"},
-    {"PlayStatsSaveData", "PlayStats"}, {"SettingsSaveData", "Settings"}, {"PlayerCosmeticsSaveData", "Cosmetics"}, {"InProgressRunSaveData", "FacilityRunInProgress"}};
+    {"PlayStatsSaveData", "PlayStats"}, {"SettingsSaveData", "Settings"}, {"PlayerCosmeticsSaveData", "Cosmetics"}, {"InProgressRunSaveData", "FacilityRunInProgress"}, {"SavedPlayerHubState", "PlayerHubState"}};
+static void* g_hsBetween = nullptr; static std::vector<int> g_hsKeep;  // what the next scene's player starts with; how each load was asked for
 static std::map<std::string, K*> g_hk;
 static K* HK(const std::string& n) { K*& k = g_hk[n]; if (!k) k = new K{strdup(n.c_str())}; return k; }
 static bool HNumber(void* c) { const char* n = (*(K**)c)->name; return !strcmp(n, "EconomySaveData") || !strcmp(n, "ExperienceSaveData"); }
@@ -46,7 +47,7 @@ static int HubTest(bool host, double secs) {
         b = make(1, {{"Flags", "othermeat"}, {"VendOS", "otherup"}, {"Meatmas2026", "otherstar"}, {"Economy", "400"}, {"Experience", "9"}, {"Activities", "otheract"}, {"PlayStats", "otherstats"}});
     } else {
         a = make(0, {{"Flags", "minemeat"}, {"VendOS", "mineup"}, {"Meatmas2026", "minestar"}, {"Economy", "5"}, {"Experience", "1"}, {"Lessons", "minelesson"}, {"Activities", "mineact"},
-                     {"FacilityRunHistory", "minerun"}, {"PlayStats", "minestats"}, {"Settings", "mineset"}, {"Cosmetics", "minehat"}, {"MeatmasGifts2026", "minegift"}, {"FacilityRunInProgress", "mineinrun"}});
+                     {"FacilityRunHistory", "minerun"}, {"PlayStats", "minestats"}, {"Settings", "mineset"}, {"Cosmetics", "minehat"}, {"MeatmasGifts2026", "minegift"}, {"FacilityRunInProgress", "mineinrun"}, {"PlayerHubState", "minegear"}});
         b = make(1, {});
     }
     static std::map<std::string, std::string> before;
@@ -75,8 +76,11 @@ static int HubTest(bool host, double secs) {
     R.mRefCreate = MI(+[](Il2CppString*, void*, const MethodInfo*) { return true; });
     R.mRefGet = MI(+[](void*, Il2CppObject** out, const MethodInfo*) { *out = (Il2CppObject*)def; return true; });
     static auto stat0 = il2cpp_field_static_get_value;
-    il2cpp_field_static_get_value = [](FieldInfo* f, void* out) { if (f == R.fCurrent) *(void**)out = def; else if (f == EA.fFadeTo) *(Color*)out = {0, 0, 0, g_hsDark}; else stat0(f, out); };
+    il2cpp_field_static_get_value = [](FieldInfo* f, void* out) { if (f == R.fCurrent) *(void**)out = def; else if (f == EA.fFadeTo) *(Color*)out = {0, 0, 0, g_hsDark}; else if (f == EA.fBetween) *(void**)out = g_hsBetween; else stat0(f, out); };
     EA.mFade = MI(49), EA.fFadeTo = (FieldInfo*)11;
+    static auto set0 = il2cpp_field_static_set_value; il2cpp_field_static_set_value = [](FieldInfo* f, void* v) { if (f == EA.fBetween) g_hsBetween = v; else set0(f, v); };
+    EA.offWorn = 0x18, EA.offPockets = 0x20, EA.offInHand[0] = 0x28, EA.offInHand[1] = 0x30, EA.mPlayerState = MI(51), EA.fBetween = (FieldInfo*)12;
+    { void* p = Obj(HK("Player")); FLD(p, 0x10, void*) = (void*)1; g_netPlayer = (Il2CppObject*)p; }
     U.mGetActiveScene = MI(+[](const MethodInfo*) { return g_hs.handle; });
     static int wrote = 0;
     static auto inv0 = il2cpp_runtime_invoke;
@@ -96,7 +100,8 @@ static int HubTest(bool host, double secs) {
         else if (m == SFL.mSave) { std::string p = HPath(self); if (p.find("h3coop-session") == std::string::npos) wrote++; HWrite(p, HText(self)); }
         else if (m == EA.mFade) g_hsDark = ((Color*)a[0])->a, g_hsFades++;
         else if (m == EA.mLoadTree) HTree();
-        else if (m == R.mTransition) g_hs.due = NowSec() + 0.8;
+        else if (m == R.mTransition) g_hs.due = NowSec() + 0.8, g_hsKeep.push_back(*(int*)a[1]);
+        else if (m == EA.mPlayerState) { void* s = Obj(HK("State")); FLD(s, 0x18, void*) = Arr({s, s}), FLD(s, 0x20, void*) = Arr({s}), FLD(s, 0x28, void*) = s; return (Il2CppObject*)s; }
         else if (m == hmCtor) FLD(self, 0x20, void*) = HNumber(self) ? nullptr : List({});
         else if (m == EA.mDirtySave) return nullptr;
         else return inv0(m, self, a, exc);
@@ -163,6 +168,8 @@ static int HubTest(bool host, double secs) {
                 Check(Money() == 1000 && part("PlayStatsSaveData") == "hoststats" && part("ActivitySaveData") == "hostact" && part("LessonSaveData") == "hostlesson" && part("RunHistorySaveData") == "hostrun", "hub, friend: money, statistics, activities, lessons, past runs: the host's");
                 Check(part("SettingsSaveData") == "mineset changed" && part("PlayerCosmeticsSaveData") == "minehat", "hub, friend: settings and clothes are their own, as changed since");
                 Check(part("InProgressRunSaveData") == "", "hub, friend: no unfinished run of anybody's");
+                { void* s = g_hsBetween; const bool empty = s && !il2cpp_array_length(FLD(s, 0x18, void*)) && !il2cpp_array_length(FLD(s, 0x20, void*)) && !FLD(s, 0x28, void*) && !FLD(s, 0x30, void*);
+                  Check(empty && g_hsKeep.size() == 1 && g_hsKeep[0] == 2 && part("SavedPlayerHubState") == "", "3322: hub, friend: they come into the host's Hub without what they last carried in their own game (125)"); }
                 Check(g_hs.stored == 0, "hub, friend: what lay around before isn't put into the storage");
                 Check(g_sceneShift == 0 && !EC.hubAgain, "hub, friend: in the same place as the host again");
             }
@@ -172,6 +179,7 @@ static int HubTest(bool host, double secs) {
             if ((came && at(4, 12.7)) || at(4, 14.5)) printf("  (it came at %.1f s, the host's change was at its 10.0)\n", came), Check(came > 0, "hub, friend: what's new in the host's activities comes");
             if (at(5, 18)) {
                 Check(g_hs.loads == 2 && g_hs.who == "othermeat" && g_hs.hung == "otherstar" && HText(machine()) == "otherup" && Money() == 400, "hub, friend: the host picked another save: all of it, the Hub too");
+                Check(g_hsKeep.size() == 2 && g_hsKeep[1] == 1, "3323: hub, friend: ...another save of the host's: what they carry by now stays with them");
                 Check(part("LessonSaveData") == "", "hub, friend: nothing of the first one is left");
             }
             if (at(6, 18.5)) {

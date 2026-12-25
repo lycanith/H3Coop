@@ -87,6 +87,8 @@ struct GridOps {
     uint32_t (*idOf)(GcHandle);                                 // the shared item it is now
     void (*refuse)(uint32_t id);                                // host: the friend's item that is one too many
     void (*giveBack)(SharedGrid&, const std::string& json);     // joiner: you couldn't put it in: it's in front of you again
+    bool (*friends)(const std::string& json);                   // it's a copy of something the friend has
+    void (*vanished)(SharedGrid&, const GCell&);                // you took it out, or it went by itself
 };
 static GridOps g_gridOps;
 static const char* GridName(const SharedGrid& g) { return g.bag ? "backpack" : g.pod ? "loot tube" : "storage"; }
@@ -179,10 +181,20 @@ static void SpitOut(SharedGrid& g) {
     std::vector<GEntry> took;
     g_gridOps.swallowed(g, took);
     for (auto& e : took) {
-        g_gridOps.drop(g, e.page, e.x, e.y);
         GCell* onto = nullptr;  // it went onto a stack: the stack stays, as it was
-        for (auto& c : g.cells)
-            if (e.count > 1 && !c.away && !c.left && c.page == e.page && c.x == e.x && c.y == e.y) onto = &c;
+        bool known = false;
+        for (auto& c : g.cells) {
+            const bool at = !c.away && c.page == e.page && c.x == e.x && c.y == e.y;
+            known |= at;
+            if (e.count > 1 && at && !c.left) onto = &c;
+        }
+        // 105: something of yours was just put in with something of theirs on it, a backpack say: out again, it was gone
+        if (e.count > 1 && !known && !SeedsOff()) {
+            static int logs = 0;
+            if (LogMore(logs, 20)) LOG("105: %s: something of yours with something of your friend's on it (%d: %d, %d): it stays in", GridName(g), e.page, e.x, e.y);
+            continue;
+        }
+        g_gridOps.drop(g, e.page, e.x, e.y);
         bool back = !onto || g_gridOps.put(g, *onto);
         if (onto && back) NoteCell(g, *onto);
         LOG("%s: it had taken in what your friend holds (%d: %d, %d); out again%s", GridName(g), e.page, e.x, e.y,
@@ -254,6 +266,7 @@ static void ScanGrid(SharedGrid& g, bool all = false) {
             }
         }
         GridLog(g, "you took", c);
+        if (g_gridOps.vanished) g_gridOps.vanished(g, c);
         if (host) {
             SendGridId(g, GO_REMOVE, c.serial);
             g.cells.erase(g.cells.begin() + i);
@@ -464,6 +477,7 @@ static void GridDenied(SharedGrid& g, GCell* c) {
     GridLog(g, "the host doesn't let others use it:", *c);
     const uint8_t what = c->pend;
     std::string back;
+    const bool theirs = what == GP_PUT && g_gridOps.friends && g_gridOps.friends(c->json);  // asked before it's gone
     if (what == GP_TAKE) {
         if (!c->taken) c->taken = g_gridOps.inHand(c->name);
         if (c->taken) g_gridOps.destroy(c->taken);
@@ -479,6 +493,7 @@ static void GridDenied(SharedGrid& g, GCell* c) {
             }
         }
     }
+    if (theirs && !back.empty()) back.clear(), LOG("105: %s was a copy of your friend's: the storage had taken it in; not given to you a second time", c->name.c_str());
     EraseCell(g, c);
     if (!back.empty() && g_gridOps.giveBack) g_gridOps.giveBack(g, back);
 }
@@ -692,7 +707,7 @@ struct GridApi {
     Il2CppObject *itemType = nullptr, *pageType = nullptr, *looseType = nullptr;
     size_t offPages = 0, offQueue = 0, offItems = 0, offPageSize = 0, offContents = 0, offMin = 0, offSize = 0, offPos = 0, offRot = 0,
            offObjects = 0, offGsMin = 0, offGsSize = 0, offGsStorage = 0, offStStorable = 0, offStMass = 0, offGridSize = 0,
-           offHoverL = 0, offHoverR = 0, offPodGrids = 0, offMayAdd = 0, offMayTake = 0;
+           offHoverL = 0, offHoverR = 0, offPodGrids = 0, offStBag = 0, offMayAdd = 0, offMayTake = 0;
     const MethodInfo *mDestroyStored = nullptr, *mDispose = nullptr, *mMass = nullptr, *mStore = nullptr, *mSaveState = nullptr,
                      *mGetStorable = nullptr, *mPose = nullptr, *mToWorld = nullptr, *mDirty = nullptr, *mValidPages = nullptr;
 } SG;
@@ -809,6 +824,7 @@ static void ResolveGrids() {
     SG.offGridSize = FieldOff(Grid, "gridSize");
     SG.offMayAdd = FieldOff(Grid, "canPlayerAddItems");
     SG.offMayTake = FieldOff(Grid, "canPlayerRemoveItems");
+    SG.offStBag = FieldOff(Storable, "<bag>k__BackingField");
     if (Il2CppClass* V = FindClass("Footlong", "InVentO")) SG.mValidPages = FindMethod(V, "get_ValidPageCount", 0);
     SG.offHoverL = FieldOff(Grid, "oldHoveringStoredLeftHand");
     SG.offHoverR = FieldOff(Grid, "oldHoveringStoredRightHand");
@@ -879,11 +895,15 @@ static uint32_t ObjectCount(Il2CppObject* savedItem) {
     return (uint32_t)n;
 }
 
+static size_t g_objSeedOff = 0;  // ObjectState.InstanceSeed
+static uint32_t SeedAtOf(Il2CppObject* savedItem, int i, int* n) {  // of its i-th object
+    Il2CppObject* o = ListAt(RefAt(RefAt(savedItem, SG.offContents), SG.offObjects), i, n);
+    if (o && !g_objSeedOff) g_objSeedOff = FieldOff(il2cpp_object_get_class(o), "InstanceSeed");
+    return o && g_objSeedOff ? *(uint32_t*)((char*)o + g_objSeedOff) : 0;
+}
 static uint64_t SeedOf(Il2CppObject* savedItem) {  // a number each thing keeps
     int n = 0;
-    Il2CppObject* first = ListAt(RefAt(RefAt(savedItem, SG.offContents), SG.offObjects), 0, &n);
-    static size_t off = first ? FieldOff(il2cpp_object_get_class(first), "InstanceSeed") : 0;
-    return first && off ? *(uint32_t*)((char*)first + off) : 0;
+    return SeedAtOf(savedItem, 0, &n);
 }
 
 // ==== an open grid with real things in it ====
@@ -1356,6 +1376,157 @@ static void VoidItem(uint32_t id) {
     il2cpp_gchandle_free(h);
 }
 
+// None, if one of them is of something of yours
+static bool InSomeGrid(Il2CppObject* key) {
+    Il2CppObject* st = NA.offInStorage ? KeyStorable(KeyVrb(key)) : nullptr;
+    return st && RefAt(st, NA.offInStorage);
+}
+static int FriendsSeeds(const std::vector<int32_t>& seeds) {
+    int theirs = 0;
+    if (SeedsOff()) return 0;
+    for (int32_t s : seeds) {
+        if (!s) continue;
+        if (SeedNoted(g_seedsIn, s)) return 0;
+        bool is = SeedNoted(g_seedsLost, s);
+        for (auto& n : g_net) {
+            if (n.seed != s || n.lookalike) continue;
+            if (n.mine) return 0;
+            is |= UAlive(n.key) && InSomeGrid(n.key);
+        }
+        theirs += is;
+    }
+    return theirs;
+}
+static std::vector<int32_t> SeedsIn(const std::string& json) {
+    std::vector<int32_t> l;
+    J j;
+    J* c = JParse(json, &j) ? j.get("contents") : nullptr;
+    J* ob = c ? c->get("Objects") : nullptr;
+    if (ob && ob->t == 'a')
+        for (auto& o : ob->a)
+            if (J* s = o.get("InstanceSeed")) l.push_back((int32_t)strtoll(s->v.c_str(), nullptr, 10));
+    return l;
+}
+static bool RealFriends(const std::string& json) { return FriendsSeeds(SeedsIn(json)) > 0; }
+static int32_t SeedOfKey(Il2CppObject* key) {
+    Il2CppObject *go = NA.serRootType ? KeyGo(key) : nullptr, *sr = UAlive(go) ? GetComponent(go, NA.serRootType) : nullptr;
+    static size_t off = 0;
+    if (sr && !off) off = FieldOff(il2cpp_object_get_class(sr), "_instanceSeed");
+    return sr && off ? *(int32_t*)((char*)sr + off) : 0;
+}
+static void SeedsFrame() {  // a component is asked for once per object
+    if (SeedsOff()) return;
+    for (auto& n : g_net) {
+        const bool there = !n.lookalike && UAlive(n.key);
+        if (there && n.seedOf == n.key && n.seed) continue;
+        if (n.seed && n.seedOf != n.key && !n.mine) NoteSeed(g_seedsLost, n.seed);
+        if (n.seed && !there && !n.mine) NoteSeed(g_seedsLost, n.seed);
+        if (there && n.seedOf == n.key && g_netFrameNo % 64) continue;  // it has none yet
+        n.seed = there ? SeedOfKey(n.key) : 0;
+        n.seedOf = there ? n.key : nullptr;
+    }
+}
+static std::unordered_map<int, double> g_pageShown;  // when a storage machine last showed a page
+// What a page got that nobody here put there: its object may be long gone (SWALLOWSEED_OFF)
+static void SeedSwallowed(SharedGrid& g, std::vector<GEntry>& out) {
+    if (SeedsOff() || g.pod || (GridBoss(g) && !g.told)) return;
+    bool any = !g_seedsLost.empty();
+    for (auto& n : g_net) any |= !n.mine && n.seed;
+    if (!any) return;
+    const double now = NowSec();
+    Il2CppObject* pages = InvPages();
+    int np = 0;
+    ListAt(pages, 0, &np);
+    for (auto& p : g_pageShown) {
+        if (now - p.second > 10.0 || p.first < 0 || p.first >= np) continue;
+        Il2CppObject* items = PageItems(ListAt(pages, p.first, &np));
+        int n = 0;
+        ListAt(items, 0, &n);
+        for (int i = 0; i < n; i++) {
+            char* s = (char*)ListAt(items, i, &n);
+            if (!s) continue;
+            const int* m = (int*)(s + SG.offMin);
+            const uint32_t count = ObjectCount((Il2CppObject*)s);
+            const uint64_t ident = SeedOf((Il2CppObject*)s);
+            bool known = false;
+            for (auto& c : g.cells) known |= !c.away && c.page == p.first && c.x == m[0] && c.y == m[1] && c.ident == ident && c.count == count;
+            for (auto& e : out) known |= e.page == p.first && e.x == m[0] && e.y == m[1];
+            if (known) continue;
+            std::vector<int32_t> seeds;
+            for (int k = 0, nk = (int)count; k < nk && k < 64; k++) seeds.push_back((int32_t)SeedAtOf((Il2CppObject*)s, k, &nk));
+            const int theirs = FriendsSeeds(seeds);
+            if (!theirs) continue;
+            LOG("105: storage: a copy of your friend's thing was on page %d (%d, %d), %d of its %d parts theirs: known by its number", p.first + 1, m[0], m[1], theirs, (int)count);
+            out.push_back({p.first, m[0], m[1], 1, 1, 1u + (count > (uint32_t)theirs), 0, i});
+        }
+    }
+}
+
+// Not known how
+struct BagIn { int page, x, y; GcHandle st; };
+struct BagLeft { GcHandle st; std::string json, name; double at; uint32_t scene; };
+static std::vector<BagIn> g_bagsIn;
+static std::vector<BagLeft> g_bagsLeft;
+static bool BagLostOff() {
+    static const bool off = TEST_SWITCH("BAGLOST_OFF");
+    return off;
+}
+static void NoteBagIn(Il2CppObject* st, int page, int x, int y) {
+    if (BagLostOff() || !SG.offStBag || !UAlive(RefAt(st, SG.offStBag))) return;
+    for (size_t i = g_bagsIn.size(); i-- > 0;) {
+        BagIn& b = g_bagsIn[i];
+        Il2CppObject* o = il2cpp_gchandle_get_target(b.st);
+        if (o == st && b.page == page && b.x == x && b.y == y) return;
+        if (o == st || (b.page == page && b.x == x && b.y == y)) il2cpp_gchandle_free(b.st), g_bagsIn.erase(g_bagsIn.begin() + (long)i);
+    }
+    if (g_bagsIn.size() < 64) g_bagsIn.push_back({page, x, y, il2cpp_gchandle_new(st, false)});
+}
+static void RealVanished(SharedGrid& g, const GCell& c) {
+    if (g.pod || BagLostOff()) return;
+    for (size_t i = 0; i < g_bagsIn.size(); i++) {
+        if (g_bagsIn[i].page != c.page || g_bagsIn[i].x != c.x || g_bagsIn[i].y != c.y) continue;
+        g_bagsLeft.push_back({g_bagsIn[i].st, c.json, c.name, NowSec(), ActiveSceneHash()});
+        g_bagsIn.erase(g_bagsIn.begin() + (long)i);
+        return;
+    }
+}
+// Is there one with that number anywhere else that's known: shared, or on a page?
+static bool BagElsewhere(const BagLeft& b) {
+    const std::vector<int32_t> seeds = SeedsIn(b.json);
+    bool any = false;
+    for (int32_t s : seeds) {
+        if (!s) continue;
+        any = true;
+        for (auto& n : g_net)
+            if (n.seed == s && UAlive(n.key)) return true;
+        for (auto& c : g_store.cells)
+            if (!c.away && c.json.find("\"InstanceSeed\":" + std::to_string(s)) != std::string::npos) return true;
+    }
+    return !any;  // no number: it can't be told
+}
+static void BagsLeftFrame(double now) {
+    for (size_t i = 0; i < g_bagsLeft.size();) {
+        BagLeft& b = g_bagsLeft[i];
+        const bool moved = b.scene != ActiveSceneHash() || g_here.loading;  // it's made anew over there
+        if (!moved && now - b.at < 1.0) { i++; continue; }
+        Il2CppObject* st = il2cpp_gchandle_get_target(b.st);
+        Il2CppObject* v = UAlive(st) ? StorableVrb(st) : nullptr;
+        if (moved) {}
+        else if (v) {
+            const Vec3 p = GetPos(KeyTransform(v));
+            LOG("105: %s left the storage a second ago: it's %s, at (%.1f, %.1f, %.1f)%s", b.name.c_str(), InAHand(KeyVrb(v)) ? "in a hand" : InSomeGrid(v) ? "put away" : "loose or worn",
+                p.x, p.y, p.z, NetByKey(v) || NetByKey(KeyVrb(v)) ? "" : ", not shared");
+        } else if (BagElsewhere(b)) {
+            LOG("105: %s left the storage a second ago and was made anew elsewhere", b.name.c_str());
+        } else {
+            const bool back = GridBoss(g_store) && g_store.on && EcoMayWrite() && g_gridOps.elsewhere(g_store, b.json);
+            LOG("105: %s left the storage a second ago and is NOWHERE: %s", b.name.c_str(), back ? "back into the storage as it was" : "it couldn't be put back");
+        }
+        il2cpp_gchandle_free(b.st);
+        g_bagsLeft.erase(g_bagsLeft.begin() + (long)i);
+    }
+}
+
 // The cells our copies of the friend's things went into
 static void RealSwallowed(SharedGrid& g, std::vector<GEntry>& out) {
     bool any = false;
@@ -1370,6 +1541,7 @@ static void RealSwallowed(SharedGrid& g, std::vector<GEntry>& out) {
             Il2CppObject* st = s ? *(Il2CppObject**)(s + SG.offGsStorage + SG.offStStorable) : nullptr;
             if (!UAlive(st)) continue;
             NoteInGrid(st);
+            if (!g.pod) NoteBagIn(st, page, *(int*)(s + SG.offGsMin), *(int*)(s + SG.offGsMin + 4));
             if (!any) continue;
             Il2CppObject* v = StorableVrb(st);
             NetItem* k = NetByKey(v);
@@ -1403,8 +1575,10 @@ static void RealSwallowed(SharedGrid& g, std::vector<GEntry>& out) {
     } else {
         EachInVentO([&](Il2CppObject* v) {
             int page = *(int*)((char*)v + EA.offShowing);
+            if (page >= 0) g_pageShown[page] = NowSec();
             if (page >= 0 && !*((bool*)v + EA.offChanging)) look(RefAt(v, EA.offGrid), page);
         });
+        SeedSwallowed(g, out);
     }
 }
 
@@ -1489,6 +1663,11 @@ static void hk_StoreLoose(Il2CppObject* self, const MethodInfo* mi) {
     orig_StoreLoose(self, mi);
     ListAt(queue, 0, &after);
     ShowCopies(off);
+    std::string what;  // 105: which
+    for (int i = before, n; i < after && i < before + 24; i++) {
+        what += std::string(what.empty() ? "" : ", ") + GridItemName(ToText(ListAt(queue, i, &n), NA.compoundStateType));
+    }
+    if (!what.empty()) LOG("105: leaving, put away: %s", what.c_str());
     int told = 0;
     if (!IsHost() && g_store.on && EcoJoined())
         for (int i = after - 1, n; i >= before; i--) {
@@ -1552,6 +1731,7 @@ static void GridsTakeItems() {
             i++;
             continue;
         }
+        NoteSeed(g_seedsIn, n.seed);
         SendSmall(NM_GONE, n.id, n.epoch);
         FreeCopy(n, false);
         g_net.erase(g_net.begin() + i);
@@ -1566,7 +1746,7 @@ static void GridMessage(const std::string& body) {  // the storage's
 static void GridsResolve() {
     if (SG.tried) return;
     g_gridOps = {RealReady, RealRead, RealJson, RealPut, RealDrop, RealClear, RealPages, RealElsewhere, RealSend, RealInHand, RealDestroy, RealSwallowed,
-                 RealWaiting, RealIdOf, RealRefuse, RealGiveBack};
+                 RealWaiting, RealIdOf, RealRefuse, RealGiveBack, RealFriends, RealVanished};
     ResolveGrids();
     if (SG.tried) ResolveBags();
 }
@@ -1689,6 +1869,7 @@ static void GridsFrame() {
     double now = NowSec();
     g_gridWork = 0;
     LooseBackFrame(now);
+    if (SG.ok) SeedsFrame(), BagsLeftFrame(now);
     if (SG.ok) {
         bool live = IsHost() ? EC.live && PeerLive() : EcoJoined() && PeerLive();
         if (!live && g_store.on) g_store.on = false, FreeCells(g_store);

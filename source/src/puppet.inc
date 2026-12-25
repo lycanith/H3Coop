@@ -828,6 +828,7 @@ static void PupKeys(Pup& p, bool its) {  //  Once a frame: each press is "down" 
 // What it has came off the gun: the friend's
 static bool PupGive(int h, Il2CppObject* body, double now) {
     Pup& p = g_pup[h];
+    if (BarrelStaysOn() && OpenBarrelOf(p.gun) == body) return p.offFrames = 0, true;  // a break action's barrel that hangs open: it's still the gun's
     Il2CppObject *m = MagOf(body), *well = m && NA.offMagWell ? RefAt(m, NA.offMagWell) : nullptr;
     if (UAlive(well)) return p.offFrames = 1, true;  // still sliding out of its well: the puppet pulls it, as your own hand would
     if (++p.offFrames < 3) return true;               // let the game finish
@@ -1053,7 +1054,7 @@ static void PuppetEnd(int h, double now) {
 static bool PuppetBegin(int h, NetItem& gun, int kind, const PartSpot& s, double now) {  // BeginHold
     MyPup& m = g_myPup[h];
     if (m.want) PuppetEnd(h, now);
-    if (!PuppetsThere() || kind == PH_CLIP || kind > PH_TURN + 3 || !UAlive(s.gp) || m.tries >= 3 || PuppetRefuses(s.gp)) return false;
+    if (!PuppetsThere() || kind == PH_CLIP || (kind > PH_TURN + 3 && kind != PH_ROLL) || !UAlive(s.gp) || m.tries >= 3 || PuppetRefuses(s.gp)) return false;
     const int tries = m.tries;
     const uint8_t no = (uint8_t)(m.no + 1);
     const uint32_t seq = m.seq;
@@ -1151,7 +1152,7 @@ static void PuppetHeld(NetItem& gun, PartHold& p, int h, double now) {  // every
         }
     }
     PartLookHeld(gun, p, h, now);
-    if (!m.moved && (kind == PH_FOREGRIP || kind == PH_SLIDE || kind == PH_BOLT || kind == PH_TURN || kind == PH_TURN + 2 || kind == PH_TURN + 3) && g_partnerParts[p.entry].held) {
+    if (!m.moved && (kind == PH_FOREGRIP || kind == PH_SLIDE || kind == PH_BOLT || kind == PH_TURN || kind == PH_TURN + 2 || kind == PH_TURN + 3 || kind == PH_ROLL) && g_partnerParts[p.entry].held) {
         g_pupHeld = 1;
         g_partnerParts[p.entry].held(gun, p, h, now);
         g_pupHeld = -1;

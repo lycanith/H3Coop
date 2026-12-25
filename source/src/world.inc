@@ -2,7 +2,7 @@
 // Doors, alarms, things that break, and reinforcements
 // Both games build the same level from the same seed, so a door is known by where it is
 
-enum { WK_DOOR = 1, WK_PROP = 2, WK_ALARM = 3, WK_ASK = 4, WK_NODE = 5 };  // WK_NODE: a Sec box, chips.inc
+enum { WK_DOOR = 1, WK_PROP = 2, WK_ALARM = 3, WK_ASK = 4, WK_NODE = 5, WK_BAR = 6 };  // WK_NODE: a Sec box, chips.inc; WK_BAR: a bar in front of a vent
 static_assert(WK_ASK == 4, "FairEvent (sync.inc) counts these");
 enum { DF_OPEN = 1, DF_COIN = 2, DF_CARD0 = 4, DF_CARDS = 0x3c, DF_KNOWN = 0x80 };  // up to four card slots
 
@@ -20,6 +20,14 @@ struct WorldApi {
     Il2CppObject* nodeType = nullptr;
     size_t offPowered = 0, offPullDist = 0;
     const MethodInfo *mSetPower = nullptr, *mRemoveFuse = nullptr;
+    // Hits add up in _damageTaken; past _health it's _dead: loose, a sound, gone after 10 s
+    size_t offPress = 0, offPressOn = 0, offPressSosig = 0, offPressDone = 0, offPressLasts = 0, offMouth = 0, offMade = 0;
+    size_t ordProf = 0, ordTeam = 0, ordNoLoot = 0, ordSeed = 0;
+    const MethodInfo *mPress = nullptr, *mPressing = nullptr;
+    bool barOk = false;
+    Il2CppObject* barType = nullptr;
+    size_t offBarDead = 0, offBarHealth = 0, offBarLeast = 0;
+    const MethodInfo* mBarHit = nullptr;
     bool laserOk = false;
     Il2CppObject* laserType = nullptr;
     size_t offLasPos = 0, offLasDir = 0, offLasTurn = 0, offLasLen = 0;
@@ -56,6 +64,15 @@ static void ResolveWorld() {
         W.mBreak = FindMethod(P, "Break", 0);
         W.propOk = W.offBroken && W.mBreak;
     }
+    if (Il2CppClass* K = TEST_SWITCH("VENTBARS_OFF") ? nullptr : FindClass("Footlong", "KnockOutBar")) {
+        W.barType = TypeObj(K);
+        W.offBarDead = FieldOff(K, "_dead");
+        W.offBarHealth = FieldOff(K, "_health");
+        W.offBarLeast = FieldOff(K, "_damageThreshold");
+        W.mBarHit = FindMethod(K, "TakeDamage", 1);
+        W.barOk = W.offBarDead && W.offBarHealth && W.offBarLeast && W.mBarHit;
+    }
+    LOG("bars in front of vents: %s (W1)", W.barOk ? "shared" : "each their own");
     if ((W.Security = FindClass("Footlong", "SecuritySystem"))) {
         W.offActive = FieldOff(W.Security, "alertActive");
         W.offStart = FieldOff(W.Security, "lastAlertStartTime");
@@ -79,6 +96,17 @@ static void ResolveWorld() {
         W.extruderType = TypeObj(X);
         W.offCanSpawn = FieldOff(X, "canSpawnEnemies");
         W.extrudeOk = W.offCanSpawn != 0;
+        Il2CppClass *St = NestedIn("Footlong", "SosigExtruder", "SosigExtrudeState"), *Or = NestedIn("Footlong", "SosigExtruder", "SosigOrder");
+        if (St && Or && !TEST_SWITCH("PRESSOUT_OFF")) {
+            W.offPress = FieldOff(X, "sosigState"), W.offPressLasts = FieldOff(X, "sosigExtrudeDuration"), W.offMouth = FieldOff(X, "extruderPosition"), W.offMade = FieldOff(X, "spawnPosition");
+            W.offPressOn = FieldOff(St, "active"), W.offPressSosig = FieldOff(St, "sosig"), W.offPressDone = FieldOff(St, "progress");
+            W.ordProf = FieldOff(Or, "profile"), W.ordTeam = FieldOff(Or, "team"), W.ordNoLoot = FieldOff(Or, "noLoot"), W.ordSeed = FieldOff(Or, "seed");
+            W.mPressing = FindMethod(X, "get_Extruding", 0);
+            if (W.offPress && W.offPressLasts && W.offMouth && W.offMade && W.offPressOn >= 0x10 && W.offPressSosig >= 0x10 && W.offPressDone >= 0x10 && W.ordProf >= 0x10 && W.ordTeam >= 0x10 &&
+                W.ordNoLoot >= 0x10 && W.ordSeed >= 0x10 && W.ordSeed < 0x70 && W.mPressing)
+                W.mPress = FindMethod(X, "StartExtrudingSosig", 1);
+        }
+        LOG("reinforcements out of a dispenser: %s (155)", W.mPress ? "pressed out by your own too" : "just made there");
     }
     if (Il2CppClass* Y = FindClass("Footlong.VendOS.RecyclR", "RecyclR")) {
         W.recyclerType = TypeObj(Y);
@@ -221,6 +249,51 @@ static bool SearchDue(double now, double at, int done, int first, uint32_t seen,
     return done < first || !g_news.ok || NewsOf(kinds) != seen || (rarely > 0 && now >= at + rarely);
 }
 
+// 155: a Sosig the host's dispenser made comes out of yours in the same place, by the game's own way: with the seed it had there
+static Il2CppObject* DispenserAt(Vec3 at) {
+    Il2CppObject* best = nullptr;
+    float bd = 0.8f * 0.8f;
+    for (auto& x : g_extruders) {
+        Il2CppObject* o = W.mPress ? il2cpp_gchandle_get_target(x.first) : nullptr;
+        if (!UAlive(o)) continue;
+        for (size_t off : {W.offMade, W.offMouth}) {
+            Il2CppObject* t = RefAt(o, off);
+            if (!UAlive(t)) continue;
+            Vec3 p = GetPos(t);
+            float d = (p.x - at.x) * (p.x - at.x) + (p.z - at.z) * (p.z - at.z);
+            if (d < bd && fabsf(p.y - at.y) < 2.5f) bd = d, best = o;
+        }
+    }
+    return best;
+}
+static bool DispenserBusy(Vec3 at) {
+    Il2CppObject* o = DispenserAt(at);
+    return o && CallBool0(W.mPressing, o);
+}
+static Il2CppObject* PressOut(Vec3 at, Il2CppObject* prof, int32_t team, bool noLoot, int32_t seed, double* lasts) {
+    Il2CppObject* o = DispenserAt(at);
+    // one that's switched off would never finish it
+    if (!o || !g_news.mOn || !CallBool0(g_news.mOn, o) || CallBool0(W.mPressing, o)) return nullptr;
+    alignas(16) uint8_t order[0x80] = {};  // SosigOrder: nothing loaded ahead, nothing done to it afterwards
+    memcpy(order + W.ordProf - 0x10, &prof, sizeof(prof));
+    memcpy(order + W.ordTeam - 0x10, &team, 4);
+    order[W.ordNoLoot - 0x10] = noLoot;
+    order[W.ordSeed - 0x10] = 1;  // int?: has one, and which
+    memcpy(order + W.ordSeed - 0x10 + 4, &seed, 4);
+    void* a[1] = {order};
+    Mirroring m;
+    if (!SafeCall(W.mPress, o, a, "a Sosig out of the dispenser")) return nullptr;
+    char* st = (char*)o + W.offPress - 0x10;
+    Il2CppObject* s = *(Il2CppObject**)(st + W.offPressSosig);
+    if (!*(bool*)(st + W.offPressOn) || !UAlive(s)) return nullptr;
+    const float whole = *(float*)((char*)o + W.offPressLasts);
+    *(float*)(st + W.offPressDone) = 0.1f;  // the host's is a trip ahead; what it holds is put right in the first quarter
+    *lasts = whole > 0.1f && whole < 10.f ? whole * 0.9 + 0.1 : 2.0;
+    static int logs = 0;
+    if (LogMore(logs, 20)) LOG("155: your friend's dispenser at (%.1f, %.1f, %.1f) makes a Sosig: yours presses it out too, %.1f s", at.x, at.y, at.z, *lasts);
+    return s;
+}
+
 #include "vendo.inc"
 #include "tubes.inc"
 #include "weather.inc"
@@ -251,7 +324,7 @@ static void SendThing(const WorldThing& t) {
 static bool SecHoldsDoor(Il2CppObject* door);  // weenies.inc: a Sec Weenie keeps it locked here
 
 static uint8_t FlagsOf(const WorldThing& t, Il2CppObject* o) {
-    return t.kind == WK_DOOR ? DoorFlags(o) : t.kind == WK_NODE ? NodeFlags(t, o) : (uint8_t)*(bool*)((char*)o + W.offBroken);
+    return t.kind == WK_DOOR ? DoorFlags(o) : t.kind == WK_NODE ? NodeFlags(t, o) : (uint8_t)*(bool*)((char*)o + (t.kind == WK_BAR ? W.offBarDead : W.offBroken));
 }
 
 static void ApplyThing(WorldThing& t, uint8_t to) {
@@ -260,6 +333,16 @@ static void ApplyThing(WorldThing& t, uint8_t to) {
     Mirroring m;
     if (t.kind == WK_PROP) {
         if (to && !*(bool*)((char*)o + W.offBroken)) SafeInvoke(W.mBreak, o, nullptr, "breaking something");
+        t.flags |= to;
+        return;
+    }
+    if (t.kind == WK_BAR) {
+        if (to && !*(bool*)((char*)o + W.offBarDead)) {
+            float hit = *(float*)((char*)o + W.offBarHealth) + *(float*)((char*)o + W.offBarLeast) + 1.f;
+            void* a[1] = {&hit};
+            SafeInvoke(W.mBarHit, o, a, "knocking out a vent's bar");
+            LOG("your friend knocked out a vent's bar at (%.1f, %.1f, %.1f): %s (W1)", t.pos.x, t.pos.y, t.pos.z, *(bool*)((char*)o + W.offBarDead) ? "out here too" : "still in here");
+        }
         t.flags |= to;
         return;
     }
@@ -386,7 +469,7 @@ static void OnWorldEvent(const Ev& e) {
     }
     static int logs = 0;
     if (LogMore(logs, 10))
-        LOG("your friend's %s at (%.1f, %.1f, %.1f) isn't here", e.a == WK_DOOR ? "door" : e.a == WK_NODE ? "Sec box" : "broken thing", e.f[0], e.f[1], e.f[2]);
+        LOG("your friend's %s at (%.1f, %.1f, %.1f) isn't here", e.a == WK_DOOR ? "door" : e.a == WK_NODE ? "Sec box" : e.a == WK_BAR ? "vent bar" : "broken thing", e.f[0], e.f[1], e.f[2]);
 }
 
 // What the friend sent about this level before this game had looked at it
@@ -397,7 +480,7 @@ static void ReplayEarlyWorld() {
 }
 
 // Find this level's doors and breakable things (a level may still be adding some at first)
-enum { kScanSteps = 11 };
+enum { kScanSteps = 12 };
 static void ScanWorld(int step = -1) {
     auto now = [&](int s) { return step < 0 || step == s; };
     if (now(0)) ScanVendos();
@@ -420,6 +503,8 @@ static void ScanWorld(int step = -1) {
         for (auto* o : AllOf(W.doorType)) add(o, WK_DOOR);
     if (W.propOk && now(4))
         for (auto* o : AllOf(W.propType)) add(o, WK_PROP);
+    if (W.barOk && now(11))  // switched off ones too: their room may be out of sight
+        for (auto* o : AllOf(W.barType, true)) add(o, WK_BAR);
     if (W.nodeOk && now(7)) {
         for (auto& t : g_things)  // the chips come a little after the level
             if (Il2CppObject* o = t.kind == WK_NODE && !t.chip ? il2cpp_gchandle_get_target(t.h) : nullptr)
@@ -642,6 +727,7 @@ static void ThingsFrame(double now) {
         uint8_t was = t.flags;
         t.flags = f;
         if (t.kind == WK_DOOR && !DoorChangeIsNews(t, o, was, f, now)) continue;
+        if (t.kind == WK_BAR) LOG("a vent's bar at (%.1f, %.1f, %.1f) was knocked out: %s (W1)", t.pos.x, t.pos.y, t.pos.z, GroupSession() ? "your friend is told" : "nobody to tell");
         if (t.kind == WK_NODE) LOG("a Sec box at (%.1f, %.1f, %.1f) %s", t.pos.x, t.pos.y, t.pos.z, !f ? "has power again" : f & NF_TAKEN ? "is off: its chip was pulled out" : "is off: its chip was shot out");
         if (GroupSession()) SendThing(t);
     }
@@ -701,7 +787,7 @@ static void WorldFrame(uint32_t scene) {
         g_w.asked = SessionsHere();
         SendThing({0, WK_ASK, 0, {0, 0, 0}});
     }
-    HoldReinforcements(!Leads() && together && S.enemyOk && g_here.fac);
+    HoldReinforcements(!Leads() && together && S.enemyOk && g_here.fac && !LeadGone());
     g_doorsTogether = together;
     { TIMED_D("level: doors and things"); ThingsFrame(now); }
     if (Il2CppObject* s = W.alarmOk ? SingletonOf(W.Security) : nullptr) {

@@ -221,6 +221,7 @@ int main(int argc, char** argv) {
     Cut(A, At(A, 0, 3, 0)); A.grid.push_back({0, 3, 0, {-9}}); settle();
     check(same() && A.grid.size() == 3 && !At(A, 0, 3, 0), "you take something out and it swallows theirs right there: yours doesn't come back");
 
+    A.grid.push_back({1, 4, 0, {70, -10}}); { auto was = g_gridOps.swallowed; settle(); check(At(A, 1, 4, 0) && At(B, 1, 4, 0), "3317: a backpack just put in, with something of the friend's on it: it isn't thrown away (105)"); g_gridOps.swallowed = was; }
     {   // the game's own lock on the storage, for a guest who may not use it
         char grid[0x200] = {}; const size_t a = SG.offMayAdd, t = SG.offMayTake; SG.offMayAdd = 0x5c, SG.offMayTake = 0x5d; auto G = (Il2CppObject*)grid; grid[0x5c] = grid[0x5d] = 1;
         LockGrid(G, true, false, true); const bool shut = !grid[0x5c] && !grid[0x5d]; LockGrid(G, false, true, true); const bool slides = !grid[0x5c] && !grid[0x5d];
@@ -242,6 +243,10 @@ int main(int argc, char** argv) {
     check(whole(6, 1) && A.elsewhere.empty(), "not allowed: what they left lying isn't stored either (134)");
     Cut(A, At(A, 0, 1, 0)); A.grid.push_back({1, 1, 1, {60}}); settle();
     check(same() && A.grid.size() == 6 && At(B, 1, 1, 1) && !At(B, 0, 1, 0), "not allowed: the host's own takes and puts still show for both (134)");
+    g_gridOps.friends = [](const std::string& js) { for (int i : Ids(js)) if (i == 95) return true; return false; }; gave.clear();
+    B.grid.push_back({1, 6, 7, {95}}); settle(); B.grid.push_back({1, 5, 7, {96}}); settle();
+    check(whole(6, 1) && gave == std::vector<int>{96}, "3316: not allowed: a copy of the host's thing the joiner's storage took in doesn't come back as theirs; their own does (105)");
+    g_gridOps.friends = nullptr;
     may(true); fresh(3, 5); may(false); destroyed = 0; gave.clear();
     At(B, 0, 0, 0)->ids.pop_back(); settle();
     check(whole(3, 5) && destroyed == 1 && gave.empty(), "not allowed: one off a stack: the stack is whole again, the one is gone (134)");
@@ -391,6 +396,26 @@ int main(int argc, char** argv) {
         EA.mInterface = (const MethodInfo*)&mIface; g_ifaces = 0; PagesFrame();
         Ev pe = {}; pe.a = 2; pe.b = 0 | 1u << 8; OnPageEvent(pe);
         check(g_ifaces == 1, "the friend turned the storage's page: the page squares show the new one (77)");
+    }
+    // 6. 105: the storage took in a copy of the friend's, and the page was turned before the next look: what lies there is a new object
+    {
+        g_net.clear(); g_seedsLost.clear(); g_seedsIn.clear(); g_pageShown.clear(); g_objSeedOff = 0x4c;
+        SharedGrid g; g.on = g.told = true; g_cfg.mode = Config::JOIN;
+        void* list = FLD(At(g_pages, 1), 0x18, void*); while (Size(list)) RemoveAt(list, 0);
+        auto item = [&](int x, std::vector<int> seeds) { void *it = Obj(&kAny), *co = Obj(&kAny), *ob = List(); FLD(it, 0x10, void*) = co; FLD(co, 0x20, void*) = ob; FLD(it, 0x20, int) = x; FLD(it, 0x28, int) = FLD(it, 0x2c, int) = 1;
+            for (int s : seeds) { void* o = Obj(&kAny); FLD(o, 0x4c, int) = s; Add(ob, o); } Add(list, it); };
+        auto look = [&]() { std::vector<GEntry> out; SeedSwallowed(g, out); return out; };
+        item(3, {-501, 77}); item(5, {88}); item(7, {601}); NoteSeed(g_seedsLost, -501); NoteSeed(g_seedsLost, 601); NoteSeed(g_seedsIn, 601);
+        check(look().empty(), "3310: ...a page nobody had open: left alone (105)");
+        g_pageShown[1] = NowSec(); auto o = look();
+        check(o.size() == 1 && o[0].page == 1 && o[0].x == 3 && o[0].count == 2, "3311: a copy of the friend's on a page, its object long gone: known by its number, with what of yours it's joined to (105)");
+        GCell c = {1, 3, 0, 1, 1}; c.count = 2; c.ident = (uint32_t)-501; g.cells.push_back(c);
+        check(look().empty(), "3312: ...what both know of is left alone, and what you put in yourself (105)");
+        check(RealFriends(Text({-501})) && !RealFriends(Text({88})) && !RealFriends(Text({601})), "3313: the same by what's written down of it: theirs, yours, yours again (105)");
+        NetItem n; n.id = 5; n.mine = true; n.seed = -501; g_net.push_back(n);
+        check(!RealFriends(Text({-501})), "3314: ...but not if you have one with that number yourself (105)"); g_net.clear();
+        for (auto& s : g_seedsLost) s.at -= 11; check(!RealFriends(Text({-501})), "3315: ...nor later than 10 s (105)");
+        g_seedsLost.clear(); g_seedsIn.clear();
     }
     printf("%d rounds, %d differed, %d with a wrong count\n%s\n", rounds, wrong, lostOrDoubled, bad ? "SOME FAILED" : "ALL OK");
     fflush(stdout); _exit(bad != 0);  // the fake game is never tidied up

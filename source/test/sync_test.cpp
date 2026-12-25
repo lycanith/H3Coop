@@ -62,7 +62,7 @@ static void RunLaser(int k, float lo, float hi, double now) {  // LaserEmitterRa
         if (p[i] > hi) p[i] = hi, d[i] = 0;
     }
 }
-FObj* g_door; static FObj *g_prop, *g_extr, *g_sec; static int g_breaks = 0, g_alerts = 0;
+FObj* g_door; static FObj *g_prop, *g_extr, *g_sec; static int g_breaks = 0, g_alerts = 0, g_pressed = 0;
 enum { OFF_DOOR_OPEN = 0x20, OFF_DOOR_COIN = 0x28, OFF_COIN_UNL = 0x20, OFF_PROP_BROKEN = 0x20, OFF_SEC_ACTIVE = 0x20, OFF_SEC_START = 0x24, OFF_SEC_WHERE = 0x28, OFF_SEC_DISP = 0x38, OFF_EXTR_CAN = 0x20 };
 static bool g_host; static uint64_t g_ent; static int g_rangeBase;
 
@@ -406,8 +406,11 @@ static void SetCuts(void* blade, std::vector<void*> v) { FObj* l = New("cuts"); 
 static int CutsIn(void* blade) { FObj* l = FLD(blade, 0x30, FObj*); return l ? FLD(l, 0x18, int) : 0; }
 static bool SosigInvoke(const MethodInfo* m, void* self, void** a);  // sosigs.inc
 static Il2CppObject* g_sosigRet = nullptr;  // what it returns
+static Vec3 g_skinAt;  // 132: SosigSkeleton.ClosestPointOnSosigSurface
+static void f_skinPoint() {}
 static Il2CppObject* f_invoke(const MethodInfo* m, void* self, void** a, Il2CppObject** exc) {
     *exc = nullptr;
+    if (m == WD.mSkin && WD.mSkin) { FObj* o = New("vector"); memcpy((char*)o + 0x10, &g_skinAt, 12); return (Il2CppObject*)o; }
     { bool h = false; Il2CppObject* r = MenusInvoke(m, self, a, &h); if (h) return r; }
     if (m == BL.mStart && BL.mStart) {  // StartCut: a Cut with its type and body, if the blade goes through that part
         g_stabTries++;
@@ -447,6 +450,9 @@ static Il2CppObject* f_invoke(const MethodInfo* m, void* self, void** a, Il2CppO
     else if (SosigInvoke(m, self, a)) return g_sosigRet;
     else if (m == S.mHitVfx) { FObj* o = (FObj*)self; FLD(o, OFF_LINK_VFX, Vec3) = *(Vec3*)a[0]; FLD(o, OFF_LINK_VFX + 12, int)++; }
     else if (m == S.mDestroySosig) { for (size_t i = 0; i < g_fe.size(); i++) if (g_fe[i].sosig == (FObj*)a[0]) { g_fe[i].sosig->cached = nullptr; g_fe.erase(g_fe.begin() + i); SetList(); break; } }
+    else if (W.mPress && m == W.mPress) {  // SosigExtruder.StartExtrudingSosig
+        const char* o = (const char*)a[0]; FObj* so = AddEnemy(*(FObj**)o, FLD(self, 0x50, FObj*)->pos, *(int*)(o + 8)).sosig; NoteSpawn((Il2CppObject*)so, o[0x18] ? *(int32_t*)(o + 0x1c) : 0, o[0xc], 0);
+        FLD(self, 0xa0, bool) = true; FLD(self, 0xa8, FObj*) = so; FLD(self, 0xb0, float) = 0; g_pressed++; }
     else if (m == S.mSpawnSosig) { Il2CppObject* so = (Il2CppObject*)AddEnemy((FObj*)a[0], *(Vec3*)a[1], *(int*)a[3]).sosig; NoteSpawn(so, *(int32_t*)a[5], *(bool*)a[4], 0); return so; }
     else if (m == SU.mSetMustard) FLD(self, OFF_BODY_MUSTARD, float) = *(float*)a[0];
     else if (m == SU.mRemoveAll) FLD(self, 0x138, FObj*) = nullptr;
@@ -572,7 +578,7 @@ int main(int argc, char** argv) {
     BL.ok = !strcmp(mode, "host"); BL.type = (Il2CppObject*)&kBladeType; BL.colType = (Il2CppObject*)&kColType; BL.offCutting = 0x30; BL.offBody = 0x20; BL.offColliders = 0x20; BL.mIgnore = MI(60);
     BL.takeOk = BL.ok; BL.offCutType = 0x18; BL.offLinkCol = 0x90; BL.offLinkSurf = 0x98; BL.mStart = MI(61); BL.mEnd = MI(62); WD.mBleedAt = MI(63); WD.offSinceBleed = 0x160;  // a link's collider and surface
     BL.mDef = MI(+[](Il2CppObject* o, const MethodInfo*) { return o; });
-    LI.tried = SX.tried = PR.tried = DW.tried = true; VD.tried = TB.tried = WE.tried = LV.tried = TP.tried = AT.tried = AB.tried = BL.tried = SQ.tried = true; g_cfg.bodyCollide = false;  // vending machines: net_test; the body and walls: hotdog_test
+    WKF.tried = LI.tried = SX.tried = PR.tried = DW.tried = true; VD.tried = TB.tried = WE.tried = LV.tried = TP.tried = AT.tried = AB.tried = BL.tried = SQ.tried = true; g_cfg.bodyCollide = false;  // vending machines: net_test; the body and walls: hotdog_test
     W.laserOk = true; W.laserType = (Il2CppObject*)kLas; W.offLasPos = 0x50; W.offLasDir = 0x58; W.offLasTurn = 0x60; W.offLasLen = 0x28;
     W.mLevelTime = MI(+[](const MethodInfo*) { return (float)NowSec(); });
     W.offShould = OFF_DOOR_OPEN; W.offCoin = OFF_DOOR_COIN; W.offUnlocked = OFF_COIN_UNL; W.offBroken = OFF_PROP_BROKEN; W.offActive = OFF_SEC_ACTIVE; W.offStart = OFF_SEC_START; W.offWhere = OFF_SEC_WHERE; W.offDispatch = OFF_SEC_DISP; W.offCanSpawn = OFF_EXTR_CAN;
@@ -978,9 +984,28 @@ int main(int argc, char** argv) {
                             Wr m = SetupMsg(1); m.u32(u.netId); m.u8(u.flags); m.u32((uint32_t)u.seed); m.f(u.yaw);
                             Rd rd(m.s); rd.u8(); rd.u32(); rd.u32(); rd.u32(); OnSosigSetupMsg(rd);
                             HostSpawn hs = {}; hs.netId = 9001; hs.profHash = g.profHash; hs.levelKey = g_enemyLevelKey; hs.pos = {33, 1, 33}; hs.team = 1; hs.late = true;
-                            bool made = MakeEnemy(hs); Enemy cp = g_fe.back(); EnemyInfo ce = g_enemies.back();
+                            auto nf = WKF; WKF.tried = true; WKF.sample = MI(f_floor); g_floorY = -1.2f;
+                            bool made = MakeEnemy(hs); Enemy cp = g_fe.back(); EnemyInfo ce = g_enemies.back(); WKF = nf;
+                            Check(made && cp.sosig->pos.y == -1.2f, "3336: ...and it's made on the ground below, not in the air where the other game's had its middle (155)");
                             Check(made && ce.netId == 9001 && ce.seed == -123456 && ce.noLoot && FLD(cp.brain, 0x130, bool) && isinf(FLD(cp.body, 0x120, float)) && isinf(FLD(cp.body, OFF_BODY_MUSTARD, float)),
                                   "the friend's game makes it from the same seed and with the same options (88)");
+                            {   // 155: the host's dispenser made one (an alert): it comes out of this game's own, in the same place
+                                auto wWas = W; auto exWas = g_extruders; auto onWas = g_news.mOn; const size_t feWas = g_fe.size(), fewer = g_enemies.size(); g_extruders.clear();
+                                FObj *x = New("dispenser"), *mouth = New("mouth"), *in = New("in"); mouth->pos = {60, 3, 60}; in->pos = {60, 2.6f, 60}; FLD(x, 0x28, FObj*) = mouth; FLD(x, 0x50, FObj*) = in; FLD(x, 0x34, float) = 2;
+                                auto busy = [](Il2CppObject* o, const MethodInfo*) { return FLD(o, 0xa0, bool); }; static void *busyMi[8], *onMi[8]; busyMi[0] = (void*)(bool (*)(Il2CppObject*, const MethodInfo*))busy;
+                                auto on = [](Il2CppObject*, const MethodInfo*) { return g_pressed < 1000; }; onMi[0] = (void*)(bool (*)(Il2CppObject*, const MethodInfo*))on; g_news.mOn = (const MethodInfo*)onMi;
+                                g_extruders.push_back({il2cpp_gchandle_new((Il2CppObject*)x, false), true}); W.mPress = MI(3362); W.mPressing = (const MethodInfo*)busyMi;
+                                W.offMouth = 0x28, W.offMade = 0x50, W.offPressLasts = 0x34, W.offPress = 0xa0, W.offPressOn = 0x10, W.offPressSosig = 0x18, W.offPressDone = 0x20, W.ordProf = 0x10, W.ordTeam = 0x18, W.ordNoLoot = 0x1c, W.ordSeed = 0x28;
+                                HostSpawn h2 = hs; h2.pos = {60.2f, 3.1f, 60}; const bool ok = MakeEnemy(h2); EnemyInfo c2 = g_enemies.back();
+                                Check(ok && g_pressed == 1 && FLD(x, 0xa8, FObj*) == (FObj*)c2.sosig && c2.netId == 9001 && c2.seed == -123456 && c2.noLoot && c2.copy, "3362: a Sosig the host's dispenser made comes out of your own in that place, the same one (155)");
+                                Check(c2.outUntil - NowSec() > 1.5 && c2.outUntil - NowSec() < 2.5 && FLD(x, 0xb0, float) > 0, "3363: ...and until it's out nothing pulls it to where the host's parts are (155)");
+                                Check(DispenserBusy(h2.pos) && !DispenserBusy({33, 1, 33}), "3364: ...the next one waits until it's out; one made elsewhere doesn't");
+                                MakeEnemy(h2); Check(g_pressed == 1 && !(g_enemies.back().outUntil > 0), "3365: ...a dispenser that's still at it isn't given another: that one is just made there, as before");
+                                FLD(x, 0xa0, bool) = false; g_pressed = 1000; MakeEnemy(h2); Check(g_pressed == 1000, "3366: ...nor one that's switched off, which would never finish"); g_pressed = 0;
+                                while (g_enemies.size() > fewer) g_enemies.pop_back();
+                                while (g_fe.size() > feWas) g_fe.pop_back();
+                                il2cpp_gchandle_free(g_extruders[0].first); g_extruders = exWas; W = wWas; g_news.mOn = onWas; w = enemyAt(5.3f, -0.2f);
+                            }
                             while (g_enemies.size() > en0) g_enemies.pop_back();
                             // two of a kind side by side, each paired with the other's
                             EnemyInfo p1 = {}, p2 = {}; p1.sosig = gun; p2.sosig = (Il2CppObject*)cp.sosig; p1.profHash = p2.profHash = 5; p1.haveSeed = p2.haveSeed = true;
@@ -1262,12 +1287,28 @@ int main(int argc, char** argv) {
                 Check(g_climbs > 0 || TEST_SWITCH("CLIMB_OFF"), "a wound's enemy is found by what its renderer hangs on");
                 printf("  (sent: %d shots, %d blunt, %d blade, %d other, %d on dead ones; %d not ours, %d of them on dead ones)\n", g_wc.sent[1], g_wc.sent[2], g_wc.sent[3], g_wc.sent[0], g_wc.sentDead, g_wc.notYours, g_wc.notYoursDead);
                 Check(g_wc.sent[1] == 2 && g_wc.sent[2] == 1 && g_wc.sent[3] == 1 && g_wc.sent[0] == 1 && g_wc.sentDead == 2 && g_wc.notYours == 1 && g_wc.notYoursDead == 1, "the counts for the log: shots, blunt, blade, and what wasn't sent");
+                {   // 132: a cut through a part, the blade's base half a metre off, nearest to another one: told from the part it's in
+                    Enemy* v = en(5, 0); EnemyInfo* vi = infoOf(v); const Vec3 p = v->links[1]->pos; auto put = v->links[2]->pos; v->links[2]->pos = {p.x + 0.5f, p.y + 0.3f, p.z};
+                    FlushWoundLine(); WoundLevel(); g_woundLineOn = false; NoteWound(rendOf(v), true, {p.x + 0.55f, p.y, p.z}, 0.05f, {p.x - 0.1f, p.y, p.z}, 0.05f, 0.2f, 0.1f, 0);
+                    Check(vi && g_woundLineOn && g_woundLine.link == 1 && g_woundLine.linkB == 1 && same(g_woundLine.a, 0.55f, 0, 0) && same(g_woundLine.b, -0.1f, 0, 0), "3330, 132: a cut whose blade comes from half a metre off is told from the part it's in, both ends");
+                    v->links[2]->pos = put; g_woundLineOn = false;
+                    // ...and a hole of theirs beside the skin is put on it, one on it stays
+                    WD.offSkel = 0x188; FLD(rendOf(v), 0x188, FObj*) = New("skeleton"); WD.mSkin = MI(f_skinPoint); g_skinAt = {p.x + 0.15f, p.y, p.z};
+                    WoundOut o; o.net = vi ? vi->netId : 0; o.link = 1; o.kind = 1; o.a = {0.2f, 0, 0}; o.ra = 0.06f; o.dmg = o.deform = 1;
+                    g_drawnOn.clear(); DrawWound(o, g_enemyLevelKey, false); const bool put_ = g_drawnOn.size() == 1 && same(g_drawnOn[0].a, 0.15f, 0, 0); o.a = {0.16f, 0, 0}; g_drawnOn.clear(); DrawWound(o, g_enemyLevelKey, false);
+                    Check(put_ && g_drawnOn.size() == 1 && same(g_drawnOn[0].a, 0.16f, 0, 0), "3331, 132: their hole 5 cm beside the skin is drawn on it, one that's on it stays where it is"); WD.mSkin = nullptr; g_drawnOn.clear();
+                }
                 g_wc.since = NowSec() - 61; WoundCounts(NowSec()); WoundCounts(NowSec());
                 Check(g_wcLines == 1 && !g_wc.sent[1], "...said once a minute, then from zero");
             }
             // 90: the host's shot splashes by itself here (its harmless copy); the mod splashes for hands and blades
             if (!host && when(109, 17.3)) c0 = splashes();
             if (host && when(109, 17.6)) shot(en(10, 3), 2);
+            // 124: the dead one takes itself away in the host's game: two parts seen going, the other two never
+            if (host && when(113, 17.7)) { Enemy* w = en(0, 0); S.offDespawning = 0x18d; FLD(w->body, 0x18d, bool) = true; }
+            if (host && when(114, 18.1)) { Enemy* w = en(0, 0); FObj* s = w->sosig; f_explode((Il2CppObject*)w->links[0], 1, nullptr), f_explode((Il2CppObject*)w->links[3], 1, nullptr);
+                for (size_t i = 0; i < g_fe.size(); i++) if (g_fe[i].sosig == s) { s->cached = nullptr; g_fe.erase(g_fe.begin() + (long)i); SetList(); break; } }
+            if (!host && when(115, 19.2)) { Enemy* w = en(0, 0); int gone = 0; for (auto* l : w->links) gone += l->exploded == 1; printf("  (%d of 4 parts went here too)\n", gone); Check(gone == 4, "3332, 124: a dead one took itself away in the host's game: all of its parts go here too, once, not some of them seconds later"); }
             static double step = 0; static int cuts = 0;
             if (!host && t > 18.1 && !c1) { c1 = 1 + splashes() - c0; Check(c1 == 2, "the friend's shot whose copy didn't hit ours here: the mod's splash shows, once (100)"); c0 = splashes(); }
             if (host && t > 18.2 && !step) { Vec3 c = en(10, 3)->core->pos; g_myHandPos[1] = {c.x + 0.1f, c.y + 0.2f, c.z}; step = NowSec(); }
@@ -1315,7 +1356,16 @@ int main(int argc, char** argv) {
                 if (at(1, 5.0)) { Check(in(0), "2420: in the host's run"); Die(); }
                 if (at(2, 8.7)) { Check(hub() && DeadWaiting(), "2421: dead: in the Hub, waiting, while the host plays on"); Check(!JoinFriendInstead(g_here), "2422: ...and no way back into that level"); }
                 if (at(3, 15.7)) Check(in(1) && g_runsSet == 1 && g_keepState == 0 && g_keepHealth == 0, "2423: fetched at the next level: full health, nothing carried");
-                if (at(4, 19.7)) Check(in(1) && FriendDownHere() && g_here.state == 1, "2424: the host died: the friend plays on");
+                {   // 37: from the moment the host is down
+                    static double down = 0; const bool was = getenv("HOSTOUT_OFF"); int led = 0, there = 0;
+                    if (!down && in(1) && g_here.state == 1 && FriendDownHere()) down = NowSec();
+                    for (auto& wi : g_weenies) led += !wi.gone && wi.follower, there += !wi.gone;
+                    if (down && NowSec() - down > 0.3 && at(168, 0)) {
+                        printf("  (%.2f s after the host died: %d of %d Weenies hang on the host's word, reinforcements %s)\n", NowSec() - down, led, there, g_w.held ? "held back" : "free");
+                        Check(there == 3 && (was ? led == 3 : !led && !g_w.held), was ? "3352: (HOSTOUT_OFF) the Weenies hang there" : "3352: the host died: the Weenies fly by your game at once, and an alarm brings enemies again (37)");
+                    }
+                }
+                if (at(4, 19.7)) { Check(in(1) && FriendDownHere() && g_here.state == 1, "2424: the host died: the friend plays on"); Check(done[168], "3353: ...that was looked at"); }
                 if (at(5, 20.9)) Leave(false, LevelOf(0, 2));
                 if (at(6, 22.6)) { EC.swapped = EC.live = true; hk_AwardXp(120, nullptr); EC.swapped = EC.live = false; ButtonContinue(); }
                 if (at(7, 27.2)) { Check(in(2), "2425: in the third level, with the host"); Die(); }
@@ -1439,6 +1489,7 @@ int main(int argc, char** argv) {
             if (at(67, 17.7)) { Enemy* d = enemyAt(-6, 2); Check(d && d->body->dead && d->links[1]->severed == 1, "host: a dead enemy the friend tore apart (muscle meat, a blade) comes apart here too (75)");
                 Check(d && FLD(d->body, 0x190, FObj*) && FLD(FLD(d->body, 0x190, FObj*), 0x20, int) >= 1, "...and is drawn apart, not stretched (the skin redrawn, 75)"); }
             if (at(64, 16.8)) for (auto& f : g_fe) if (!f.body->dead && FLD(f.body, OFF_BODY_MUSTARD, float) > 30) { Hit(f, 2.5f, g_ent); FLD(f.body, OFF_BODY_LASTHIT, float) = 2.5f; break; }
+            if (at(166, 16.6)) Check(g_wDestructs == 3 && g_wBooms == 1, "3354 host: the late Weenie the friend killed at once is dead here too, once (31)");
             if (at(4, 18.0)) Leave(false, LevelOf(0, 1));
             if (at(5, 22.5)) ButtonContinue();
             if (at(6, 33.0)) Check(g_scene == 1, "host: followed the friend to the Hub");
@@ -1555,6 +1606,16 @@ int main(int argc, char** argv) {
             }
             if (at(39, 11.0)) g_selfFuse = true;  // its fuse would light here too, by itself
             if (at(40, 14.0)) { Check(g_wTriggers == 1 && g_wBooms == 1 && !w2->cached, "friend: the host's Weenie lit its fuse and blew up here, once each"); Check(g_wDestructs == 2, "friend: no Weenie died here by itself"); g_selfFuse = false; }
+            if (at(166, 14.2)) {  // 31: enough hits of your own: it dies here in the same frame, not a trip later
+                FObj* w = g_fw.back().w; WeenieInfo* wi = wiOf(w);
+                WDamage(w, 30, g_ent); WatchWeenies(); const bool half = FLD(w, OFF_W_DEAD, bool);
+                WHit(w, FWOf(w)->eye, 30, g_ent); WatchWeenies(); const bool still = !FLD(w, OFF_W_DEAD, bool) && !FLD(w, OFF_W_VISION, bool);
+                WHit(w, FWOf(w)->eye, 22, g_ent); WatchWeenies(); const bool blind = FLD(w, OFF_W_VISION, bool) && !FLD(w, OFF_W_DEAD, bool);
+                WDamage(w, 25, g_ent); WatchWeenies();
+                if (getenv("WEENIENOW_OFF")) Check(wi && !FLD(w, OFF_W_DEAD, bool), "3350 friend: (WEENIENOW_OFF) it waits for the host's word");
+                else Check(wi && !half && still && FLD(w, OFF_W_DEAD, bool) && blind && g_wDestructs == 3, "3350 friend: a Weenie dies at once of your own hits, its eye breaks at once, neither before it's enough (31)");
+            }
+            if (at(167, 16.4)) Check(g_wDestructs == 3 && g_wBooms == 1, "3351 friend: ...and the host's word doesn't kill it again (31)");
             if (at(11, 14.5)) { float w = apart(); printf("  (enemies at most %.2f m apart while walking their own ways)\n", w); Check(w < 1.0f, "friend: walking enemies stay with the host's"); }
             if (at(12, 15.0)) g_wander = false;
             if (at(13, 16.5)) Check(apart() < 0.15f, "friend: standing enemies are where the host's are");

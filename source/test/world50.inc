@@ -32,7 +32,16 @@ static void Fall50(const std::function<void(bool, const char*)>& check) {
         if (m == DA.mGive) { g_fall50.given += o == g_fall50.room && FLD(o, 0x70, FObj*) == g_fall50.gear; return nullptr; }
         return g_fallWas(m, s, a, exc); };
     g_held[0] = {}; g_held[1] = {}; g_held[1].vrb = (Il2CppObject*)VrbOf(gun); g_held[1].interactable = (Il2CppObject*)InterOf(gun);
+    static std::map<Il2CppObject*, float> soft; static std::map<Il2CppObject*, int> stopped; auto hbWas = HB; auto hWas = H; soft.clear(), stopped.clear(), g_settling.clear();
+    HB.mSoft = MI(+[](Il2CppObject* o, float v, const MethodInfo*) { soft[o] = v; }); H.mRbLinVel = MI(+[](Il2CppObject* o, Vec3 v, const MethodInfo*) { stopped[o] += VLen(v) == 0; }); H.mRbAngVel = MI(+[](Il2CppObject*, Vec3, const MethodInfo*) {});
     DropAllYouCarry((Il2CppObject*)me);
+    {   // 33: dropped one inside the other: eased apart
+        auto rb = [](FObj* st) { return VrbBody(KeyVrb((Il2CppObject*)VrbOf(st))); }; bool all = true, back = true;
+        for (FObj* st : {gun, rifle, rig, mag}) all &= rb(st) && soft.count(rb(st)) && soft[rb(st)] < 1 && stopped[rb(st)] == (st == gun ? 0 : 1);
+        SettleFrame(NowSec()); const bool again = stopped[rb(mag)] == 2 && soft[rb(mag)] < 1; SettleFrame(NowSec() + 4); for (auto& s : soft) back &= s.second == 10.f;
+        check(all && again && back && g_settling.empty(), "3325: what falls off you starts still and is eased apart, not thrown; after 3 s it's as ever (L1)");
+        HB = hbWas, H = hWas;
+    }
     auto shared = [](FObj* st) { NetItem* n = NetByKey(KeyVrb((Il2CppObject*)VrbOf(st))); return n && n->mine && n->dirty; };
     auto by = [](FObj* st, Vec3 p) { return st->go->active && Dist2(st->go->pos, p) < 0.0001f; };
     check(!g_held[1].vrb && !FLD(sling, 0x38, FObj*) && !FLD(rigPocket, 0x38, FObj*) && !FLD(chest, SLOT_ST, FObj*), "2430: you die: hands, sling, the rig and its pockets are empty (L1)");
@@ -41,6 +50,43 @@ static void Fall50(const std::function<void(bool, const char*)>& check) {
     check(FLD(hats, SLOT_ST, FObj*) == hat && !NetByKey(KeyVrb((Il2CppObject*)VrbOf(hat))) && g_fall50.undone >= 3, "2433: ...what's only looks stays on you; harnesses let go first");
     {   // twice: nothing left to drop, nothing breaks
         const size_t n = g_net.size(); DropAllYouCarry((Il2CppObject*)me); DropAllYouCarry(nullptr); check(g_net.size() == n, "2434: dying again with nothing on you: nothing more falls");
+    }
+    {   // 105: the host's own thing, last touched by a guest who may not use the storage, lies in the Hub as they leave
+        NetItem* n = NetByKey(KeyVrb((Il2CppObject*)VrbOf(mag))); const uint32_t id = n ? n->id : 0; const bool onWas = HG.on; const double offAtWas = HG.offAt; auto setWas = g_hostSet;
+        if (n) n->mine = false, n->who = (uint8_t)g_who, n->kind = n->curKind = NK_WORLD, n->lastPoseRecv = -1e9, n->unplaced = 0;
+        HG.on = false, HG.offAt = -1e9; const bool made = n && MadeHere(id) && Theirs(*n); DropCarriedAway(true); n = NetById(id);
+        check(made && n && n->mine && UAlive(n->key), "3326: your own thing a guest touched last lies in the Hub as they leave, and they may not use your storage: it stays, and is yours again (105)");
+        HG.on = onWas, HG.offAt = offAtWas, g_hostSet = setWas;
+    }
+    {   // LEAVEDROP_OFF: all gone (fails)
+        auto netNow = g_net; auto remWas = g_remote; auto itemsWas = g_remoteItems; auto smoothWas = g_smooth[0]; auto hereWas2 = g_here; const bool haveWas = g_haveRemote, haveItemsWas = g_haveRemoteItems; const uint32_t sceneWas = g_myScene, levelWas = g_netLevel; auto avWas = AV; auto playerWas = g_netPlayer; auto defsWas = g_defs;
+        g_net.clear(); g_net.reserve(16); g_haveRemote = g_haveRemoteItems = true; g_myScene = g_netLevel = 7; g_remote.sceneHash = 7; g_smooth[0] = {8, 1.7f, 0, 0, 0, 0, 1}; g_here = Place();
+        FObj *lg = MakeItem("Item_Leave_Gun", {8.3f, 1.2f, 0.4f}, 0), *lm = MakeItem("Item_Leave_Mag", {8.3f, 1.1f, 0.4f}, 0), *lp = MakeItem("Item_Leave_Pocket", {8.1f, 1.0f, 0}, 0), *lh = MakeItem("Item_Leave_Hidden", {0, -50, 0}, 0), *ls = MakeItem("Item_Leave_Store", {0, -50, 0}, 0);
+        auto theirs = [](FObj* st, uint8_t kind, double hid) { NetItem* n = NetRegister((Il2CppObject*)VrbOf(st), nullptr, "test"); if (!n) return (uint32_t)0; n->mine = false, n->who = (uint8_t)g_who, n->kind = n->curKind = kind, n->hidAt = NowSec() - hid, n->lastPoseRecv = NowSec(); return n->id; };
+        const uint32_t ig = theirs(lg, NK_RIGHT, 0), im = theirs(lm, NK_ITEM, 0), ip = theirs(lp, NK_BODY, 0), ih = theirs(lh, NK_HIDDEN, 9), is = 0x80000123u; theirs(ls, NK_HIDDEN, 1); if (NetItem* n = NetByKey((Il2CppObject*)VrbOf(ls))) n->id = is; if (NetItem* n = NetById(im)) n->parent = ig;
+        const uint32_t eg = NetById(ig) ? NetById(ig)->epoch : 0;
+        auto def = [](const char* name) { FObj* d = New(&kObj, name); g_defs.push_back({Fnv(name), 0, (Il2CppObject*)d}); return Fnv(name); };
+        FObj *wear = New(&kObj), *who = New(&kObj); FLD(who, 0x40, FObj*) = wear; AV.tried = AV.readOk = true; AV.offSlots = 0x40; memset(g_remoteItems.wear, 0, sizeof(g_remoteItems.wear));
+        for (int i = 0; i < WEAR_SLOTS; i++) AV.offSlot[i] = 0x20;
+        AV.offSlot[0] = 0x28; FLD(wear, 0x20, FObj*) = slot(nullptr, false), FLD(wear, 0x28, FObj*) = slot(nullptr, true); g_netPlayer = (Il2CppObject*)who;
+        g_remoteItems.wear[0] = def("Item_Leave_Hat"), g_remoteItems.wear[3] = def("Item_Leave_Belt"); const int hats0 = Count("Item_Leave_Hat"), belts0 = Count("Item_Leave_Belt");
+        LeaverGoes(); NetFriendGone(true); LeaverForget();
+        auto mineNow = [](uint32_t id) { NetItem* n = NetById(id); return n && n->mine && n->kind == NK_WORLD && UAlive(n->key); };
+        check(mineNow(ig) && mineNow(ip) && Dist2(lg->go->pos, {8.3f, 1.2f, 0.4f}) < 0.001f, "3260: somebody leaves: what was in their hand and pocket stays where it was, and is yours to look after (143)");
+        check(NetById(im) && NetById(im)->mine, "3261: ...the magazine in their gun too");
+        check(mineNow(ih) && Dist2(lh->go->pos, {8, 1.3f, 0}) < 0.01f, "3262: ...what they wore out of sight falls where their chest was");
+        check(!NetById(is), "3263: ...but not what they had just put into a storage: it's in there");
+        check(Count("Item_Leave_Belt") == belts0 + 1 && Count("Item_Leave_Hat") == hats0, "3264: ...and what they wore, only what's just for looks not");
+        {   // back after all, with the gun: their word is older, so they're asked for it once more
+            NetItem* n = NetById(ig);
+            check(n && n->leftBy && n->epoch > eg, "3265: ...marked, in case they weren't gone and come back with it");
+        }
+        // you're the one who leaves, or they're elsewhere, or dead: nothing falls
+        bool none = true; g_haveRemote = true;
+        for (int k = 0; k < 4; k++) { g_iLeave = k == 0, g_atTitle = k == 1; g_remote.sceneHash = k == 2 ? 9 : 7; g_haveRemote = k != 3; LeaverGoes(); none &= !g_leaver.on; }
+        g_iLeave = g_atTitle = false; g_haveRemote = true; g_remote.sceneHash = 7; LeaverGoes(); const bool again = g_leaver.on; LeaverForget();
+        check(none && again, "3266: you leave yourself, you're in the main menu, or they were elsewhere: nobody bursts, nothing falls");
+        g_net = netNow; g_remote = remWas; g_remoteItems = itemsWas; g_smooth[0] = smoothWas; g_here = hereWas2; g_haveRemote = haveWas; g_haveRemoteItems = haveItemsWas; g_myScene = sceneWas; g_netLevel = levelWas; AV = avWas; g_netPlayer = playerWas; g_defs = defsWas; g_keptAsk.clear();
     }
     // the starting gear, once, only when the game gives none itself
     static FObj *room = New(&kSpawn), *fac = New(&kObj); g_fall50.room = room; g_fall50.gear = New(&kObj); DA.Room = (Il2CppClass*)&kSpawn; DA.offDone = 0x30; DA.offStart = 0x70;
@@ -141,6 +187,17 @@ static void Lock50(const std::function<void(bool, const char*)>& check) {
     v.theirs[0] = true; frame(true); g_hostSet.theirs = false; frame(true); const bool held = v.held; g_hostSet.theirs = true; v.theirs[0] = false; frame(true); check(!held && FLD(s, 0x3c, float) == 101, "2475: forbidden while the host held it on, allowed later: the distance is right too");
     g_hostSet.theirs = false; g_inHub.is = false; frame(false); check(g_menuOn, "2476: in a level the guest may use a vendo"); g_inHub.is = true;
     g_cfg.mode = Config::HOST; HG.on = false; frame(false); check(g_menuOn, "2477: the host's own is never off");
+    {   // VENDOGUEST_OFF: fails
+        FObj *vd = New(&kObj), *os = New(&kObj); os->go = New(&kGO); const size_t osWas = VD.offOs; VD.offOs = 0x20; FLD(vd, 0x20, FObj*) = os; v.h = il2cpp_gchandle_new((Il2CppObject*)vd, false);
+        g_cfg.mode = Config::JOIN; g_hostSet.theirs = false; g_inHub.is = true; frame(false); os->go->active = true; frame(false);
+        check(!os->go->active && !g_menuOn, "3318: a vendo that's off for the guest: whatever switches its screen on, it goes off again (134)");
+        g_hostSet.theirs = true; os->go->active = true; frame(false); check(os->go->active, "3319: ...allowed: left alone");
+        g_cfg.mode = Config::HOST; auto msgWas = g_vendoMsgs; auto scrWas = g_vendoScrollMsgs; g_vendoMsgs.clear(), g_vendoScrollMsgs.clear(); const double offAtWas = HG.offAt; HG.offAt = -1e9;
+        auto say = [&](bool may) { HG.on = may; Wr p; p.f(5), p.f(0), p.f(5), p.str("Spawnr"), p.u8(0), p.u8(0), p.u32(0), p.u32(0), p.str(""); Rd a(p.s); OnVendoMsg(a, NM_VENDO, 40);
+            Wr q; q.f(5), q.f(0), q.f(5), q.u32(7), q.f(0), q.f(0), q.u32(1), q.u8(1), q.u16(0), q.u8(0), q.u8(VSF_PRESS); Rd b(q.s); OnVendoScroll(b); };
+        say(false); const bool none = g_vendoMsgs.size() == 1 && g_vendoMsgs[0].no && g_vendoScrollMsgs.empty(); g_inHub.is = false; say(false); const bool level = !g_vendoMsgs.back().no && g_vendoScrollMsgs.size() == 1; g_inHub.is = true; say(true);
+        check(none && level && !g_vendoMsgs.back().no && g_vendoScrollMsgs.size() == 2, "3320: the host: a page turned and a button pressed by a guest who may not count for nothing in the Hub; in a level, or allowed, they do (134)");
+        g_vendoMsgs = msgWas, g_vendoScrollMsgs = scrWas, HG.offAt = offAtWas, VD.offOs = osWas; HG.on = false; }
     il2cpp_gchandle_free(v.sensor); il2cpp_runtime_invoke = invWas; g_cfg.mode = cfgWas; VD = vdWas; R.Hub = hubWas; g_inHub = inWas; g_hostSet = setWas; M.inSession = sessWas; g_myHeadPos = headWas; g_evOn = onWas, g_evOff = offWas; g_looking = lookWas; g_menuOn = false; E.outbox.clear();
 }
 static void World50Test(const std::function<void(bool, const char*)>& check) { Fall50(check); Pay50(check); Lock50(check); }

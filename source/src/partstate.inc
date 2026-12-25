@@ -7,7 +7,7 @@ static bool PuppetHere(int hand, uint32_t gun) {  // this hand of yours is a pup
     return PuppetOn() && MyPuppet(hand, &g) && g == gun;
 }
 
-enum { SK_SELECTOR = 1, SK_SAFETY, SK_DOOR, SK_HAMMER, SK_BARREL, SK_ROLLING, SK_STOCK = 8, SK_FOLD, SK_SIGHT, SK_TANGENT, SK_COVER, SK_PRISM, SK_WHEEL, SK_REVOLVER, SK_PUMP, SK_STOCKLOCK, SK_MAX };
+enum { SK_SELECTOR = 1, SK_SAFETY, SK_DOOR, SK_HAMMER, SK_BARREL, SK_ROLLING, SK_LINEAR, SK_STOCK = 8, SK_FOLD, SK_SIGHT, SK_TANGENT, SK_COVER, SK_PRISM, SK_WHEEL, SK_REVOLVER, SK_PUMP, SK_STOCKLOCK, SK_MAX };
 enum { SO_OPEN = 1 };
 struct StateKind {            // where the game keeps it
     const char* name = nullptr;
@@ -16,6 +16,7 @@ struct StateKind {            // where the game keeps it
     bool whole[3] = {};                 // an int
     float most = 1000;                  // what's above says nothing more: a pump goes on past 1 as it's worked
     size_t open = 0, still = 0;         // a bool "it's open"; a speed that's put to 0
+    bool shut = false;                  // that bool says "it's shut"
     size_t stillVia = 0;
     bool draws = false;                 // shown from here, not from H3K2
     const MethodInfo *draw = nullptr, *full = nullptr;
@@ -26,7 +27,7 @@ static struct {
     bool tried = false, ok = false;
     StateKind k[SK_MAX];
     size_t gHammers = 0, hMany = 0, hFrom = 0;       // BreachLoadingFirearm.hammers, HammerCollection._multiHammers, Hammer._droppedFromPosNrm
-    size_t gDoor = 0, gRolling = 0;
+    size_t gDoor = 0, gRolling = 0, gLinear = 0;
     Il2CppObject* selfType = nullptr;                // SelfLoadingFirearm (it has the selectors)
     struct { Il2CppObject* type = nullptr; size_t gun = 0, index = 0; } drives[2];  // scripts that work a selector by themselves (SelectorDriven)
     const MethodInfo *mDirect = nullptr, *mTarget = nullptr, *mClick = nullptr;                         // FCGSelector
@@ -92,6 +93,12 @@ static void StateResolve() {
         k.draws = true, k.draw = FindMethod(B, "UpdateTransforms", 0), k.full = FindMethod(B, "IsFullyOpen", 0), k.drawn[0] = field(B, "transform"), k.drawn[1] = field(B, "ejectorTransform");
         PST.gRolling = field(G, "rollingBlock");
         k.ok = PST.gRolling && k.off[0] && k.off[1] && k.off[2] && k.open && k.draw && k.full && k.drawn[0] && k.drawn[1];
+    }
+    if (Il2CppClass* L = mod("DerringerLinearBarrel")) {  // barrels that slide forward: the Sharps Pepperbox
+        StateKind& k = PST.k[SK_LINEAR];
+        k.name = "sliding barrels", k.off[0] = field(L, "<ReleaseLeverPosition>k__BackingField"), k.open = field(L, "<Locked>k__BackingField"), k.shut = true, k.full = FindMethod(L, "IsFullyOpen", 0);
+        PST.gLinear = field(G, "derringerLinearBarrel");
+        k.ok = PieceOn("LINEAROPEN_OFF") && PST.gLinear && k.off[0] && k.open && k.full;
     }
     if (Il2CppClass* H1 = mod("Hammer")) {
         StateKind& k = PST.k[SK_HAMMER];
@@ -229,6 +236,7 @@ static bool StateLook(NetItem& n, StateItem& s, double now) {
         const int type = AC.offType ? *(int*)((char*)g + AC.offType) : -1;
         if (type == BT_TRAPDOOR && PST.gDoor) add(SK_DOOR, 0, RefAt(g, PST.gDoor), g);
         if (type == BT_ROLLING && PST.gRolling) add(SK_ROLLING, 0, RefAt(g, PST.gRolling), g);
+        if (type == BT_LINEAR && PST.gLinear) add(SK_LINEAR, 0, RefAt(g, PST.gLinear), g);
         if (Il2CppObject* hs = PST.k[SK_HAMMER].ok ? RefAt(g, PST.gHammers) : nullptr) {
             void* many = RefAt(hs, PST.hMany);
             const uint32_t c = many ? il2cpp_array_length(many) : 0;
@@ -266,7 +274,7 @@ static StateAt StateRead(Il2CppObject* o, const StateKind& k) {
         const float v = !p ? 0 : k.whole[i] ? (float)*(int*)p : *(float*)p;
         s.v[i] = !std::isfinite(v) || fabsf(v) >= 1000 ? 0 : v > k.most ? k.most : v;
     }
-    if (k.open && *(bool*)((char*)o + k.open)) s.flags = SO_OPEN;
+    if (k.open && *(bool*)((char*)o + k.open) != k.shut) s.flags = SO_OPEN;
     return s;
 }
 static bool StateDiffers(const StateAt& a, const StateAt& b, float by = 0.002f);
@@ -280,7 +288,7 @@ static void StateWrite(Il2CppObject* o, const StateKind& k, const StateAt& s) {
         if (p && k.whole[i]) *(int*)p = (int)lroundf(s.v[i]);
         else if (p) *(float*)p = s.v[i];
     }
-    if (k.open) *(bool*)((char*)o + k.open) = s.flags & SO_OPEN;
+    if (k.open) *(bool*)((char*)o + k.open) = !(s.flags & SO_OPEN) == k.shut;
     Il2CppObject* b = k.stillVia ? RefAt(o, k.stillVia) : o;
     if (k.still && b) FloatAt(b, k.still) = 0;
 }
@@ -492,6 +500,7 @@ static void StateShow(NetItem& n, StateItem& s, double now) {
         if (k.draws) {
             if (led) {
                 if (p.kind == SK_SELECTOR) a.v[1] = a.v[0];
+                else if (p.kind == SK_ROLLING) a.flags = a.v[0] > 0.001f ? SO_OPEN : 0, a.v[1] = a.v[0];
                 else a.flags = a.v[0] > 0.001f ? SO_OPEN : 0, a.v[1] = a.v[0] > 0.001f ? 1.f : 0.f;
             }
             if (k.open && !(a.flags & SO_OPEN)) a.v[0] = a.v[1] = 0;  // its lever runs back with a click of its own: that's theirs to play
@@ -510,6 +519,12 @@ static void StateShow(NetItem& n, StateItem& s, double now) {
             continue;
         }
         if (p.kind == SK_REVOLVER) continue;
+        if (p.kind == SK_LINEAR) {  // open only while its own Update is held: that would take the barrels off as a body
+            if (!AC.breechOk) continue;
+            if (a.flags != StateRead(o, k).flags) StateWrite(o, k, a);
+            if (a.flags & SO_OPEN) g_stateOpen.push_back({p.on, BoxedBool(SafeInvoke(k.full, o, nullptr, "is your friend's gun open"))});
+            continue;
+        }
         // the others: only once theirs stands still, or that script would do more than show it
         if (now - p.shownAt < 0.5 || (p.n > 1 && play - p.at[p.n - 1].t < 0.15 && StateDiffers(p.at[p.n - 1], p.at[p.n - 2]))) continue;
         a = p.at[p.n - 1];
@@ -557,7 +572,7 @@ static bool StateOpen(Il2CppObject* gun, bool* full) {
 static bool StateOpens(Il2CppObject* gun) {
     if (!StateOn() || !AC.offType || !UAlive(gun)) return false;
     const int t = *(int*)((char*)gun + AC.offType);
-    return (t == BT_TRAPDOOR && PST.k[SK_DOOR].ok) || (t == BT_ROLLING && PST.k[SK_ROLLING].ok);
+    return (t == BT_TRAPDOOR && PST.k[SK_DOOR].ok) || (t == BT_ROLLING && PST.k[SK_ROLLING].ok) || (t == BT_LINEAR && PST.k[SK_LINEAR].ok);
 }
 // Their hand works the stock, a sight or a scope's lever or ring of this gun just now: only a hand moves those
 static bool StateByHand(uint32_t gun) {
@@ -585,7 +600,7 @@ static int StateSeen(uint32_t gun, int kind, int index) {
     for (auto& p : f->second.parts) {
         StateAt a = {};
         if (p.kind != kind || p.index != index || !p.n || !StateThen(p, StatePlay(), a)) continue;
-        if (kind == SK_DOOR) return a.flags & SO_OPEN ? 1 : 0;
+        if (kind == SK_DOOR || kind == SK_ROLLING) return a.flags & SO_OPEN ? 1 : 0;
         return a.v[1] > -0.5f && a.v[1] < 100 ? (int)lroundf(a.v[1]) : -1;
     }
     return -1;
@@ -735,6 +750,19 @@ static Il2CppObject* SelectorOf(uint32_t id, int index) {
     if (f != g_state.end()) for (auto& p : f->second.parts) if (p.kind == SK_SELECTOR && p.index == index) return StateObj(p);
     return nullptr;
 }
+static bool SafetyShow(int hand, uint32_t gun, int index, float v, double now) { return LeadSet(hand, gun, SK_SELECTOR, index, v, StateTheirs(gun, SK_SELECTOR, index), 1, now); }
+static void SafetyDrop(uint32_t gun, int index) {  // their game says no
+    for (auto& l : g_myLead) if (l.gun == gun && l.kind == SK_SELECTOR && l.index == index && !l.gave) l.gave = true, l.from = l.v, l.gaveAt = NowSec(), l.left = l.gaveAt;
+}
+static bool SafetyClickHere(uint32_t gun, int index, bool back) {  // heard at once; theirs is left out when it comes
+    Il2CppObject* s = PST.mClick && PieceOn("SAFETYNOW_OFF") ? SelectorOf(gun, index) : nullptr;
+    if (!s) return false;
+    void* a[1] = {&back};
+    g_ownClickNow = gun;
+    SafeInvoke(PST.mClick, s, a, "the click of a safety under your hand");
+    g_ownClickNow = 0;
+    return true;
+}
 static bool OwnHandOnSafety(NetItem& n, int index) {
     SafetyLever o;
     return SafetyOf(n, {}, index, o) && UAlive(o.gp) && (PuppetHandOn(o.gp) || (BX.mHeld && BoxedBool(SafeInvoke(BX.mHeld, o.gp, nullptr, "is your hand on the safety"))));
@@ -865,8 +893,10 @@ static void PartStep(double, float step) {  // h3coop.cpp, DogStep
 
 // ==== your hand on their safety lever: the lever's own rule, on the copy (partmore.inc's hold) ====
 
-struct MyLever { GcHandle script = 0; bool ok = false; Vec3 end = {}, spot = {}, axis = {}; float angle = 0, lo = 0, hi = 0, top = 1; };
+struct MyLever { GcHandle script = 0; bool ok = false; Vec3 end = {}, spot = {}, axis = {}; float angle = 0, lo = 0, hi = 0, top = 1, last = 0, clicked = 0; };
 static MyLever g_myLever[2];
+// Shutting the trapdoor of your friend's rifle and going on past its hinge, your hand came out at the other end of the circle
+static bool TurnsOn() { return PieceOn("TURNON_OFF"); }
 static float AngleSigned(Vec3 a, Vec3 b, Vec3 axis) {  // Vector3.SignedAngle, degrees
     const float l = sqrtf(VDot(a, a) * VDot(b, b));
     if (!(l > 1e-15f)) return 0;
@@ -897,7 +927,7 @@ static bool LeverGrab(int hand, NetItem& n, PartHold& p, Vec3 to) {  // the firs
     m.angle = BoxedFloat(got), m.lo = fminf(range[0], range[1]), m.hi = fmaxf(range[0], range[1]), m.top = places ? (float)(il2cpp_array_length(places) - 1) : 1;
     m.axis = *(Vec3*)((char*)l + PST.lAxis), m.end = InPose(r, OutOfPose(w, *(Vec3*)((char*)l + PST.lEnd))), m.spot = InPose(LeverRef(n, ref), to);
     if (!SaneF(m.angle) || !(m.hi > m.lo) || VDot(m.axis, m.axis) < 0.01f) return false;
-    m.script = il2cpp_gchandle_new(l, false), m.ok = true;
+    m.script = il2cpp_gchandle_new(l, false), m.ok = true, m.clicked = roundf(v);
     return true;
 }
 static bool LeverLead(int hand, NetItem& n, PartHold& p, Vec3 to, double now) {
@@ -907,7 +937,9 @@ static bool LeverLead(int hand, NetItem& n, PartHold& p, Vec3 to, double now) {
     // as the game does it [V
     Vec3 way = VAdd(InPose(LeverRef(n, ref), to), m.spot, -1.f);
     way = VAdd(way, m.axis, -VDot(way, m.axis));
-    float angle = m.angle + AngleSigned(m.end, VAdd(m.end, way), m.axis);
+    float by = AngleSigned(m.end, VAdd(m.end, way), m.axis);
+    if (TurnsOn()) by = m.last = TurnOn(by, m.last);
+    float angle = m.angle + by;
     angle = angle < m.lo ? m.lo : angle > m.hi ? m.hi : angle;
     void* v1[1] = {&angle};
     float v = BoxedFloat(SafeInvoke(PST.mPos, l, v1, "turning a safety lever"));
@@ -915,6 +947,7 @@ static bool LeverLead(int hand, NetItem& n, PartHold& p, Vec3 to, double now) {
     v = BoxedFloat(SafeInvoke(PST.mNotch, l, v2, "a safety lever's notches"));
     if (!SaneF(v)) return true;
     v = v < 0 ? 0 : v > m.top ? m.top : v;
+    if (roundf(v) != m.clicked) SafetyClickHere(n.id, (int)p.which, roundf(v) < m.clicked), m.clicked = roundf(v);
     LeadSet(hand, n.id, SK_SELECTOR, (int)p.which, v, StateTheirs(n.id, SK_SELECTOR, (int)p.which), m.top, now);
     if (!PuppetHere(hand, n.id)) HandTell(hand, n, SK_SELECTOR, (int)p.which, {}, {v, 0, 0}, now);
     return true;
@@ -923,7 +956,7 @@ static bool LeverLead(int hand, NetItem& n, PartHold& p, Vec3 to, double now) {
 // ==== your hand on their trapdoor: shown at once, within what the door could do now ====
 
 // The door's own grab point lies ON its hinge in the prefab
-struct MyDoor { bool ok = false; Vec3 pivot = {}, spot = {}, axis = {}, shift = {}; float from = 0; };
+struct MyDoor { bool ok = false; Vec3 pivot = {}, spot = {}, axis = {}, shift = {}; float from = 0, last = 0; };
 static MyDoor g_myDoor[2];
 static void DoorLead(int hand, NetItem& n, Vec3 to, bool first, double now) {
     if (!StateOn() || !PST.k[SK_DOOR].ok) return;
@@ -937,7 +970,7 @@ static void DoorLead(int hand, NetItem& n, Vec3 to, bool first, double now) {
         const int axis = *(int*)((char*)d + PST.dAxis);
         Vec3 ax = {axis == 0 ? 1.f : 0.f, axis == 1 ? 1.f : 0.f, axis == 2 ? 1.f : 0.f};
         ax = QRot({w.qx, w.qy, w.qz, w.qw}, ax);
-        m.axis = QRot(QInv({gun.qx, gun.qy, gun.qz, gun.qw}), ax), m.pivot = InPose(gun, GetPos(t)), m.spot = InPose(gun, to), m.from = BoolAt(d, TD.open) ? FloatAt(v, TD.pos) : 0, m.ok = true, m.shift = {};
+        m.axis = QRot(QInv({gun.qx, gun.qy, gun.qz, gun.qw}), ax), m.pivot = InPose(gun, GetPos(t)), m.spot = InPose(gun, to), m.from = BoolAt(d, TD.open) ? FloatAt(v, TD.pos) : 0, m.ok = true, m.shift = {}, m.last = 0;
         auto arm = [&](Vec3 p) { p = VAdd(p, m.pivot, -1.f), p = VAdd(p, m.axis, -VDot(p, m.axis)); return VDot(p, p); };
         Il2CppObject* e = RefAt(d, TD.end);
         const Vec3 end = UAlive(e) ? InPose(gun, GetPos(e)) : m.spot;
@@ -950,7 +983,9 @@ static void DoorLead(int hand, NetItem& n, Vec3 to, bool first, double now) {
     const float range = FloatAt(d, PST.dRange);
     if (fabsf(range) < 1) return;
     const Vec3 a = VAdd(m.spot, m.pivot, -1.f), b = VAdd(VAdd(InPose(gun, to), m.shift), m.pivot, -1.f);
-    const float turned = TurnAbout(&m.axis.x, &a.x, &b.x) / range;
+    float deg = TurnAbout(&m.axis.x, &a.x, &b.x);
+    if (TurnsOn()) deg = m.last = TurnOn(deg, m.last);
+    const float turned = deg / range;
     float x = m.from + turned;
     Il2CppObject *all = RefAt(g, TD.gHammers), *h = all ? RefAt(all, TD.one) : nullptr;
     const bool back = h && (BoxedBool(SafeInvoke(TD.mHalf, h, nullptr, "looking at a hammer")) || BoxedBool(SafeInvoke(TD.mCocked, h, nullptr, "looking at a hammer")));

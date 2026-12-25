@@ -12,6 +12,13 @@ static bool PvpOff() {
 }
 // How much a blow does: the weapon's own number at a good swing (5 m/s), a third of it for a tap, half as much again at most
 static float PvpBlowAmount(float own, float speed) { return own * fmaxf(0.35f, fminf(1.5f, speed / 5.f)); }
+// "stabs also don't do that much damage", "pistols felt weak in pvp"
+static bool PvpStrong() {
+    static const bool off = TEST_SWITCH("PVPWEAK_OFF");
+    return !off;
+}
+static float PvpStabAmount(float own, float speed) { return PvpStrong() ? fmaxf(0.9f * fmaxf(own, 45.f), PvpBlowAmount(own, speed)) : PvpBlowAmount(own, speed); }
+static float PvpShotTimes(float energy) { return PvpStrong() ? 1.3f + 0.6f * fmaxf(0, fminf(1.f, (900.f - energy) / 900.f)) : 1.f; }
 // Knives cut players as they cut a Sosig
 static bool PvpCuts() {
     static const bool off = TEST_SWITCH("PVPCUT_OFF");
@@ -43,6 +50,7 @@ struct PvWeapon {
     float waitSpeed = 0, waitOwn = 0;
     Vec3 waitWay = {}, waitLocal = {};   // which way it came, and where on the weapon it touched them
     int waitPart = 0;
+    GoreBlade gore;                      // what it has drawn on them: pvpgore.inc
     struct { bool on = false, cut = false; double at = 0, last = 0; int part = 0; float speed = 0, slow = 0, deep = 0, moved = 0; Vec3 bone = {}; } met;  // for the log: PvpMetSay
 };
 static struct {
@@ -272,6 +280,15 @@ static bool PvpMine(char* event) {  // was it fired by you? a projectile's sourc
     memcpy(&me, (char*)(Il2CppObject*)g_netPlayer + PV.entity, 8);
     return who && who == me;
 }
+static bool PvpExits(const char* ev, int n) {  // CalculateBallisticSosigDamage: out again if every bit of it still flies on
+    for (int i = 0; i < n; i++) {
+        Vec3 v;
+        float m;
+        memcpy(&v, ev + i * PV.eSize + PV.eAfter, 12), memcpy(&m, ev + i * PV.eSize + PV.eMassAfter, 4);
+        if (Len2(v) < 1 || !(m > 0)) return false;
+    }
+    return n > 0;
+}
 static void PvpTellShot(int part, std::vector<char>& ev) {
     const int n = (int)(ev.size() / PV.eSize);
     alignas(16) char hs[0x100] = {};
@@ -295,6 +312,10 @@ static void PvpTellShot(int part, std::vector<char>& ev) {
     To to(g_who);
     MsgSend(w.s);
     PwSplashNow(at, normal, fminf(1.f, 0.25f + 0.1f * n));
+    float mass, energy, damage;
+    Vec3 way;
+    memcpy(&mass, hs + PV.hsMass, 4), memcpy(&energy, hs + PV.hsEnergy, 4), memcpy(&damage, hs + PV.hsSet, 4), memcpy(&way, hs + PV.hsVel, 12);
+    GoreShot(part, at, way, GoreOfShot(mass, sqrtf(Len2(way)), energy, damage, PvpExits(ev.data(), n)));
     static int logs = 0;
     if (LogMore(logs, 100)) LOG("PvP: you hit your friend, part %d, %d hit(s) (17)", part, n);
     PV.shots++;
@@ -494,7 +515,8 @@ static void PvpTellBlow(int part, bool blade, Vec3 at, Vec3 v, float amount) {
     To to(g_who);
     MsgSend(m.s);
     PV.blowsSent++;
-    if (blade) PwSplashNow(at, VNorm({-v.x, -v.y, -v.z}), fminf(1.f, 0.2f + amount / 60.f));
+    if (!blade) GoreBlow(part, at, v, amount);
+    else if (!GoreOn() || !PF.real) PwSplashNow(at, VNorm({-v.x, -v.y, -v.z}), fminf(1.f, 0.2f + amount / 60.f));
 }
 static void PvpDraw(PvWeapon& w, const Pose& is, const Pose& was, const Vec3* bones, const Vec3* wasBones, double now, float dt) {
     const Vec3 at = OutOfPose(is, w.local), move = Minus(at, OutOfPose(was, w.local)), body = Minus(bones[w.part], wasBones[w.part]), rel = Minus(move, body);
@@ -574,6 +596,8 @@ static void PvpWeaponFrame(PvWeapon& w, NetItem& n, double now, float dt) {
                             const Vec3 from = GetPos(CallObj0(H.mCompTransform, one)), mid = PvpAxis(cutIn, from);
                             cutAt = VAdd(mid, VNorm(Minus(from, mid)), kPwSkin * (g_dog.scale > 0.01f ? g_dog.scale : 1.f));
                             hold = sh, own = UAlive(def) ? *(float*)((char*)def + PV.defDamage) : 10.f;
+                            Il2CppObject* bt = CallObj0(H.mCompTransform, one);
+                            GoreCut(w.gore, cutIn, from, VAdd(from, QRot(GetRot(bt), {0, 0, 1}), BL.offLength ? *(float*)((char*)one + BL.offLength) : 0.2f), BL.offWidth ? *(float*)((char*)one + BL.offWidth) : 0.02f, cutAt, now);
                         }
                 }
                 void* cols = UAlive(one) ? (void*)RefAt(one, edge ? PV.bladeCols : PV.bluntCols) : nullptr;
@@ -657,7 +681,7 @@ static void PvpWeaponFrame(PvWeapon& w, NetItem& n, double now, float dt) {
     if (w.in || fastest < least || fastest > 60.f || now - w.hitAt < 0.25 || !(own > 0)) return;
     w.in = true, w.hitAt = w.inAt = now, w.inSpeed = fastest, w.cuts = 0;
     w.edge = blade, w.part = part, w.local = InPose(is, at), w.way = VNorm(v), w.drawn = 0, w.own = PvpEdge(fminf(own, 100.f), part);
-    const float amount = fminf(150.f, PvpBlowAmount(blade ? w.own : fminf(own, 100.f), fastest));
+    const float amount = fminf(150.f, cutIn >= 0 ? PvpStabAmount(w.own, fastest) : PvpBlowAmount(blade ? w.own : fminf(own, 100.f), fastest));
     PvpTellBlow(part, blade, at, v, amount);
     static int logs = 0;
     if (LogMore(logs, 100)) LOG("PvP: you hit your friend with %s, part %d, %.1f m/s, worth %.0f%s%s (17)", NN(n), part, fastest, amount, cutIn >= 0 ? ", it went in" : "", n.heldLocal ? "" : ", thrown");
@@ -773,12 +797,15 @@ static void OnPvpShot(Rd& r) {
         const float dist = 1;
         memcpy(e + PV.ePoint, &at, 12), memcpy(e + PV.eNormal, &normal, 12), memcpy(e + PV.eDist, &dist, 4), memcpy(e + PV.eCol, &id, 4);
     }
+    const GoreSize mark = GoreOfShot(sum[0], sqrtf(Len2(vel)), sum[1], sum[2], PvpExits(ev, n));
+    sum[2] *= PvpShotTimes(sum[1]);
     alignas(16) char hs[0x100] = {};
     const PvArr all = {ev, n, 1};
     memcpy(hs, &all, sizeof(all)), memcpy(hs + PV.hsAt, &at, 12), memcpy(hs + PV.hsNormal, &normal, 12), memcpy(hs + PV.hsVel, &vel, 12);
     memcpy(hs + PV.hsMass, &sum[0], 4), memcpy(hs + PV.hsEnergy, &sum[1], 4), memcpy(hs + PV.hsSet, &sum[2], 12);
     void* a[1] = {hs};
     const float before = PvpHealth();
+    g_goreTaking = mark;
     PV.taking = true, PV.blade = false, PV.hurtAt = NowSec();
     SafeCall(PV.mOnHit, hb, a, "your friend's bullet hitting you");
     PV.taking = false;
@@ -809,6 +836,7 @@ static void OnPvpBlow(Rd& r) {
 }
 static bool TouchOn();                          // touch.inc
 static void TouchFrame(double now, bool pvp);
+static void PalmPushFrame(double now);  // palmpush.inc
 static void OnTouched(Rd& r);
 static void OnPvpMsg(const std::string& msg) {  // shareditems.inc: ReadMessage
     if (PvpOff()) return;
@@ -857,6 +885,7 @@ static void PvpFrame(double now) {
     }
     FleshMeetsFrame(now);
     TouchFrame(now, any);
+    PalmPushFrame(now);
     EachFriend([&] {
         if (PvpOn()) PvpBlowsFrame(now);
         else PF.weapons.clear();

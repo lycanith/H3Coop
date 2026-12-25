@@ -86,6 +86,7 @@ static FObj* Def(const char* n) { for (auto* d : g_fakeDefs) if (d->name == n) r
 // an item: GameObject + VirtualRigidbody (also its rigidbody + transform) + Storable + Interactable
 static bool g_magTrig = false;
 enum { O_TRIG_TARGET = 0x28, O_REF_UNDER = 0x20, O_MAG_SLIDE = 0x60, O_SLIDE_ON = 0x20, O_SLIDE_AT = 0x28 };
+static std::vector<FObj*> g_pages;
 static FObj* MakeItem(const char* def, Vec3 p, int ammo) {
     FObj* go = New(&kGO, def);
     FObj* vrb = New(&kVrb); vrb->go = go; go->pos = p;
@@ -97,6 +98,7 @@ static FObj* MakeItem(const char* def, Vec3 p, int ammo) {
     FLD(in, O_IN_VRB, FObj*) = vrb; FLD(in, O_IN_GRAB, bool) = true;
     FObj* th = New(&kReachT); th->go = go; FLD(th, 0x20, bool) = true;  // distantGrabbable; 0x21: canDistantGrabWhileKinematic
     go->comps = {vrb, st, in, sr, fa, th};
+    if (strstr(def, "Item_Page")) { go->comps = {vrb, in, sr, th}; g_pages.push_back(th); }  // no pocket takes it: no Storable
     if (!strcmp(def, "Item_Mag")) {  // a magazine: its Magazine script shows its top rounds
         FObj* mg = New(&kMagazine); mg->go = go;
         std::vector<FObj*> ds;
@@ -198,7 +200,9 @@ static FObj* MkRound(bool fired) { FObj* r = New(&kRoundData); FLD(r, O_RD_DEF, 
 // fake game methods
 static FObj *g_hand[2], *g_handT[2], *g_player;
 static int g_saves = 0, g_restores = 0, g_destroys = 0, g_forceDrops = 0;
+static int g_wrongBody = 0;
 static Il2CppObject* f_getRb(Il2CppObject* vrb, const MethodInfo*) {  // its own rigidbody (in a bundle: the bundle's)
+    if (((FObj*)vrb)->k == &kStorable) { fprintf(stderr, "FAIL: a Storable taken for a body\n"); g_wrongBody++; return nullptr; }
     FObj* c = FLD((FObj*)vrb, O_VRB_PARENT, FObj*);
     return c && c->bundle ? (Il2CppObject*)c : vrb;
 }
@@ -303,7 +307,7 @@ static Il2CppObject* f_invoke(const MethodInfo* m, void* self, void** a, Il2CppO
         for (auto* c : go->comps) { if (c->k == &kVrb) vrb = c; if (c->k == &kSerRoot) sr = true; }
         if (!sr || !vrb) { fprintf(stderr, "FAIL: SaveObjectState given an object without a SerializableObjectRoot\n"); return nullptr; }
         FObj* st = nullptr; for (auto* c : vrb->go->comps) if (c->k == &kStorable) st = c;
-        std::string s = FLD(st, O_ST_DEF, FObj*)->name + ";" + std::to_string(vrb->ammo);
+        std::string s = std::string(st ? FLD(st, O_ST_DEF, FObj*)->name : go->name) + ";" + std::to_string(vrb->ammo);
         if (FObj* c = *(bool*)a[1] ? nullptr : FLD(vrb, O_VRB_PARENT, FObj*))  // a magazine is attached: it's in the snapshot too
             if (char* l = FLD(c, O_COMP_CHILDREN, char*))
                 for (int i = 0; i < *(int*)(l + 0x18); i++)
@@ -443,6 +447,7 @@ static void f_gcfree(GcHandle) {}
 #include "pvp.inc"  // 17: players hurting each other
 #include "morelevel.inc"  // 22: more enemies and loot with more players
 #include "world50.inc"  // L1: dropping everything, the starting gear
+#include "level57.inc"  // 0.57: a vent's bars
 #include "units.inc"
 #include "bags.inc"
 

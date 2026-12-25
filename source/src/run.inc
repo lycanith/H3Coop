@@ -557,7 +557,7 @@ static struct DeadState {
     uint32_t lateStage = ~0u;
 } g_dead;
 static bool OutOf(int32_t seed) { return g_dead.me.down && g_dead.me.seed == seed; }
-struct FriendDownT { bool on = false; int32_t seed = 0; uint32_t stage = ~0u; };
+struct FriendDownT { bool on = false; int32_t seed = 0; uint32_t stage = ~0u; bool leaving = false; double at = -1e9; };
 static PerFriend<FriendDownT> g_friendDownOf;
 #define g_friendDown g_friendDownOf[g_who]
 struct FriendLateT { bool on = false; int32_t seed = 0; uint32_t stage = ~0u; };
@@ -566,6 +566,17 @@ static PerFriend<FriendLateT> g_friendLateOf;
 // Whoever fell stays out until they say they're alive in that run: also for the levels after that one
 static bool FriendDown(int32_t seed, StagePos stage) { return g_friendDown.on && g_friendDown.seed == seed && (g_friendDown.stage == PackStage(stage) || ChoiceOn()); }
 static bool FriendDownHere() { return g_here.run && g_here.fac && FriendDown(g_here.seed, g_here.stage); }
+// 37: the host died, and "things froze for a bit, at least the weenie"
+static bool HostOutOff() {
+    static const bool off = TEST_SWITCH("HOSTOUT_OFF");
+    return off;
+}
+static bool FriendLeaving() {  // died here, not seen elsewhere yet (once they were, and come back into this level, they count as ever)
+    FriendDownT& f = g_friendDown;
+    if (f.leaving && (!f.on || g_remote.sceneHash != g_myScene || NowSec() - f.at > 12.0)) f.leaving = false;
+    return f.leaving && !HostOutOff();
+}
+static bool LeadGone() { return FriendsIn() < 2 && !IsHost() && FriendDownHere() && FriendLeaving(); }  // with one friend: the host
 static FallenPeer FallenFriend() {
     FallenPeer f;
     f.here = PeerLive() && E.peerSession && g_peerAt.waits;
@@ -895,6 +906,7 @@ static void OnRunEvent(const Ev& e) {
         if (DeadwaitOn() && e.pad[0]) {  // L1: each on their own
             if (g_here.run && f.seed == g_here.seed) {
                 g_friendDown.on = true, g_friendDown.seed = f.seed, g_friendDown.stage = PackStage(f.to);
+                g_friendDown.leaving = g_remote.sceneHash == g_myScene, g_friendDown.at = NowSec();
                 LOG(ChoiceOn() ? "your friend died; you play on, from the next level on they may come back (L1)" : "your friend died; you play on, they're back at the next level (L1)");
             }
             return;

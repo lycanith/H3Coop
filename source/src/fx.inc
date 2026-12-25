@@ -526,6 +526,21 @@ static void TearsFrame(double now) {
 
 static NetItem* ItemOfOpenBarrel(Il2CppObject* t);  // actions.inc
 static NetItem* MagNatSounds();                     // partmag.inc
+// What your own hand does to the friend's gun and is seen at once is heard at once too
+struct OwnClick { uint32_t id; uint64_t g[2]; double until; };
+static std::vector<OwnClick> g_ownClicks;
+static uint32_t g_ownClickNow = 0;  // the copy that may be heard just now
+static bool OwnClickTheirs(uint32_t id, const uint8_t* guid) {  // theirs of one you've heard already?
+    const double now = NowSec();
+    for (size_t i = 0; i < g_ownClicks.size();) {
+        OwnClick& c = g_ownClicks[i];
+        const bool same = c.id == id && !memcmp(c.g, guid, 16), over = now > c.until;
+        if (same || over) g_ownClicks.erase(g_ownClicks.begin() + (long)i);
+        else i++;
+        if (same && !over) return true;
+    }
+    return false;
+}
 static void OnSoundPlayed(uint64_t g0, uint64_t g1, Il2CppObject* params, Il2CppObject* playing) {
     Il2CppObject* t = *(Il2CppObject**)((char*)params + FX.spTransform);
     uint32_t id = 0;
@@ -540,6 +555,7 @@ static void OnSoundPlayed(uint64_t g0, uint64_t g1, Il2CppObject* params, Il2Cpp
             static int logs = 0;
             if (LogMore(logs, 40)) LOG("your %s: a sound of its open barrel goes to your friend (68)", NN(*n));
         }
+        if (n && !n->mine && n->id == g_ownClickNow && g_ownClicks.size() < 16) return g_ownClicks.push_back({n->id, {g0, g1}, NowSec() + 0.6 + fmin(1.0, g_trip)});
         if (n && !n->mine) {  // a copy of the friend's item by itself: their real sounds come from them
             StopSound(playing, "muting a copy's sound");
             return;
@@ -848,7 +864,7 @@ static bool PlaySoundIn(const SoundIn& in, Il2CppObject* tr, Il2CppObject** play
 static void PlayFriendSound(Rd& r) {
     uint32_t id = r.u32();
     SoundIn in;
-    if (!ReadSoundBody(r, &in)) return;
+    if (!ReadSoundBody(r, &in) || (id && OwnClickTheirs(id, (const uint8_t*)in.guid))) return;
     NetItem* n = NetById(id);
     Il2CppObject* go = n && !n->mine && !n->stored && CopyAlive(*n) ? (n->lookalike ? n->lookGo : KeyGo(n->key)) : nullptr;
     Il2CppObject* playing = nullptr;

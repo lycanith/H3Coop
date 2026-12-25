@@ -122,6 +122,10 @@ static void HrTurnAbout(Pose& p, Vec3 at, Vec3 r) {  // turned by r about a plac
     p.px = at.x + d.x, p.py = at.y + d.y, p.pz = at.z + d.z;
     HrTurnBy(p, r);
 }
+// 0.57: the line between the two hands says which way the gun points
+static bool g_handsPast = true;
+static float HrFade(float v, float none, float all) { const float k = fminf(1.f, fmaxf(0.f, (v - none) / (all - none))); return k * k * (3 - 2 * k); }
+static float HrPast(float la, float lp, float angle) { return g_handsPast ? HrFade(lp, la * 0.15f, la * 0.6f) * HrFade(angle, 2.1f, 1.2f) : 1.f; }
 static Pose HeldShare(const Pose& t, const Pose& w, Vec3 m, Vec3 a, float aim, float on) {
     if (!(on > 0)) return t;
     Pose r = t;
@@ -129,23 +133,43 @@ static Pose HeldShare(const Pose& t, const Pose& w, Vec3 m, Vec3 a, float aim, f
     Vec3 arm = HrAdd(pa, pm, -1.f), pull = HrAdd(to, pm, -1.f);
     const float la = HrLen(arm), lp = HrLen(pull);
     float lever = la <= kShareArm ? 0 : fminf(1.f, (la - kShareArm) / kShareArm);  // hands nearly on one another: no lever
+    const float near = g_handsPast || lp >= 0.02f ? lever : 0;
     if (lp < 0.02f) lever = 0;
+    float past = g_handsPast && near > 0 && !(lever > 0) ? 0.f : 1.f;  // 0: the main grip has the gun alone
     if (lever > 0) {
         arm = HrAdd({0, 0, 0}, arm, 1 / la), pull = HrAdd({0, 0, 0}, pull, 1 / lp);
         Vec3 x = {arm.y * pull.z - arm.z * pull.y, arm.z * pull.x - arm.x * pull.z, arm.x * pull.y - arm.y * pull.x};
         const float s = HrLen(x), c = arm.x * pull.x + arm.y * pull.y + arm.z * pull.z, ang = atan2f(s, c);
+        lever *= past = HrPast(la, lp, ang);
         if (s > 1e-5f) HrTurnAbout(r, pm, HrMost(HrAdd({0, 0, 0}, x, ang * aim * lever * on / s), kShareTurn));
     }
     // their wrist: about the line between the hands it's shared; without a lever all of its turn is
     Vec3 left = HrTurn(r, w);
-    if (lever > 0) {
+    if (near > 0) {
         const float roll = left.x * pull.x + left.y * pull.y + left.z * pull.z;
-        left = HrAdd(HrAdd({0, 0, 0}, left, 1 - lever), pull, roll * lever);
+        left = HrAdd(HrAdd({0, 0, 0}, left, 1 - near), pull, roll * lever);  // lever 0: nothing of it
     }
     HrTurnAbout(r, HrAt(r, m), HrMost(HrAdd({0, 0, 0}, left, kShareRoll * (aim < 1 ? aim : 1.f) * on), kShareTurn));
-    const Vec3 rest = HrMost(HrAdd(to, HrAt(r, a), -1.f), kShareFar);
+    Vec3 rest = HrMost(HrAdd(to, HrAt(r, a), -1.f), kShareFar);
+    rest = HrAdd({0, 0, 0}, rest, 0.25f + 0.75f * past);
     r.px += rest.x * kShareAlong * on, r.py += rest.y * kShareAlong * on, r.pz += rest.z * kShareAlong * on;
     return r;
+}
+// An open hand that presses on what the other one holds
+static const float kPalmDeep = 0.25f;  // m: further in it has slipped past
+struct PalmWay { float by = 0, raw = 0, side = 0; };
+static PalmWay HeldPalm(const Pose& t, Vec3 met, Vec3 dir, Vec3 palm) {
+    const Vec3 d = QRot(QInv({t.qx, t.qy, t.qz, t.qw}), HrAdd(palm, HrAt(t, met), -1.f));
+    PalmWay w;
+    w.raw = d.x * dir.x + d.y * dir.y + d.z * dir.z;
+    w.side = HrLen(HrAdd(d, dir, -w.raw));
+    w.by = fminf(kPalmDeep, fmaxf(0.f, w.raw));
+    return w;
+}
+static Pose HeldPushed(Pose t, Vec3 by) {
+    const Vec3 d = QRot({t.qx, t.qy, t.qz, t.qw}, by);
+    t.px += d.x, t.py += d.y, t.pz += d.z;
+    return t;
 }
 // A pump goes along the gun with the hand, and that moves only the pump
 static Pose HeldAcross(const Pose& t, Pose w, Vec3 m, Vec3 a) {
@@ -227,14 +251,15 @@ struct HeldBody {              // the copy's own memory
 };
 struct HeldPull { Vec3 v, w; bool put; Pose at; };
 // The two games differ a little in what lies in the way
-static void HeldFix(HeldBody& b, const Pose& is, const Pose& theirs, const Pose& wanted, float step) {
+static bool g_turnSoon = true;
+static void HeldFix(HeldBody& b, const Pose& is, const Pose& theirs, const Pose& wanted, const Pose& soon, float step) {
     const float far = HrLen({theirs.px - wanted.px, theirs.py - wanted.py, theirs.pz - wanted.pz}), turned = HrLen(HrTurn(wanted, theirs));
     Vec3 d = {theirs.px - is.px, theirs.py - is.py, theirs.pz - is.pz}, r = HrTurn(is, theirs);
     float keep = 1 - kHeldFixLeak * step;
     b.fix = HrMost(HrAdd(HrAdd({0, 0, 0}, b.fix, keep), HrMost(d, 0.1f), kHeldFixRate * step), far < kHeldFixMost ? far : kHeldFixMost);
     b.fixTurn = HrMost(HrAdd(HrAdd({0, 0, 0}, b.fixTurn, keep), HrMost(r, 0.5f), kHeldFixRate * step), turned < kHeldFixTurn ? turned : kHeldFixTurn);
     b.lost = HrLen(d) > kHeldLost ? b.lost + step : 0;
-    const float away = HrLen(r);  // counted down slowly: one that spins comes past the right way round at every turn
+    const float away = g_turnSoon ? fminf(HrLen(r), HrLen(HrTurn(is, soon))) : HrLen(r);  // counted down slowly: one that spins comes past the right way round at every turn
     b.spun = away > kHeldSpunMost ? kHeldSpunFor * 2 : away > kHeldSpun ? b.spun + step : fmaxf(0.f, b.spun - step / 2);
 }
 static float HeldPart(float resp, float step, float theirStep) {  // the same share of the way in the same time at another refresh rate
@@ -250,7 +275,7 @@ static HeldPull HeldSharePull(const Pose& t, const Pose& shared, float resp, flo
 // `t`: what their hand wants for the end of this step; `now`: theirs just now, and where it was wanted then
 static HeldPull HeldForce(HeldBody& b, const Pose& is, Vec3 v, Vec3 w, const HeldAt& t, const HeldAt& now, float resp, float theirStep, float most, float step, float quiet = 1, bool turns = true) {
     HeldPull r = {};
-    if (quiet > 0.5f) HeldFix(b, is, now.is, now.want, step);
+    if (quiet > 0.5f) HeldFix(b, is, now.is, now.want, t.want, step);
     else b.fix = HrAdd({0, 0, 0}, b.fix, 1 - 4 * step), b.fixTurn = HrAdd({0, 0, 0}, b.fixTurn, 1 - 4 * step), b.lost = 0, b.spun = 0;
     Vec3 d = {t.want.px - is.px, t.want.py - is.py, t.want.pz - is.pz};
     const bool hop = HrLen(d) > 2.f;  // the game's own rule too

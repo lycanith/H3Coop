@@ -36,7 +36,7 @@ static bool g_settingsLocked = false;  // the tests switch it
 #define TEST_SWITCH(name) (getenv(name) != nullptr)
 #define H3COOP_KIND "testing version: h3coop.cfg counts"
 #endif
-#define H3COOP_VERSION "0.56.1"
+#define H3COOP_VERSION "0.57.0"
 #define TAG "H3Coop"
 
 // ==== logging ====
@@ -186,7 +186,7 @@ struct Config {
     bool mirrorBody = true;  // ghost_mirror=0: the friend's body bends in a way of our own, not as in the mirror
     float headTilt = 0.35f; // ghost_head_tilt: share of head pitch/roll given to the hot dog's head
     float bodyDown = 0.08f; // ghost_down: ...and hangs this much (m) lower than their head
-    float bodyBack = 0.10f; // ghost_back: the hot dog stands this far (m) behind the friend's head, so their hands are in sight
+    float bodyBack = 0.16f; // ghost_back: the hot dog stands this far (m) behind the friend's head, so their hands are in sight
     bool syncAI = true;       // sync_ai: enemies see and attack the friend's ghost
     bool syncEnemies = true;  // sync_enemies: shared enemy damage, deaths, limbs, positions
     bool syncLimbs = true;    // sync_parts: a standing enemy's four parts follow the host's, near a player
@@ -284,6 +284,7 @@ static void ParseConfig(const char* text, const char* source) {
             g_cfg.headTilt = t < 0 ? 0 : t > 1 ? 1 : t;
         } else if (!strcmp(k, "ghost_back")) {
             float b = (float)atof(v);
+            if (fabsf(b - 0.10f) < 0.001f) b = 0.16f;  // what it was by default up to 0.56: "put the body a little further back"
             g_cfg.bodyBack = b < 0 ? 0 : b > 0.4f ? 0.4f : b;
         } else if (!strcmp(k, "ghost_down")) {
             float b = (float)atof(v);
@@ -1975,7 +1976,7 @@ struct StatePacket {
     uint32_t at;         // when this was so, by the sender's clock (0.1 ms; 0: not said)
 };
 #pragma pack(pop)
-static const uint8_t kProtocol = 63;  // StatePacket.version: both sides need the same
+static const uint8_t kProtocol = 64;  // StatePacket.version: both sides need the same
 // The most one packet may carry: 1200 bytes on the wire, less the encryption's 32 (net.inc)
 static const size_t kNetMaxPlain = 1168;
 static_assert(sizeof(StatePacket) <= kNetMaxPlain, "too big to send");
@@ -2377,18 +2378,21 @@ static void OnPlayersPacket(const char* buf, size_t n) {
     if (buf[7] >= 2 && buf[7] <= kMaxPlayers) g_heardMost = (uint8_t)buf[7];
 }
 static bool FriendHere() { return PeerLive() && g_remote.sceneHash == g_myScene; }
+static bool LeadGone();       // run.inc: the host died in this level, and there is nobody else
+static bool FriendLeaving();  // run.inc: died in this level, on their way out
+static bool FriendStays() { return FriendHere() && !FriendLeaving(); }
 // Of those in the same place, the lowest number looks after what nobody has
 static bool LeadsHere() {
     if (FriendsIn() < 2) return IsHost();
     bool lower = false;
-    EachFriend([&] { lower |= FriendHere() && !MineCounts(); });
+    EachFriend([&] { lower |= FriendStays() && !MineCounts(); });
     return !lower;
 }
 static bool LeadIsHere() {  // is it g_who?
     if (FriendsIn() < 2) return !IsHost();
     const int me = MyNumber(), them = TheirNumber();
     int least = me;
-    EachFriend([&] { if (FriendHere() && TheirNumber() < least) least = TheirNumber(); });
+    EachFriend([&] { if (FriendStays() && TheirNumber() < least) least = TheirNumber(); });
     return them == least;
 }
 // What the host does with one friend: with more, whoever has the lowest number of those in one place
@@ -2396,7 +2400,7 @@ static bool Leads() { return LeadsHere(); }
 static bool FromLead() { return LeadIsHere(); }  // whoever's word is just read, g_who
 static int LeadSlot() {  // their slot (0: you, or nobody's here)
     int slot = 0;
-    EachFriend([&] { if (!slot && (!g_inLobby || FriendIn(g_who)) && (FriendsIn() < 2 ? !IsHost() : FriendHere() && LeadIsHere())) slot = g_who; });
+    EachFriend([&] { if (!slot && (!g_inLobby || FriendIn(g_who)) && (FriendsIn() < 2 ? !IsHost() : FriendStays() && LeadIsHere())) slot = g_who; });
     return slot;
 }
 static float NearestHead2(Vec3 p) {  // how far, squared, the nearest friend here is from it
@@ -2961,6 +2965,7 @@ static bool SlotHere(int slot) {
 #include "actions.inc"
 #include "partner.inc"  // 120: your hand on the friend's gun, asking for something to be done to it
 #include "partmag.inc"  // 120: its magazine, out and in
+#include "magpalm.inc"  // 121: two magazines in one hand
 #include "clips.inc"  // 116, 120: a stripper clip into the friend's rifle, and its rounds pushed in
 #include "partattach.inc"  // 120: attachments onto the friend's gun, and off
 #include "partrack.inc"  // 120: the friend's break action pushed shut, their slide racked
@@ -2971,6 +2976,7 @@ static bool SlotHere(int slot) {
 #include "partgrip.inc"  // 120: your hand on a grip of the friend's gun
 #include "puppet.inc"  // 120: the friend's hand on your gun as a real hand of the game
 #include "partstate.inc"  // 120: how every moving part of a gun stands, the same for both
+#include "partroll.inc"  // 120: your hand on the block behind the barrel of their single-shot rifle
 #include "partlook.inc"  // 120: your hand on their stock or folding sight, seen at once
 #include "lids.inc"  // W1: container lids, their latches and handles
 #include "props.inc"  // 135: what blows up when it's shot
@@ -2992,6 +2998,7 @@ static bool SlotHere(int slot) {
 #include "spawns.inc"
 #include "menus.inc"  // 94-96: the Hub's menus
 #include "deadwait.inc"  // L1: whoever dies waits in the Hub
+#include "leavers.inc"  // 143: whoever leaves bursts, and drops what they carry
 #include "crowdlevel.inc"  // 22: more enemies and loot with more players
 #include "sosigguns.inc"  // S1-S3: what Sosigs shoot and hold
 #include "sosigacts.inc"  // S2: fear, searching, reloading, talking
@@ -3004,9 +3011,11 @@ static bool SlotHere(int slot) {
 #include "coopmenu.inc"  // 20: Co-op in the main menu
 #include "wristcode.inc"  // 20: the code on your wrist, behind the game's version
 #include "wristlobby.inc"  // 139: who's in your lobby and where, on your wrist
+#include "pvpgore.inc"  // 138: what you do to a friend is drawn at once, as on a Sosig
 #include "realbody.inc"  // 133: the friend's body has weight, weapons meet it as they meet a Sosig
 #include "pvp.inc"  // 17: players can hurt each other, if both want it
 #include "touch.inc"  // your hands on your friend: they stop at them, and hold on
+#include "palmpush.inc"  // 133: your open hand presses on what your friend holds
 #include "pausemenu.inc"  // 130: Co-op in the pause menu, where the wrist menu has none
 #include "notice.inc"  // short lines of text in view: who came, left, went elsewhere
 #include "wristcoop.inc"  // 141: Co-op on the wrist menu
@@ -3069,6 +3078,7 @@ static void DropLostFriend() {
     ForgetFriend();
 }
 static void ForgetFriend() {  // the one of g_who
+    LeaverGoes();
     const uint8_t others = g_inLobby & ~(1 << g_who);
     const bool all = !others || FromHost();  // a joiner without the host has nobody
     g_haveRemote = g_haveRemoteItems = false;
@@ -3085,6 +3095,7 @@ static void ForgetFriend() {  // the one of g_who
     else E.salt++;                        // ...for them alone: the others go on as they are
     if (all) g_hostSpawns.clear(), g_follow = Follow();
     NetFriendGone(all);
+    LeaverForget();
 }
 
 // Who hosts from now on, chosen in the main menu (meet.inc)
@@ -3520,6 +3531,7 @@ static void OnFrame(Il2CppObject* player) {
     LobbyFrame(now);
     HostSetFrame(now);
     MoreFrame();
+    RefillFrame(now);
     EachFriend([&] { NamesFrame(now); });
     PlayerWoundFrame(now);
     PvpFrame(now);

@@ -33,18 +33,20 @@ static void WaitingRoom() { Frames(8, [] { return Said(MS_WAITING); }); M_.nextA
 
 static void PagesTest() {
     Frames(1.5); bool tidy = true;
-    Press(CB_MAIN); Frames(0.1); Check(See(CB_HOST) && See(CB_JOIN) && See(CB_LIST) && Thing(CB_LIST)->g[0] == 414 && Says(CB_LIST) == "Public lobbies", "2150: Co-op: Host, Join and Public lobbies side by side"); tidy &= TidyMenu("choose"); Dump("choose");
+    Press(CB_MAIN); Frames(0.1); Check(See(CB_HOST) && See(CB_JOIN) && See(CB_LIST) && Thing(CB_LIST)->g[0] == 414 && Says(CB_LIST) == "Public Lobbies", "2150: Co-op: Host, Join and Public lobbies side by side"); tidy &= TidyMenu("choose"); Dump("choose");
+    { auto y = [](int i) { return CoopItemOf(i).textY; }; auto at = [](int i) { FakeObj* t = (FakeObj*)(Il2CppObject*)g_cm.t[i].title; return t ? t->go->g[1] : -999.f; };
+      Check(y(CB_HOST) == y(CB_JOIN) && y(CB_JOIN) == y(CB_LIST) && y(CB_LIST) == y(CB_FRIEND) && at(CB_HOST) == at(CB_LIST) && at(CB_JOIN) == at(CB_LIST) && Thing(CB_HEAD)->g[0] == 0 && Thing(CB_FIND)->g[0] == 0, "3277: the titles of the four choices stand at one height; the list's title and Search are in the middle"); }
     Press(CB_HOST); Frames(0.1); bool two = See(CB_PRIVATE) && See(CB_PUBLIC) && !See(CB_HOST) && M_.role == MEET_NOBODY && !g_fl.publics; tidy &= TidyMenu("private or public"); Dump("private or public");
     Press(CB_MAIN); Check(two && g_cm.page == CP_CHOOSE, "2151: Host asks private or public first; nothing is open yet, and Back is the first page");
     { Press(CB_JOIN); bool grey = true; for (int k = 0; k < 4; k++) grey &= See(CB_MORE0 + k) && Thing(CB_MORE0 + k)->state == 2; for (int k = 0; k < 32; k++) grey &= Thing(CB_KEY0 + k)->state != 2; tidy &= TidyMenu("type");
       Check(grey && !See(CB_MORE0 + 5), "3054: the code's keyboard: I, L, O and U look greyed out, the others don't; no space bar"); Press(CB_MAIN); }
     Press(CB_HOST);
-    { const bool four = See(CB_MOST) && Says(CB_MOST) == "Max players: 4"; Press(CB_MOST); Frames(0.1); const bool less = Says(CB_MOST) == "Max players: 2" && g_cm.page == CP_KIND && M_.role == MEET_NOBODY && LobbyMost() == 2; Press(CB_MOST); Frames(0.1); const bool more = Says(CB_MOST) == "Max players: 3"; Press(CB_MOST); Frames(0.1);
-      Check(four && less && more && Says(CB_MOST) == "Max players: 4", "3050: how many can play is chosen there too, before the lobby is made"); }
+    { const bool four = See(CB_MOST) && Says(CB_MOST) == "Max Players: 4"; Press(CB_MOST); Frames(0.1); const bool less = Says(CB_MOST) == "Max Players: 2" && g_cm.page == CP_KIND && M_.role == MEET_NOBODY && LobbyMost() == 2; Press(CB_MOST); Frames(0.1); const bool more = Says(CB_MOST) == "Max Players: 3"; Press(CB_MOST); Frames(0.1);
+      Check(four && less && more && Says(CB_MOST) == "Max Players: 4", "3050: how many can play is chosen there too, before the lobby is made"); }
     Press(CB_PRIVATE); WaitingRoom(); std::string code = CoopCode(M_.code);
-    Check(IsHost() && Says(CB_BIG) == code && g_fl.publics == 1 && !g_fl.wants && See(CB_SWITCH) && Says(CB_SWITCH) == "Make it public" && !See(CB_CODE), "2152: Private: the code, and it's told to be private"); tidy &= TidyMenu("private"); Dump("hosting, private");
+    Check(IsHost() && Says(CB_BIG) == code && g_fl.publics == 1 && !g_fl.wants && See(CB_SWITCH) && Says(CB_SWITCH) == "Make It Public" && !See(CB_CODE), "2152: Private: the code, and it's told to be private"); tidy &= TidyMenu("private"); Dump("hosting, private");
     Press(CB_SWITCH); bool way = g_fl.wants && Says(CB_SAY).find("Making your lobby public") != std::string::npos && !Read(g_canvas, code); g_fl.pub = true, g_fl.wants = false; Frames(0.1);
-    Check(way && Says(CB_BIG) == "Public lobby" && !Read(g_canvas, code) && See(CB_CODE) && Says(CB_SWITCH) == "Make it private", "2153: made public: the code can't be read any more, from the first moment on"); tidy &= TidyMenu("public"); Dump("hosting, public");
+    Check(way && Says(CB_BIG) == "Public Lobby" && !Read(g_canvas, code) && See(CB_CODE) && Says(CB_SWITCH) == "Make It Private", "2153: made public: the code can't be read any more, from the first moment on"); tidy &= TidyMenu("public"); Dump("hosting, public");
     Press(CB_CODE); bool shown = Says(CB_BIG) == code; Press(CB_MAIN); Press(CB_MAIN); Frames(0.1); Check(shown && See(CB_BIG) && !Read(g_canvas, code), "2154: a press shows it; the next time the page is opened it's hidden again");
     Check(WristWords().find("Public Lobby (1/4)") == 0 && WristWords().find(code) == std::string::npos, "2155: ...and it isn't on the wrist either");
     { uint8_t was = M_.say; bool ok = true; for (int s : {MS_CONNECTING, MS_HARD, MS_CONNECTED, MS_LOST}) { M_.say = s; CoopWords w = CoopWordsNow(); ok &= (w.say + w.big + w.why + w.brief).find(code) == std::string::npos && !w.say.empty(); } M_.say = was; Check(ok, "2156: ...whatever is going on meanwhile"); }
@@ -66,7 +68,7 @@ static void PagesTest() {
     // searching
     Press(CB_FIND); int keys = 0; for (int i = CB_KEY0; i < CB_KEYEND; i++) keys += See(i); for (int i = CB_MORE0; i < CB_MOREEND; i++) keys += See(i); tidy &= TidyMenu("search"); Dump("search");
     for (int k = 0; k < 4; k++) keys -= Thing(CB_MORE0 + k)->state == 2; Press(CB_KEY0 + 10); Press(CB_MORE0); Press(CB_MORE0 + 4); Press(CB_KEY0 + 1); Press(CB_DELETE); Check(keys == 38 && g_lm.find == "AI_" && Says(CB_TYPED) == "AI__" && g_cm.typed.empty(), "2166: Search: the code's keys, and those a name can have besides");
-    Press(CB_GO); asked = g_fl.find == "AI_" && !g_fl.page; Answer({}); asked = asked && g_cm.page == CP_LIST && Says(CB_NONE) == "No public lobby with this name." && Says(CB_FIND) == "Show all" && Says(CB_HEAD).find("AI_") != std::string::npos;
+    Press(CB_GO); asked = g_fl.find == "AI_" && !g_fl.page; Answer({}); asked = asked && g_cm.page == CP_LIST && Says(CB_NONE) == "No public lobby with this name." && Says(CB_FIND) == "Show All" && Says(CB_HEAD).find("AI_") != std::string::npos;
     Press(CB_FIND); Check(asked && g_fl.find.empty() && g_cm.page == CP_LIST, "2167: it's looked for, nothing there is said; Show all: the whole list again"); Answer({});
     std::map<std::string, int> said = {{Says(CB_NONE), 1}}; bool plain = !Says(CB_NONE).empty(); for (LobbySay s : {LS_NOTYET, LS_NONET, LS_WAIT, LS_FULLUP, LS_NONE}) { Press(CB_FRESH); Answer({Row("id-x", "Old", "Hub")}, false, s); plain &= See(CB_NONE) && !See(CB_ROW0) && Says(CB_NONE).size() > 10; said[Says(CB_NONE)] = 1; if (s == LS_NOTYET) Dump("list, not open yet"); }
     Check(plain && said.size() == 6, "2168: no list, for whatever reason: each said in its own words, and nothing to press");
@@ -88,8 +90,8 @@ static void PagesTest() {
     PPress(PB_SET); Check(PSee(PB_NAMES) && PSee(PB_PUBLIC) && PSee(PB_STORE) && !PSee(PB_KICK) && !PSee(PB_LEAVE) && Shown(g_pmUn) && !Shown(g_pmCol), "2177: Settings: names, public or private, the storage; nobody to send away yet");
     Together(true); Frames(0.2); Check(PSee(PB_KICK) && PSays(PB_KICK) == "Kick Mia", "2178: somebody comes in while the page is open: there at once"); tidy &= TidyPause("settings, host"); PDump("pause: settings, host");
     PPress(PB_PUBLIC); bool going = g_fl.wants && PSays(PB_PUBLIC).find("going public") != std::string::npos; g_fl.pub = true, g_fl.wants = false; Frames(0.05); Check(going && PSays(PB_PUBLIC) == "This lobby: public", "2179: public with one press");
-    PPress(PB_MAIN); shown = PSays(PB_BIG) == "Public lobby" && !Read(g_pmCanvas, code) && PSee(PB_CODE); tidy &= TidyPause("host, public"); PDump("pause: host, public"); PPress(PB_CODE); bool there = PSays(PB_BIG) == code; PauseOpen(false); PauseOpen(true); PPress(PB_MAIN);
-    Check(shown && there && PSays(PB_BIG) == "Public lobby" && !Read(g_pmCanvas, code), "2180: its code only after a press, and hidden again when the menu was shut");
+    PPress(PB_MAIN); shown = PSays(PB_BIG) == "Public Lobby" && !Read(g_pmCanvas, code) && PSee(PB_CODE); tidy &= TidyPause("host, public"); PDump("pause: host, public"); PPress(PB_CODE); bool there = PSays(PB_BIG) == code; PauseOpen(false); PauseOpen(true); PPress(PB_MAIN);
+    Check(shown && there && PSays(PB_BIG) == "Public Lobby" && !Read(g_pmCanvas, code), "2180: its code only after a press, and hidden again when the menu was shut");
     g_fl.pub = false; Frames(0.05); Check(PSays(PB_BIG) == code && !PSee(PB_CODE) && PThing(PB_SET)->g[0] == 0, "2181: it stops being public elsewhere: the page follows at once");
     PPress(PB_SET); PPress(PB_PUBLIC); g_fl.wants = false; g_lobbySay = LS_FULLUP; Frames(0.05); Check(PSays(PB_PUBLIC) == "This lobby: private" && PSays(PB_NOTE).find("closed for now") != std::string::npos, "2182: it can't be public now: said why"); tidy &= TidyPause("settings, with a note");
     PPress(PB_STORE); bool closed = !g_fl.storage && PSays(PB_STORE).find("off") != std::string::npos; PPress(PB_STORE); Check(closed && g_fl.storage && PSays(PB_STORE).find(": on") != std::string::npos, "2183: the storage and money: off and on again");
@@ -106,7 +108,7 @@ static void PagesTest() {
     Together(false); PauseOpen(false); MeetLeave(); ToMenu();
     // ...and somebody who came by the list
     g_fl.names[1] = "Mia"; g_lm.byList = true, g_lm.host = "Casey"; FakeJoin("id-a"); M_.seat = 1; g_cm.went = g_meetSerial; Together(true); Frames(0.2); ToLevel(); Frames(2.4); PauseOpen(true); PPress(PB_MAIN);
-    Check(PSays(PB_SAY) == "You're in Casey's lobby." && PSays(PB_BIG) == "Public lobby" && PSays(PB_WHO).find("Players: 2 of 4: Casey, Mia (you)") == 0 && !PSee(PB_CODE), "2188: a guest: whose lobby, and who's in"); tidy = TidyPause("guest"); PDump("pause: guest");
+    Check(PSays(PB_SAY) == "You're in Casey's lobby." && PSays(PB_BIG) == "Public Lobby" && PSays(PB_WHO).find("Players: 2 of 4: Casey, Mia (you)") == 0 && !PSee(PB_CODE), "2188: a guest: whose lobby, and who's in"); tidy = TidyPause("guest"); PDump("pause: guest");
     PPress(PB_SET); shown = PSee(PB_NAMES) && !PSee(PB_PUBLIC) && !PSee(PB_STORE) && !PSee(PB_KICK) && PSays(PB_NOTE).find("You may use") == 0; g_fl.storage = false; Frames(0.05); tidy &= TidyPause("settings, guest"); PDump("pause: settings, guest");
     Check(shown && PSays(PB_NOTE).find("isn't sharing") != std::string::npos && tidy, "2189: ...only what's theirs to set, and what the host allows, also when that changes"); g_fl.storage = true; Together(false); ToMenu();
     std::string log = WristLog(); Check(log.find("Mia") == log.npos && log.find("Casey") == log.npos && log.find("id-a") == log.npos, "2190: no name and no lobby's id in the log");

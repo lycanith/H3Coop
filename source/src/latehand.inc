@@ -4,6 +4,7 @@
 static struct {
     bool tried = false, ok = false;
     uint32_t no = 1;                        // this picture
+    uint32_t mirrored = 0;                  // the rounds of the friend's magazines were put right in it (MirrorLate)
     uint32_t handOf[2] = {0, 0};            // the picture `hand` is of
     Pose hand[2] = {};
     double off = 0, sum = 0; int count = 0; double logAt = 0;  // the log: how far the drawn hands were put right
@@ -17,6 +18,7 @@ static PerFriend<GluedHand[2]> g_gluedOf;
 #define g_glued g_gluedOf[g_who]
 static void (*orig_HandLate)(Il2CppObject*, const MethodInfo*) = nullptr;
 
+static void MirrorLate();  // shareditems.inc
 static bool LateOn() {
     static const bool off = TEST_SWITCH("LATEHAND_OFF");
     return !off && LH.ok;
@@ -58,6 +60,7 @@ static void hk_HandLate(Il2CppObject* self, const MethodInfo* mi) {
         Il2CppObject* ih = HandOf(g_netPlayer, h);
         if (!UAlive(ih) || RefAt(ih, G.offAnimator) != self) continue;
         LateMeasure(h);
+        if (LH.mirrored != LH.no) LH.mirrored = LH.no, MirrorLate();
         EachFriend([] { LateDraw(); });
     }
 }

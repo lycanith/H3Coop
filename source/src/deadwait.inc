@@ -67,6 +67,7 @@ static int DropOne(Il2CppObject* st, const Pose* at) {
     Il2CppObject* v = StorableVrb(st);
     if (NetItem* n = UAlive(v) ? NetByKey(KeyVrb(v)) : nullptr)
         if (n->mine) n->dirty = true;
+    if (UAlive(v)) SettleSoft(KeyVrb(v), true);
     return 1;
 }
 static int EmptyPocket(Il2CppObject* pocket, const Pose& near) {
@@ -87,6 +88,7 @@ static void DropAllYouCarry(Il2CppObject* player) {
     for (int h = 0; h < 2; h++) {
         Il2CppObject *v = g_held[h].vrb, *ih = HandOf(player, h);
         if (!UAlive(v)) continue;
+        SettleSoft(KeyVrb(v), false);  // it falls as you held it
         if (NA.mHandDrop && UAlive(ih)) SafeInvoke(NA.mHandDrop, ih, nullptr, "dropping what you held");
         else if (NA.mForceDrop && UAlive(g_held[h].interactable)) SafeInvoke(NA.mForceDrop, g_held[h].interactable, nullptr, "dropping what you held");
         hands++;
@@ -112,6 +114,7 @@ static void DropAllYouCarry(Il2CppObject* player) {
         worn += DropOne(w, nullptr);
     }
     for (GcHandle h : slots) il2cpp_gchandle_free(h);
+    if (!g_settling.empty()) LOG("33: what you dropped starts still and is eased apart, not thrown: %d thing(s) (L1)", (int)g_settling.size());
     LOG("you died: %d thing(s) out of your hands, %d out of pockets and %d you wore lie where you fell (L1)", hands, pockets, worn);
 }
 

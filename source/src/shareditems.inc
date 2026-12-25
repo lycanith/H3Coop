@@ -89,6 +89,8 @@ struct NetItem {
     uint8_t enemySlot = 0;       // ...and where it had it (BL_)
     bool loot = false;           // picked up where the level put it (the friend has the same one)
     bool spent = false;          // a fired round (a hull): never made into a real, live one here (66/67)
+    int32_t seed = 0;            // 105: the number the game gives each thing and saves with it: a copy has the same one
+    const void* seedOf = nullptr;  // ...as read off this object (only compared)
     Taken was;                   // what it was before anybody shared it, and which of the friend's it can't be
     std::vector<std::pair<uint32_t, uint32_t>> knew;
     uint32_t sameAs = 0;         // the friend's: looks like the one of ours with this number (SameTaken)
@@ -96,6 +98,8 @@ struct NetItem {
     // follower side
     bool following = false, stored = false, init = false, guarded = false;
     uint8_t kind = NK_WORLD, flags = 0, curKind = 255;
+    double hidAt = 0;     // since when it's hidden: in a pocket that shows nothing, or worn
+    bool leftBy = false;  // taken over from somebody who left
     bool gliding = false;        // on its way into a gun or a holster: moves at a capped speed
     uint32_t parent = 0, curParent = 0, lastSeq = 0, lastPartsSeq = 0;
     Pose target = {};            // where they have it, relative to what `kind` says
@@ -143,9 +147,11 @@ struct NetItem {
     float handClock = 0;           // follower: how far its parts are shown by the clock their hands are shown by (0..1)
     std::vector<PartState> parts;  // owner: last seen (and how it rests); follower: last received
     // round models: owner: last sent; follower: where the friend's are, drawn by our own RoundDisplays
-    struct Mirror { uint32_t def; bool fired, on; Pose rel, cur; bool curInit; double at, sent;
+    struct Mirror { uint32_t def; bool fired, on, onMag;  // onMag: rel is how it sits in the magazine, not in the gun
+                    Pose rel, cur; bool curInit; double at, sent;
                     GcHandle disp; uint32_t shownDef; bool shownFired, shown; };
     std::vector<Mirror> mirror;
+    Pose mirrorBase[2] = {};               // follower: where the item and its magazine were when they were drawn
     // a round leaves the top of the magazine: what was the second one is the first from then on
     uint8_t magShift = 0;                  // owner: counted so far; follower: as last received
     int magHad = -1;                       // owner: rounds at the last look
@@ -204,9 +210,13 @@ struct NetItem {
     double handAt = -1e9;             // follower: it was last anywhere but lying loose in their world
 };
 // Wait for their yes before it's put into anything
+static struct { bool on = false; Pose at = {}; std::vector<uint32_t> wear; } g_leaver;  // whoever is just leaving, and drops what they carry (leavers.inc)
+static void LeaverClothes(const std::vector<uint32_t>& had);
 static bool Unanswered(const NetItem& n) { return n.mine && n.claimed && NowSec() - n.claimedAt < 10.0; }
 static void NudgeFrame(double now);  // nudge.inc
 static void NudgeKids();
+static void SettleSoft(Il2CppObject* key, bool still);  // handbody.inc
+static void SettleFrame(double now);
 static void NudgeEnd(NetItem& n);
 static bool NudgeLoose(NetItem& n);
 static bool HeldLoose(NetItem& n);  // heldforce.inc
@@ -718,6 +728,25 @@ static bool RecentlyGoneCopy(Il2CppObject* o) {
         if (il2cpp_gchandle_get_target(g.h) == o) return true;
     return false;
 }
+// It was told as a put; the no gave it "back": twice
+struct SeedAt { int32_t seed; double at; };
+static std::vector<SeedAt> g_seedsLost, g_seedsIn;  // copies that went, own things that went into a grid: the last 10 s
+static bool SeedsOff() {
+    static const bool off = TEST_SWITCH("SWALLOWSEED_OFF");
+    return off;
+}
+static void NoteSeed(std::vector<SeedAt>& l, int32_t seed) {
+    if (!seed || SeedsOff()) return;
+    const double now = NowSec();
+    for (size_t i = l.size(); i-- > 0;)
+        if (now - l[i].at > 10.0 || l[i].seed == seed) l.erase(l.begin() + (long)i);
+    if (l.size() < 256) l.push_back({seed, now});
+}
+static bool SeedNoted(const std::vector<SeedAt>& l, int32_t seed) {
+    for (auto& s : l)
+        if (s.seed == seed && NowSec() - s.at <= 10.0) return true;
+    return false;
+}
 // 63: what a copy was made of is meant to go with it
 struct Leftover { GcHandle h; double at; };
 static std::vector<Leftover> g_leftovers;
@@ -790,6 +819,8 @@ static void DestroyWhole(Il2CppObject* v) {
 static void FreeCopy(NetItem& n, bool destroyCopy) {
     HeldGone(n, "it goes");
     NudgeEnd(n);
+    if (!n.mine && !n.lookalike) NoteSeed(g_seedsLost, n.seed);
+    n.seed = 0, n.seedOf = nullptr;
     if (destroyCopy && !n.mine && !n.lookalike && UAlive(n.key) && g_goneCopies.size() < 64) g_goneCopies.push_back({il2cpp_gchandle_new(n.key, false), NowSec()});
     FreeHandle(n.nade);
     n.nadeKey = nullptr;
@@ -1374,6 +1405,7 @@ static uint32_t AddNet(Il2CppObject* key, const Pose* origin, const char* why) {
     n.key = key;
     n.handle = il2cpp_gchandle_new(key, false);
     n.defHash = DefHashOfKey(key, n.name, sizeof(n.name));
+    if (!n.name[0]) ObjName(KeyGo(key), n.name, sizeof(n.name));
     n.origin = origin ? *origin : GoPose(KeyGo(key));
     TagBelonging(n, KeyStorable(key));
     n.was.loot = n.loot, n.was.def = n.defHash, n.was.enemy = n.fromEnemy, n.was.slot = n.enemySlot;
@@ -1663,7 +1695,7 @@ struct PartsPacket {
 #pragma pack(pop)
 static const int kPartsMax = 42;
 static_assert(sizeof(PartsPacket) <= kNetMaxPlain, "too big to send");
-enum { PE_ON = 1, PE_HAS = 2, PE_FIRED = 4, PE_SLIDES = 8, PE_DISPLAY = 0xA000, PE_CHAMBER = 0xC000, PE_THREAD = 0xE000, PE_GRIP = 0xF000 };
+enum { PE_ON = 1, PE_HAS = 2, PE_FIRED = 4, PE_SLIDES = 8, PE_ONMAG = 16, PE_DISPLAY = 0xA000, PE_CHAMBER = 0xC000, PE_THREAD = 0xE000, PE_GRIP = 0xF000 };
 static const int kMaxMirror = 128, kMaxChambers = 12;
 
 // ==== chambers: whether each barrel's chamber holds a round (and which, spent or not) ====
@@ -2013,11 +2045,33 @@ static PartEntry MakeEntry(uint16_t idx, uint8_t flags, uint32_t hash, const Pos
 }
 
 // Owner: where each of them is now (relative to the item), which round, spent or not
+static bool RoundsInMag() {
+    static const bool off = TEST_SWITCH("ROUNDSINMAG_OFF");
+    return !off;
+}
+static bool MirrorMag(NetItem& n, Pose* at) {
+    if (!RoundsInMag()) return false;
+    Il2CppObject* mag = nullptr;
+    void* mags = MagsOf(n);
+    if (mags && il2cpp_array_length(mags) > 1) return false;
+    if (mags && il2cpp_array_length(mags) == 1) mag = (Il2CppObject*)ArrayAt(mags, 0);
+    if (!n.mine) {  // a copy's magazine can be a body of its own, on its way in or out
+        int found = 0;
+        for (auto& c : g_net) if (c.id != n.id && c.kind == NK_ITEM && c.parent == n.id && !c.mine && !c.lookalike && UAlive(c.key))
+            if (Il2CppObject* m = MagOf(c.key)) mag = m, found++;
+        if (found > 1) return false;
+    }
+    if (!UAlive(mag)) return false;
+    return *at = GoPose(CallObj0(H.mCompGameObject, mag)), true;
+}
 static void ReadMirror(NetItem& n, std::vector<PartEntry>& out, double now, double again) {
     static std::vector<Il2CppObject*> ds;
     RoundDisplaysOf(n, ds);
     if (n.mirror.size() != ds.size()) n.mirror.resize(ds.size(), NetItem::Mirror{});
-    Pose base = GoPose(KeyGo(n.key));
+    const Pose base = GoPose(KeyGo(n.key));
+    const size_t mags = g_magDisplaysFrom;
+    Pose inMag;
+    const bool one = MirrorMag(n, &inMag);
     void* barrels = BarrelsOf(n);
     const size_t chambers = std::min<size_t>(barrels ? il2cpp_array_length(barrels) : 0, kMaxChambers);  // they come first
     for (size_t i = 0; i < ds.size(); i++) {
@@ -2028,16 +2082,17 @@ static void ReadMirror(NetItem& n, std::vector<PartEntry>& out, double now, doub
         bool on = go && GoActive(go);
         uint32_t def = on ? DefHashCached(*(Il2CppObject**)((char*)rd + NA.offRoundDef)) : 0;
         bool fired = on && *(bool*)((char*)rd + NA.offRoundFired);
-        Pose rel = on ? PoseRel(base, GoPose(go)) : kNoPose;
-        bool changed = on != m.on || def != m.def || fired != m.fired || (on && PoseDiffers(rel, m.rel));
+        const bool onMag = one && i >= mags;
+        Pose rel = on ? PoseRel(onMag ? inMag : base, GoPose(go)) : kNoPose;
+        bool changed = onMag != m.onMag || on != m.on || def != m.def || fired != m.fired || (on && PoseDiffers(rel, m.rel));
         if (changed) {
-            m.on = on, m.def = def, m.fired = fired, m.rel = rel;
+            m.on = on, m.def = def, m.fired = fired, m.rel = rel, m.onMag = onMag;
             m.at = now;
         } else if (now - m.sent < (on ? again : 0.15) || (!on && now - m.at > 0.6)) {
             continue;
         }
         m.sent = now;
-        out.push_back(MakeEntry((uint16_t)(PE_DISPLAY + i), (on ? PE_ON : 0) | (fired ? PE_FIRED : 0), def, rel));
+        out.push_back(MakeEntry((uint16_t)(PE_DISPLAY + i), (on ? PE_ON : 0) | (fired ? PE_FIRED : 0) | (onMag ? PE_ONMAG : 0), def, rel));
     }
 }
 
@@ -2085,7 +2140,9 @@ static bool RateDue(double* next, double now, double step) {
 }
 static void MoveMirror(NetItem& n, double now, float dt) {
     if (!NA.mirrorOk || n.mirror.empty() || !UAlive(n.key)) return;
-    Pose base = GoPose(KeyGo(n.key));
+    Pose base = GoPose(KeyGo(n.key)), inMag = base;
+    const bool mag = MirrorMag(n, &inMag);
+    n.mirrorBase[0] = base, n.mirrorBase[1] = inMag;
     float a = 1.0f - expf(-(dt > 0 ? dt : 0.011f) * 40.0f);
     bool live = false;  // they're sending them: what they don't show isn't there
     for (auto& m : n.mirror) live |= now - m.at < (RateOn() ? kPartsHold : 0.6);
@@ -2093,7 +2150,7 @@ static void MoveMirror(NetItem& n, double now, float dt) {
     for (auto& m : n.mirror) {
         Il2CppObject* disp = m.disp ? il2cpp_gchandle_get_target(m.disp) : nullptr;
         Il2CppObject* go = disp ? DisplayGo0(disp) : nullptr;
-        if (!live || !m.on || !m.def || now - m.at > (RateOn() ? kPartsHold : 0.6)) {
+        if (!live || !m.on || !m.def || (m.onMag && !mag) || now - m.at > (RateOn() ? kPartsHold : 0.6)) {
             if (go && m.shown) SetActive(go, false);
             m.shown = m.curInit = false;
             continue;
@@ -2120,12 +2177,29 @@ static void MoveMirror(NetItem& n, double now, float dt) {
         m.shown = true;
         m.cur = m.curInit ? Lerp(m.cur, m.rel, a) : m.rel;
         m.curInit = true;
-        Pose w = PoseMul(base, m.cur);
+        Pose w = PoseMul(m.onMag ? inMag : base, m.cur);
         SetPosRot(CallObj0(U.mGoGetTransform, go), {w.px, w.py, w.pz}, {w.qx, w.qy, w.qz, w.qw});
     }
     // the copy's own (not moving with the friend's slide): off meanwhile
     if (live || n.ownHidden) HideOwnDisplays(n, live);
     n.ownHidden = live;
+}
+
+static void MirrorLate() {  // at the end of a picture: the gun or its magazine was put somewhere else since (latehand.inc)
+    if (!RoundsInMag()) return;
+    for (auto& n : g_net) {
+        if (n.mine || !n.ownHidden || n.mirror.empty() || !UAlive(n.key)) continue;
+        Pose base = GoPose(KeyGo(n.key)), inMag = base;
+        const bool mag = MirrorMag(n, &inMag), gone = PoseDiffers(base, n.mirrorBase[0]), slid = mag && PoseDiffers(inMag, n.mirrorBase[1]);
+        if (!gone && !slid) continue;
+        n.mirrorBase[0] = base, n.mirrorBase[1] = inMag;
+        for (auto& m : n.mirror) {
+            Il2CppObject *disp = m.shown && m.curInit && m.disp && (!m.onMag || mag) ? il2cpp_gchandle_get_target(m.disp) : nullptr, *go = disp ? DisplayGo0(disp) : nullptr;
+            if (!go) continue;
+            const Pose w = PoseMul(m.onMag ? inMag : base, m.cur);
+            SetPosRot(CallObj0(U.mGoGetTransform, go), {w.px, w.py, w.pz}, {w.qx, w.qy, w.qz, w.qw});
+        }
+    }
 }
 
 // Owner: how many rounds came off the top of its magazine
@@ -2465,6 +2539,7 @@ static void OnPartsPacket(const char* buf, size_t len) {
             if (k >= (uint32_t)kMaxMirror) continue;
             if (n->mirror.size() <= k) n->mirror.resize(k + 1, NetItem::Mirror{});
             NetItem::Mirror& m = n->mirror[k];
+            if (m.onMag != ((e.flags & PE_ONMAG) != 0)) m.onMag = !m.onMag, m.curInit = false;
             m.on = (e.flags & PE_ON) != 0;
             m.fired = (e.flags & PE_FIRED) != 0;
             m.def = e.nameHash;
@@ -2914,6 +2989,12 @@ static void OnNetSpawn(Rd& r, uint8_t type, uint32_t id, uint32_t epoch) {
     std::string json = r.str();
     if (r.bad || at.kind >= NK_COUNT) return;
     NetItem* n = NetById(id);
+    if (n && n->mine && n->leftBy && epoch < n->epoch && defHash == n->defHash) {  // 143: they weren't gone after all, and have it too
+        static int logs = 0;
+        if (LogMore(logs, 20)) LOG("%s was left here by a friend who is back with it: it stays with whoever holds it (143)", NN(*n));
+        To to(g_who);
+        SendSmall(NM_CLAIM, n->id, n->epoch);
+    }
     if (n && (n->mine || epoch < n->epoch || (epoch == n->epoch && !Of(*n) && TheirNumber() > NumberOf(n->who)))) return;
     if (!n) {
         if (type != NM_SPAWN) return;  // a snapshot for something we don't know (yet): ignore
@@ -3015,6 +3096,9 @@ static void DropFriendsThings() {
 static bool OutOfGrid(Il2CppObject* v);  // grids.inc
 static bool ClipForTheirGun(NetItem& n);  // clips.inc
 static bool MagGiven(NetItem& n);         // partmag.inc
+static uint32_t MagSeatedIn(uint32_t mag);
+static void PalmTakes(NetItem& n);        // magpalm.inc
+static void PalmLost(NetItem& n);
 static bool AttachGiven(NetItem& n);  // partattach.inc
 static bool GripGiven(NetItem& n);  // partgrip.inc
 static void ClipOut(NetItem& n);
@@ -3028,6 +3112,7 @@ static void LoseItem(NetItem& n, uint32_t epoch, const char* why) {
     NudgeOwner(n.nudge, NowSec());
     ClipOut(n);
     LeaveBlade(n);  // 59: it's in an enemy: from now on it's in there as the friend's
+    PalmLost(n);
     bool inHand = n.heldLocal || (UAlive(n.key) && InAHand(KeyVrb(n.key)));
     // 121: a magazine of theirs in a gun that is YOURS and stays yours: only the magazine leaves it, the gun stays in your hand
     NetItem* gunOfYours = TEST_SWITCH("COUPLED_OFF") ? nullptr : HostOf(n);
@@ -3078,6 +3163,8 @@ static void LoseItem(NetItem& n, uint32_t epoch, const char* why) {
         n.parent = host->id;
         n.curKind = 255;
         n.target = PoseRel(GoPose(KeyGo(host->key)), n.cur);
+    } else if (NetItem* gun = NetById(MagSeatedIn(n.id))) {  // 121: it's in their gun, and moves with it before they say so
+        if (!gun->mine && UAlive(gun->key)) n.kind = n.curKind = NK_ITEM, n.parent = n.curParent = gun->id, n.target = n.rel = PoseRel(GoPose(KeyGo(gun->key)), n.cur);
     }
     MakeFollower(n);
     SetGrabbable(n, false);  // at once, not later this frame: your grip may still be closed
@@ -3461,6 +3548,7 @@ static void TakeJoined() {
             continue;
         }
         NLOG("you took %s (it's joined to what you hold)", NN(*n));
+        PalmTakes(*n);
         MakeMine(id);
         n = NetById(id);
         if (n && UAlive(n->key)) JoinToBunch(n->key);
@@ -3691,6 +3779,7 @@ static void OnNetPosePacket(const char* buf, size_t n) {
         if (ni->kind != NK_WORLD || ni->ride) ni->loose.n = 0;  // it wasn't loose: what it did before that doesn't count
         NetItem* on = e.kind == NK_WORLD && (e.flags & NF_RIDES) ? NetById(e.parent) : nullptr;
         if (e.kind == NK_WORLD && (e.flags & NF_RIDES) && (!on || !CopyAlive(*on))) RideWait(*ni);
+        if (e.kind == NK_HIDDEN && ni->kind != NK_HIDDEN) ni->hidAt = now;
         ni->kind = e.kind;
         ni->flags = e.flags;
         ni->parent = e.parent;
@@ -4000,10 +4089,19 @@ static void NetOnPeerInstance(bool first) {
 }
 
 // The friend is gone for good (for now): their copies go, ours are told again if they return. g_who has left
+static bool LeaverCarried(const NetItem& n) {
+    return g_leaver.on && (n.kind == NK_LEFT || n.kind == NK_RIGHT || n.kind == NK_BODY || (n.kind == NK_HIDDEN && NowSec() - n.hidAt > 3.0));
+}
+static void LeaverPuts(NetItem& n) {  // where it's seen just now; what's hidden: where their chest was
+    Pose at = n.kind == NK_HIDDEN ? g_leaver.at : GoPose(KeyGo(n.key));
+    if (n.kind == NK_HIDDEN) at.py -= 0.4f, SetPosRot(KeyTransform(n.key), {at.px, at.py, at.pz}, {at.qx, at.qy, at.qz, at.qw});
+    n.kind = n.curKind = NK_WORLD, n.parent = n.curParent = 0, n.ride = 0, n.flags = 0;
+    n.target = n.rel = n.cur = at;
+}
 static bool StaysHere(const NetItem& n, int with) {
     const NetItem* root = &n;
     for (int i = 0; i < 4 && root && !root->mine && root->kind == NK_ITEM; i++) root = NetById(root->parent);
-    return with >= 0 && (!root || root->mine || !Of(*root) || root->kind == NK_WORLD) && !n.lookalike && UAlive(n.key);
+    return with >= 0 && (!root || root->mine || !Of(*root) || root->kind == NK_WORLD || LeaverCarried(*root)) && !n.lookalike && UAlive(n.key);
 }
 // What another friend looks after now: asked for a little later, so that nothing stays that they've never heard of
 struct KeptAsk { uint32_t id; double at; };
@@ -4020,27 +4118,50 @@ static void KeptAskFrame(double now) {
     }
 }
 static void MsgQueueForget();
+// 105: what the host brought is the host's: it isn't deleted because the friend had it last and is gone
+static bool HostKeeps(const NetItem& n) {
+    static const bool off = TEST_SWITCH("HOSTKEEPS_OFF");
+    return !off && IsHost() && MadeHere(n.id) && !n.mine && !n.lookalike && UAlive(n.key);
+}
 static void NetFriendGone(bool all) {
     MsgQueueForget();
+    std::string kept;
     int with = -1;  // their slot; 0: you
     if (!all && g_remote.sceneHash == g_myScene) with = LeadsHere() ? 0 : LeadSlot();
+    if (all && g_leaver.on) with = 0;  // 143: nobody else is here
+    std::vector<uint32_t> carried, kinds;
     std::vector<uint32_t> yours;
     std::vector<size_t> go;
     for (size_t i = 0; i < g_net.size(); i++) {
         NetItem& n = g_net[i];
         if (Of(n)) n.claimed = false;
         if (!Theirs(n)) continue;
-        if (!StaysHere(n, with)) go.push_back(i);
+        if (LeaverCarried(n) && StaysHere(n, with)) carried.push_back(n.id), kinds.push_back(n.defHash);
+        if (all && HostKeeps(n)) yours.push_back(n.id), kept += std::string(kept.empty() ? "" : ", ") + NN(n);
+        else if (!StaysHere(n, with)) go.push_back(i);
         else if (with) n.who = (uint8_t)with, n.lastSeq = n.lastPartsSeq = 0, g_keptAsk.push_back({n.id, NowSec() + 3.0});
         else yours.push_back(n.id);
     }
     if (!yours.empty()) LOG("a friend left: %d thing(s) they had put down are yours to look after now", (int)yours.size());
+    if (!kept.empty()) LOG("105: ...of them brought by you, so they stay: %s", kept.c_str());
     for (size_t k = go.size(); k-- > 0;) {
         const size_t i = go[k];
         FreeCopy(g_net[i], true);
         g_net.erase(g_net.begin() + i);
     }
+    for (uint32_t id : carried)
+        if (NetItem* n = NetById(id)) LeaverPuts(*n);
+    // what they carried first: a gun, then the magazine in it
+    for (uint32_t id : carried)
+        if (!with) MakeMine(id);
     for (uint32_t id : yours) MakeMine(id);
+    for (uint32_t id : with ? std::vector<uint32_t>() : carried)
+        if (NetItem* n = NetById(id))
+            if (n->mine) SettleSoft(n->key, true);
+    for (uint32_t id : with ? std::vector<uint32_t>() : yours)
+        if (NetItem* n = NetById(id)) n->leftBy = n->mine;
+    if (!carried.empty()) LOG("...%d thing(s) out of their hands and pockets %s (143)", (int)carried.size(), with ? "are a friend's to look after now" : "are yours to look after now");
+    if (g_leaver.on && !with) LeaverClothes(kinds);
     MsgRestart();
     M.inSession = M.inEpoch = M.applied = 0;
     M.early.clear();
@@ -4439,7 +4560,7 @@ static Il2CppClass* NestedIn(const char* ns, const char* outer, const char* name
 static struct {
     bool tried, ok;
     Il2CppObject *type, *colType;
-    size_t offCutting, offBody, offColliders;
+    size_t offCutting, offBody, offColliders, offLength, offWidth;
     const MethodInfo* mIgnore;  // Physics.IgnoreCollision(a, b, ignore)
     // a blade the friend left in an enemy, taken over by you (TakenFrame)
     bool takeOk;
@@ -4454,6 +4575,7 @@ static void ResolveBlades() {
     BL.tried = true;
     Il2CppClass *B = FindClass("Footlong", "MeleeBlade"), *C = B ? NestedIn("Footlong", "MeleeBlade", "Cut") : nullptr;
     BL.offCutting = B ? FieldOff(B, "cutting") : 0;
+    BL.offLength = B ? FieldOff(B, "length") : 0, BL.offWidth = B ? FieldOff(B, "width") : 0;
     BL.offBody = C ? FieldOff(C, "cuttingBody") : 0;
     BL.offColliders = B ? FieldOff(B, "colliders") : 0;
     Il2CppClass* P = FindClass("UnityEngine", "Physics");
@@ -4933,6 +5055,7 @@ static void FriendItems(double now, float dt) {
             FollowNade(n), PlaceCopy(n, dt, 0);
         }
     NudgeKids();
+    SettleFrame(NowSec());
     for (auto& n : g_net) {  // what's in their hands or on them can't be grabbed (only changed when that changes)
         if (n.mine || n.lookalike) continue;
         Who who(n.who);
@@ -4983,17 +5106,23 @@ static bool NetSharedAlready(Il2CppObject* st) {
 static void DropCarriedAway(bool hub) {
     static const bool off = TEST_SWITCH("CARRIEDLEFT_OFF");
     if (off) return;
-    std::vector<uint32_t> ids, loose;
+    std::vector<uint32_t> ids, loose, kept;
     for (auto& n : g_net) {
         if (!Theirs(n) || NowSec() - n.lastPoseRecv < 1.0) continue;  // just told: they're coming back
         const NetItem *root = &n, *up = nullptr;
         for (int i = 0; i < 4 && root && !root->mine && root->kind == NK_ITEM; i++) up = root, root = NetById(root->parent);
         bool carried = root && !root->mine && (root->kind == NK_LEFT || root->kind == NK_RIGHT || root->kind == NK_BODY || root->kind == NK_HIDDEN);
-        if (carried || (hub && root && !root->mine && root->kind == NK_WORLD)) ids.push_back(n.id);
+        // 105: yours, only touched last by them, and they may not store: their game leaves it to you
+        if (!carried && hub && root && root->kind == NK_WORLD && HostKeeps(n) && !HostLetsStorage()) kept.push_back(n.id);
+        else if (carried || (hub && root && !root->mine && root->kind == NK_WORLD)) ids.push_back(n.id);
         else if (up == &n && (!root || root->mine) && !n.lookalike && UAlive(n.key)) loose.push_back(n.id);  // in something of yours, or in nothing
     }
     for (uint32_t id : ids) RemoveNet(id, true);
     for (uint32_t id : loose) MakeMine(id);
+    for (uint32_t id : kept) {
+        if (NetItem* n = NetById(id)) LOG("105: your friend left the Hub; %s is yours and stays here", NN(*n));
+        MakeMine(id);
+    }
     if (ids.size() + loose.size()) LOG("your friend left: %d thing(s) they carried went with them, %d left in things of yours are yours now (109)", (int)ids.size(), (int)loose.size());
 }
 static void TakeOverLeftBehind(bool first, bool hub) {
@@ -5001,7 +5130,7 @@ static void TakeOverLeftBehind(bool first, bool hub) {
     if (hub && !TEST_SWITCH("HUBLEFT_OFF")) {
         std::vector<uint32_t> ids;
         for (auto& n : g_net)
-            if (Theirs(n) && n.kind == NK_WORLD) ids.push_back(n.id);
+            if (Theirs(n) && n.kind == NK_WORLD && (HostLetsStorage() || !HostKeeps(n))) ids.push_back(n.id);  // 105: the rest is made yours in a moment
         for (uint32_t id : ids) RemoveNet(id, true);
         if (!ids.empty()) LOG("your friend left the Hub: %d thing(s) of theirs left lying here went into the storage with them", (int)ids.size());
         return;
@@ -5014,6 +5143,7 @@ static void TakeOverLeftBehind(bool first, bool hub) {
         if (many >= 4) continue;  // a few a frame
         many++;
         MakeMine(n.id);
+        if (n.mine) SettleSoft(n.key, true);  // L1: a dead friend's things lie in a heap
     }
     if (total && first) LOG("your friend left this place: %d thing(s) of theirs lying here are yours to look after now", total);
 }

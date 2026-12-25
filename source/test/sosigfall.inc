@@ -58,6 +58,16 @@ static void FallTest(bool host, EnemyInfo* ei, Il2CppObject* b) {
         clean(true, 3); g_myHandPos[0] = {p0[0].x, p0[0].y - 0.38f, p0[0].z}; off(); ((FObj*)rb[2])->pos.x = p0[2].x + 0.2f; v = drive(0); const bool still = v.x < 0;
         clean(true, 3); g_swungAt[0] = NowSec(); off(); v = drive(0);
         say(still && v.x == fall.x && ei->bodyMine, 3157, "one that lies is yours while you swing at it, not while you stand beside it");
+        {   // 59: the host's hand is at it too, where it lies in the host's game
+            Pose hands[2] = {g_remote.left, g_remote.right}; g_remote.left = {p0[2].x + 0.1f, p0[2].y, p0[2].z, 0, 0, 0, 1}; g_remote.right = {0, -1e6f, 0, 0, 0, 0, 1};
+            clean(true, 3); ei->bothAt = ei->bothSince = 0; g_swungAt[0] = NowSec(); all({0, 0, 0}); ((FObj*)rb[2])->pos.x = p0[2].x + 0.2f; v = drive(0);
+            say(v.x < 0 && v.x > -1.5f && !ei->bodyMine && ei->bothSince > 0, 3333, "both of you at one fallen enemy: the host's leads, gently, yours doesn't lie on its own");
+            const bool quiet = !HandledTold(*ei, NowSec()); drive(1.2); say(quiet && !ei->bothSince && ei->bodyMineAt > 0, 3345, "...and it doesn't tell the host where to put it meanwhile: neither follows the other round and round");
+            clean(true, 3); ei->bothAt = 0; ei->mineLinks = 1 << 2; ei->gripMineAt = NowSec(); all({0, 0, 0}); ((FObj*)rb[2])->pos.x = p0[2].x + 0.2f; ((FObj*)rb[1])->pos.x = p0[1].x + 0.2f; v = drive(0); const Vec3 other = FLD(rb[1], 0x70, Vec3);
+            say(v.x == 0 && other.x < 0, 3334, "...except the part your own blade is in");
+            g_remote.left.py = -1e6f; clean(true, 3); ei->bothAt = ei->bothSince = 0; g_swungAt[0] = NowSec(); off(); v = drive(0);
+            say(v.x == fall.x && ei->bodyMine, 3335, "...and it's yours again when the host has left it"); say(HandledTold(*ei, NowSec()), 3346, "...and told again"); ei->bothSince = 0; g_remote.left = hands[0], g_remote.right = hands[1];
+        }
         clean(true, 0.4); g_swungAt[0] = NowSec(); off(); v = drive(0);
         say(v.x < 0, 3158, "...but the first second of a fall is whoever's felled it");
         clean(true, 3); g_myHandPos[0] = {0, -1e6f, 0}; ei->bodyMine = true; ei->bodyMineAt = NowSec() - 0.6; ((FObj*)rb[2])->pos.x = p0[2].x + 0.2f; drive(0);
@@ -78,4 +88,44 @@ static void FallTest(bool host, EnemyInfo* ei, Il2CppObject* b) {
     }
     for (int i = 0; i < 4; i++) { FLD(rb[i], 0x70, Vec3) = v0[i]; ((FObj*)rb[i])->pos = p0[i]; }
     FLD(b, OFF_BODY_STATE, int) = 0; g_myHandPos[0] = h0[0], g_myHandPos[1] = h0[1], g_myHeadPos = head0; g_swungAt[0] = sw[0], g_swungAt[1] = sw[1]; *ei = keep; (void)q0;
+}
+// 155: a Sosig is made on the ground, and one that hangs in the air here is put on it
+static float g_floorY = 0;
+static bool f_floor(Vec3 p, void* h, float within, int32_t, const MethodInfo*) { const Vec3 at = {p.x, g_floorY, p.z}; if (fabsf(p.y - g_floorY) > within) return false; memcpy(h, &at, 12); return true; }
+static void FloorTest(bool host, EnemyInfo* ei, Il2CppObject* b) {
+    EnemyInfo keep = *ei; Il2CppObject *nav = RefAt(RefAt(ei->sosig, S.offLocomotor), S.offNav), *core = (Il2CppObject*)FLD(b, OFF_BODY_CORE, FObj*); const Vec3 n0 = ((FObj*)nav)->pos, c0 = ((FObj*)core)->pos; char t[200];
+    auto say = [&](bool ok, int nr, const char* what) { snprintf(t, sizeof(t), "%d: %s: %s", nr, host ? "host" : "friend", what); Check(ok, strdup(t)); };
+    auto was = WKF; WKF.tried = true; WKF.sample = MI(f_floor); g_floorY = 0; const double now = NowSec();
+    ei->hostPos = {n0.x, 0.1f, n0.z}; ei->offMeshAt = 0; const Vec3 up = {n0.x, 3, n0.z}; ((FObj*)nav)->pos = up;
+    BackOnFloor(*ei, b, nav, up, false, now); BackOnFloor(*ei, b, nav, up, false, now + 1); const bool waits = ((FObj*)nav)->pos.y == 3; BackOnFloor(*ei, b, nav, up, false, now + 2.1);
+    say(waits && ((FObj*)nav)->pos.y == 0 && fabsf(((FObj*)core)->pos.y - (c0.y - 3)) < 0.01f, 3337, "one that hangs in the air here for 2 s, with nothing to walk on, is put on the ground where the host's is");
+    ((FObj*)nav)->pos = up; ei->offMeshAt = 0; BackOnFloor(*ei, b, nav, up, false, now); BackOnFloor(*ei, b, nav, up, true, now + 1); BackOnFloor(*ei, b, nav, up, false, now + 2.1);
+    say(((FObj*)nav)->pos.y == 3, 3338, "...not one that was off it for a moment");
+    g_floorY = -20; ei->offMeshAt = 0; BackOnFloor(*ei, b, nav, up, false, now); BackOnFloor(*ei, b, nav, up, false, now + 2.1);
+    say(((FObj*)nav)->pos.y == 3, 3339, "...nor to a floor far below");
+    ((FObj*)nav)->pos = n0; ((FObj*)core)->pos = c0; WKF = was; *ei = keep;
+}
+// 34: a guard of the host's that went looking and has an armed friend in front of it
+static bool g_guardWall = false;
+static bool f_guardCast(Vec3, float, Vec3, void*, float, int, int, const MethodInfo*) { return g_guardWall; }
+static void GuardTest(EnemyInfo* ei, Il2CppObject* b) {
+    EnemyInfo keep = *ei; FObj* br = (FObj*)RefAt(ei->sosig, S.offBrain); char* th = (char*)br + S.offThreat; char th0[0x1c]; memcpy(th0, th, 0x1c); const Pose head0 = g_remote.head; const GhostAI ai0 = g_aiOf[1];
+    auto sx = SX; auto gn = GN; auto cast = g_mSphereCast; const int st0 = FLD(b, OFF_BODY_STATE, int); const float mem0 = FLD(br, 0xa0, float); const bool sec0 = FLD(br, 0xa4, bool);
+    FObj *search = New("search"), *def = New("assess"); FLD(search, 0x20, Vec3) = {1, 0, 1}; FLD(def, 0x20, float) = 0.1f;
+    SX.search = true; SX.offDoes = 0xb0; SX.offWhere = 0x20; SX.Search = il2cpp_object_get_class((Il2CppObject*)search); GN = {true, true, 0xb8, 0x20}; g_mSphereCast = MI(f_guardCast);
+    FObj *d0 = FLD(br, 0xb0, FObj*), *a0 = FLD(br, 0xb8, FObj*); FLD(br, 0xb8, FObj*) = def; FLD(br, 0xa4, bool) = true; FLD(br, 0xa0, float) = 10; FLD(b, OFF_BODY_STATE, int) = 0;
+    Pose eyes = {}, feet = ReadPose(EnemyFeet(ei->sosig, nullptr)); PartAt(b, 3, &eyes); const float yaw = YawOf(feet) / 57.29578f;
+    auto run = [&](float ahead, bool wall, bool looks, int arms, double secs) {
+        memset(th, 0, 0x1c); g_distrusts = 0; ei->noticeSince = ei->noticeAt = 0; ei->noticeWho = ei->noticeDid = 0; g_guardWall = wall; FLD(br, 0xb0, FObj*) = looks ? search : nullptr;
+        g_aiOf[1].alive = true; g_aiOf[1].entity = 0x77; g_aiOf[1].arms = arms; g_remote.head.px = eyes.px + ahead * sinf(yaw); g_remote.head.py = eyes.py; g_remote.head.pz = eyes.pz + ahead * cosf(yaw);
+        const double t0 = NowSec(); for (double s = 0; s < secs; s += 0.25) GuardNotices(*ei, t0 + s);
+        uint64_t who; memcpy(&who, th, 8); return who;
+    };
+    uint64_t who = run(8, false, true, 1, 1.2);
+    Check(g_distrusts == 0x77 && !who, "3340: host: a guard that went looking has your armed friend in front of it: it distrusts them");
+    who = run(8, false, true, 1, 2.6); Check(who == 0x77 && FLD(th, 0x18, bool), "3341: ...and is after them a second later, if its own eyes didn't do it");
+    who = run(8, true, true, 1, 2.6); Check(!who && !g_distrusts, "3342: ...not through a wall");
+    who = run(-8, false, true, 1, 2.6); Check(!who && !g_distrusts, "3343: ...not behind its back");
+    who = run(8, false, false, 1, 2.6); const bool calm = !who && !g_distrusts; who = run(8, false, true, 0, 2.6); Check(calm && !who && !g_distrusts, "3344: ...not one that isn't looking for anybody, nor when your friend has no weapon in their hands");
+    memcpy(th, th0, 0x1c); FLD(br, 0xb0, FObj*) = d0; FLD(br, 0xb8, FObj*) = a0; FLD(br, 0xa4, bool) = sec0; FLD(br, 0xa0, float) = mem0; FLD(b, OFF_BODY_STATE, int) = st0; g_remote.head = head0; g_aiOf[1] = ai0; SX = sx; GN = gn; g_mSphereCast = cast; *ei = keep;
 }

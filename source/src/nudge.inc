@@ -172,12 +172,21 @@ static bool NoWall(NetItem& n, double now) {
     }
     return false;
 }
+// What your friend has on their belt, rig, back or in a pocket is a copy that's held still and moved along with their body
+static bool RigPassOn() { static const bool off = TEST_SWITCH("RIGPASS_OFF"); return !off; }
+static bool OnTheirBody(const NetItem& n) {
+    if (n.mine || n.lookalike || !UAlive(n.key) || KeyVrb(n.key) != n.key) return false;
+    const NetItem* p = &n;
+    for (int i = 0; i < 4 && p && !p->mine && p->kind == NK_ITEM; i++) p = NetById(p->parent);
+    return p && !p->mine && p->kind == NK_BODY;
+}
 #include "magmeet.inc"  // 5: the friend's magazines are solid
 static void NudgeKids() {
-    bool held = false;
-    for (auto& n : g_net) held |= !n.mine && (n.kind == NK_LEFT || n.kind == NK_RIGHT) && HeldIsFree(n);  // 120: heldforce.inc
+    bool held = false, worn = false;
+    for (auto& n : g_net) held |= !n.mine && (n.kind == NK_LEFT || n.kind == NK_RIGHT) && HeldIsFree(n), worn |= !n.mine && n.kind == NK_BODY;  // 120: heldforce.inc
+    worn = worn && RigPassOn();
     const bool walls = !NoWallsOn(), near = !walls && (UAlive(g_held[0].vrb) || UAlive(g_held[1].vrb));
-    if (!g_nudged && !g_passing && !held && !near && g_magMeet.empty()) return;
+    if (!g_nudged && !g_passing && !held && !near && !worn && g_magMeet.empty()) return;
     const double now = NowSec();
     g_passing = false;
     for (auto& n : g_net) {
@@ -194,6 +203,11 @@ static void NudgeKids() {
         }
         if (!in && near) in = NoWall(n, now);
         if (in && MagMeets(n, now)) in = false;
+        if (worn && OnTheirBody(n)) {
+            static int logs = 0;
+            if (!in && !n.passBy && LogMore(logs, 40)) NLOG("133: your friend's %s is on their body: it hits nothing here until it's in a hand or down again", NN(n));
+            in = true;
+        }
         if (in != n.passBy) PassBy(n, in);
         g_passing |= in;
     }

@@ -231,7 +231,9 @@ static void GuestFrame(double now) {
         const bool banned = g_guest.out == GS_BANNED, full = g_guest.out == GS_FULL;
         g_guest.out = GS_IN;
         g_byeHeard = 0;
+        g_iLeave = true;  // 143: they didn't leave, you did
         EachFriend([] { ForgetFriend(); });
+        g_iLeave = false;
         for (auto& r : g_link.rows) NetWipeRow(r);
         M_.byeAt = now;
         MeetForgetRoom();

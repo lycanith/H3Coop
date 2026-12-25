@@ -559,3 +559,29 @@ static void HandBodyShow(Pose* shown, float dt) {  // UpdateGhost: the drawn han
         if (b.glue > 0) s = Lerp(s, PoseMul(s, b.last), b.glue);
     }
 }
+
+// L1, "dropped items from players on death can fling around"
+struct Settling { GcHandle rb; double till; bool still; };
+static std::vector<Settling> g_settling;
+static void SettleSoft(Il2CppObject* key, bool still) {
+    static const bool off = TEST_SWITCH("FALLSOFT_OFF");
+    Il2CppObject* rb = !off && HB.mSoft && MethodPtr(HB.mSoft) && UAlive(key) ? VrbBody(key) : nullptr;
+    if (!UAlive(rb) || g_settling.size() >= 200) return;
+    for (auto& s : g_settling)
+        if (il2cpp_gchandle_get_target(s.rb) == rb) { s.till = NowSec() + 3; return; }
+    RbSetFloat(HB.mSoft, rb, 0.3f);
+    if (still) RbSetVec(H.mRbLinVel, rb, {0, 0, 0}), RbSetVec(H.mRbAngVel, rb, {0, 0, 0});
+    g_settling.push_back({il2cpp_gchandle_new(rb, false), NowSec() + 3, still});
+}
+static void SettleFrame(double now) {
+    for (size_t i = g_settling.size(); i-- > 0;) {
+        Settling& s = g_settling[i];
+        Il2CppObject* rb = il2cpp_gchandle_get_target(s.rb);
+        if (UAlive(rb) && s.still) RbSetVec(H.mRbLinVel, rb, {0, 0, 0}), RbSetVec(H.mRbAngVel, rb, {0, 0, 0});  // what the pocket gave it as it let go
+        s.still = false;
+        if (UAlive(rb) && now < s.till) continue;
+        if (UAlive(rb)) RbSetFloat(HB.mSoft, rb, 10.f);
+        il2cpp_gchandle_free(s.rb);
+        g_settling.erase(g_settling.begin() + (long)i);
+    }
+}

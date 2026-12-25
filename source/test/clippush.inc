@@ -41,7 +41,7 @@ static void ClipPushTest(const std::function<void(bool, const char*)>& check) {
     auto left = [&]() { return cnt(FLD(cT, C_HOLDER, FObj*)); }; auto in = [&]() { return cnt(FLD(theirMag, O_MAG_HOLDER, FObj*)); }; auto seen = [&]() { return cnt(FLD(cC, C_HOLDER, FObj*)); };
     auto setup = [&](int rounds, int inMag) {
         if (PartnerHolding(1)) PartnerLetGo(1);
-        g_net.clear(); g_net.reserve(8); g_clipFeeds.clear(); g_partnerReqs.clear(); M.out.clear(); blocked = false; removed = grabs = 0; slow = false; waits.clear(); FLD(slide, P_ON, bool) = false; FLD(sockT, P_HAND, FObj*) = nullptr; FLD(sockT, P_POS, float) = 0.8f;
+        g_net.clear(); g_net.reserve(8); g_clipFeeds.clear(); g_clipAhead.id = 0; g_partnerReqs.clear(); M.out.clear(); blocked = false; removed = grabs = 0; slow = false; waits.clear(); FLD(slide, P_ON, bool) = false; FLD(sockT, P_HAND, FObj*) = nullptr; FLD(sockT, P_POS, float) = 0.8f;
         FLD(cC, C_HOLDER, FObj*) = holder(rounds); FLD(cT, C_HOLDER, FObj*) = holder(rounds); FLD(theirMag, O_MAG_HOLDER, FObj*) = holder(inMag); FLD(cT, C_IN, FObj*) = sockT;
         auto add = [&](uint32_t id, FObj* st, bool mine, uint8_t kind, uint32_t parent) { g_net.emplace_back(); NetItem& n = g_net.back(); n.id = id; n.epoch = 3; n.key = (Il2CppObject*)VrbOf(st); n.mine = mine; n.kind = kind; n.parent = parent; };
         add(1211, rifleC, false, NK_RIGHT, 0); add(1212, clipC, false, NK_ITEM, 1211); add(1213, rifle, true, NK_WORLD, 0); add(1214, clip, true, NK_WORLD, 0); g_net[2].heldLocal = true;
@@ -88,16 +88,21 @@ static void ClipPushTest(const std::function<void(bool, const char*)>& check) {
     at(1.21f); frame(true); frame(true); check(asked == 4 && removed == 1 && !UAlive(FLD(cT, C_IN, Il2CppObject*)), "...pulled up: the empty clip comes out of their rifle (120)");
     if (NetItem* c = NetById(1212)) c->kind = NK_WORLD; frame(true); check(asked == 4 && on && !PartnerHolding(1), "...and your hand is free again (120)");
     check(grabs == 1 && g_net[1].mine && !g_net[0].mine, "...into your hand, and it's yours; the rifle stays theirs (120)");
-    setup(3, 0); on = take(); asked = 0; slow = true; at(1.21f); frame(true); frame(true); bool waited = PartnerHolding(1) && asked == 1; grip = false; frame(true); slow = false; frame(true);
+    setup(3, 0); on = take(); asked = 0; at(1.21f); frame(true); frame(true); check(on && !asked && !removed && PartnerHolding(1), "3244: 6 cm up with rounds left in it: the clip stays in, that's only the way up for the next push (116)");
+    setup(3, 0); on = take(); asked = 0; slow = true; at(1.25f); frame(true); frame(true); bool waited = PartnerHolding(1) && asked == 1; grip = false; frame(true); slow = false; frame(true);
     check(on && removed == 1 && waited && !grabs && !g_net[1].mine && ClipHandOn(), "...your hand let go before their answer: it falls, theirs (120)");
     // ==== it can't be done ====
     setup(5, 3); on = take(); asked = no = 0; at(1.05f); for (int i = 0; i < 6; i++) frame(true);
     check(on && asked == 1 && left() == 3 && in() == 5 && g_clipFeeds.empty(), "no more than there's room for: the rest stays in the clip (120)");
-    at(1.02f); frame(true); check(no == 1 && left() == 3 && in() == 5, "...it's full: no (120)");
+    g_clipAhead.at -= 2; frame(true); check(seen() == 3, "3254: ...and what didn't go in is seen in it again"); at(1.02f); frame(true); check(no == 1 && left() == 3 && in() == 5, "...it's full: no (120)");
     setup(5, 0); on = take(); asked = no = 0; blocked = true; at(1.12f); frame(true); check(on && asked == 1 && no == 1 && left() == 5 && in() == 0, "the bolt is in the way: no, nothing moves (120)");
     setup(5, 0); on = take(); asked = no = 0; FLD(sockT, P_HAND, FObj*) = New(&kObj); at(1.12f); frame(true); check(on && no == 1 && left() == 5, "their own hand is on the clip: theirs counts (120)");
     setup(5, 0); on = take(); asked = no = 0; at(1.05f); frame(false); FLD(sockT, P_HAND, FObj*) = New(&kObj); frame(true); frame(true); check(on && left() == 4 && in() == 1 && g_clipFeeds.empty(), "...also in the middle of your push: the rest is dropped (120)");
     setup(2, 0); on = take(); asked = no = 0; at(1.05f); frame(false); { FObj* h = FLD(cT, C_HOLDER, FObj*); FLD(h, O_HOLDER_ROUNDS, char*) = MkList({}); } frame(true); frame(true); check(on && left() == 0 && in() == 1 && g_clipFeeds.empty(), "...they pushed the last one themselves: never below nothing (120)");
+    // ==== CLIPAHEAD_OFF: what's pushed in is gone here at once ====
+    setup(5, 0); on = take(); asked = no = 0; slow = true; at(1.125f); frame(true); const int atOnce = seen(); at(1.105f); frame(true); const int two = seen(); slow = false; frame(true); frame(true); frame(true);
+    printf("  (pushed in, before a word of theirs: %d then %d of 5 seen; after: %d seen, %d left)\n", atOnce, two, seen(), left()); check(atOnce == 4 && two == 3 && seen() == 3 && left() == 3 && !g_clipAhead.id, "3243: a round your thumb pushes in is gone from the clip at once, and counted once");
+    setup(5, 0); on = take(); asked = no = 0; blocked = true; at(1.125f); frame(true); frame(true); check(on && no == 1 && seen() == 5 && !g_clipAhead.id, "3246: ...their game says no: it's back in the clip"); blocked = false;
     // ==== the hand that brought it ====
     setup(5, 0); at(1.15f); grip = true; frame(true); on = PartnerHolding(1); g_held[1].vrb = g_net[1].key; ClipGiven(g_net[1]); g_held[1].vrb = nullptr; g_net[1].kind = NK_WORLD; frame(true); bool early = PartnerHolding(1); g_net[1].kind = NK_ITEM; frame(true);
     bool then = PartnerHolding(1); frame(true); asked = 0; at(1.12f); frame(true); check(!on && !early && then && asked == 1 && left() == 4, "the hand that brought the clip pushes on without opening (120)");

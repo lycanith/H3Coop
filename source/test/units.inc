@@ -32,7 +32,7 @@ static int Units(bool host) {
         const int was = n;
         part("sights", [&] { SightsTest(check); }); part("capsules", [&] { CapsulesTest(check); MenuTextTest(check); });
         part("lids", [&] { LidsTest(check); }); part("acts", [&] { SosigActsTest(check); }); part("world48", [&] { World48Test(check); }); part("fuzz", [&] { FuzzTest(check); });
-        part("pwounds", [&] { PlayerWoundsTest(check); }); part("world49", [&] { World49Test(check); }); part("world50", [&] { World50Test(check); }); part("morelevel", [&] { MoreLevelTest(check); }); part("pvp", [&] { PvpTest(check); }); part("fair", [&] { FairPlayTest(check); });
+        part("pwounds", [&] { PlayerWoundsTest(check); }); part("world49", [&] { World49Test(check); }); part("world50", [&] { World50Test(check); }); part("morelevel", [&] { MoreLevelTest(check); }); part("level57", [&] { Level57Test(check); }); part("pvp", [&] { PvpTest(check); }); part("fair", [&] { FairPlayTest(check); });
         part("arms", [&] { NA.offInStorage = 0x70, SosigGunsTest(check); });
         if (n > was) done();
     }
@@ -437,6 +437,7 @@ static int Units(bool host) {
     PlayerWoundsTest(check);
     World49Test(check);
     World50Test(check);
+    Level57Test(check);  // a vent's bars
     PvpTest(check);
     FairPlayTest(check);  // a guest that floods
     SosigActsTest(check);
@@ -536,6 +537,15 @@ static int Units(bool host) {
         g_ch.views.push_back({g_netLevel, cm.pos, ChipView{true, 1, "x"}, t}); FObj* ub = FLD(g_chApp, 0x28, FObj*); FLD(ub, 0x28, bool) = true;
         ChipPanelFrame(cm, vendo, t, true, false); bool lit = FLD(ub, 0x28, bool); ChipPanelFrame(cm, vendo, t + 0.3, true, false);
         check(lit && !FLD(ub, 0x28, bool), "the friend presses upload: the button shows it before it goes dim (93)");
+        {   // 134: the host keeps the Hub's machine to themselves: the guest's hand gets no chip out or in, and the host isn't told of a lock
+            auto hubWas = R.Hub; auto inWas = g_inHub; auto setWas = g_hostSet; auto sessWas = M.inSession; const auto modeWas = g_cfg.mode;
+            R.Hub = (Il2CppClass*)&kObj; g_inHub.of = g_runScene, g_inHub.is = true; g_cfg.mode = Config::JOIN; M.inSession = 5; g_hostSet.from = 5, g_hostSet.theirs = false;
+            ChipMachine own; own.pos = cm.pos; bool all = true, open = true;
+            ShutChips(own, vendo); for (auto* s : g_chSock) all &= SockLocked((Il2CppObject*)s); const bool quiet = !AnyLocked(own, vendo);
+            g_hostSet.theirs = true; ShutChips(own, vendo); for (auto* s : g_chSock) open &= !SockLocked((Il2CppObject*)s);
+            check(all && quiet && open, "3321: the host keeps the Hub's vendo to themselves: its chips can't be pulled by the guest, nobody is told of a lock, and allowed again they can (134)");
+            R.Hub = hubWas; g_inHub = inWas; g_hostSet = setWas; M.inSession = sessWas; g_cfg.mode = modeWas;
+        }
         g_net.clear(); g_vendos.clear(); ForgetChips(); g_ch.said.clear();
     }
     {   // ---- 120: the friend's thing lies there and you push it (nudge.inc)
@@ -714,6 +724,19 @@ static int Units(bool host) {
                 g_shareOut[0] = g_shareOutWas[0] = ShareOut(); a.heldLocal = false; g_shareIn[0].heard -= 1; /* the frames here take no time, the clock it was heard by does */ frames(60, 0); const float rest = tip(mineS).y; a.heldLocal = true; float most = 0; for (int q = 0; q < 30; q++) frames(1, 0), most = fmaxf(most, fabsf(tip(mineS).y - 1));
                 printf("  (their pull %.3f, on %.1f; not held: %.3f off; held again: %.3f off at most)\n", up - 1, on, rest - 1, most); check(up > 1.17f && on == 1 && fabsf(rest - 1) < 0.01f && most < 0.003f, "2312: what you held with your friend's pull on it, taken up again later: it isn't pulled to where they wanted it back then (G4)"); g_shareIn[0] = ShareIn(); frames(30, 0);
             }
+            {   // 3247 to 3249: your open hand presses on the front of theirs from below; it can't pull (PALMPUSH_OFF: PushTake isn't called)
+                static Vec3 palmAt; palmAt = {had.px, 1, had.pz + 0.5f}; auto wantWas = TCH.mWant; const size_t colWas = NU.offHandCol; NU.offHandCol = 0x90; FLD(g_hand[0], 0x90, FObj*) = New(&kObj);
+                TCH.mWant = MI(+[](Il2CppObject*, const MethodInfo*) { return palmAt; }); g_handT[1]->pos.x = had.px; frames(60, 0); lag = 10;
+                PushTake(0, b, HrAt(HeldSeat(b), front), palmAt, {0, 1, 0}); frames(20, 0); palmAt.y += 0.1f; frames(4, 0); const float soon = tip(theirsS).y; frames(60, 0); const float here = tip(theirsS).y, there = tip(mineS).y;
+                float shake = 0, last = here; for (int q = 0; q < 60; q++) frames(1, 0), shake = fmaxf(shake, fabsf(tip(theirsS).y - last)), last = tip(theirsS).y;
+                float low = 9, high = 0; for (int q = 0; q < 200; q++) { palmAt.x = theirsS->go->pos.x; frames(1, 0.9f * cosf(q * 0.05f)); if (q > 60) low = fminf(low, tip(mineS).y), high = fmaxf(high, tip(mineS).y); }
+                palmAt.y -= 0.25f; frames(60, 0); const float back = tip(mineS).y, back2 = tip(theirsS).y;
+                printf("  (pressed 10 cm in: %.3f soon, %.3f here, %.3f in theirs, shaking %.4f; moved about %.3f to %.3f; the hand 15 cm below: %.3f, %.3f)\n", soon - 1, here - 1, there - 1, shake, low - 1, high - 1, back - 1, back2 - 1);
+                check(soon > 1.03f && here > 1.08f && here < 1.12f && fabsf(here - there) < 0.01f && shake < 0.001f, "3247: your open hand presses on what they hold: it gives way at once here, and as far in their game, without shaking");
+                check(low > 1.06f && high < 1.14f, "3248: ...also while they move about, at 220 ms ping");
+                check(fabsf(back - 1) < 0.01f && fabsf(back2 - 1) < 0.01f, "3249: ...taken away again: it's back in their hand, a press never pulls");
+                PushEnd(0, "test"); frames(60, 0); while (!way.empty()) { way.front().second(); way.pop_front(); } lag = 0; frames(40, 0); check(g_shareOut[0].on <= 0 && g_shareIn[0].on <= 0 && !g_shareOut[0].closed && !g_shareIn[0].closed, "3250: ...and nothing is left of it"); TCH.mWant = wantWas; NU.offHandCol = colWas; g_shareIn[0] = ShareIn(); g_shareOut[0] = ShareOut();
+            }
             g_handT[0]->pos = {90, 1, 0};
         }
         deaf = true; for (auto& k : g_heldIn) k.heard -= 1; frames(1, 0); check(theirsB->kin && fabsf(mass[1] - 1) < 0.001f && grav && inter == 0 && blade->active, "1626: nothing heard of it any more: held still as before, everything put back (120)");
@@ -754,6 +777,14 @@ static int Units(bool host) {
             check(inHand && !as && thr1(), "2117: ...so do the rounds in their hand, held still here (0.48)");
             {   Il2CppObject* was = NA.magazineType; const bool clear = std::find(through.begin(), through.end(), theirsB) == through.end(); const Vec3 p0 = theirsS->go->pos; NA.magazineType = (Il2CppObject*)&kReachT; b.cur = GoPose((Il2CppObject*)mineS->go); b.cur.px += 0.2f; const bool near1 = HeldIsFree(b) && NoWall(b, NowSec());
                 b.cur.px += 0.4f; const bool off1 = NoWall(b, NowSec()); NA.magazineType = was; b.cur = GoPose((Il2CppObject*)mineS->go); check(clear && near1 && !off1 && !NoWall(b, NowSec()), "2121: a magazine in their hand, close to the gun in yours, goes through it; a sword doesn't (0.48)"); (void)p0; }
+            {   // 133: on their belt or rig: nothing you hold meets it, nor what sits in it
+                auto thrB = [&] { return std::find(through.begin(), through.end(), theirsB) != through.end(); };
+                const auto kb = b.kind; const Pose bc = b.cur, bt = b.target, bl = b.rel;
+                const Pose on = PoseRel(BodyFrame(g_smooth[0]), {my.x + 3, my.y, my.z, 0, 0, 0, 1});  // not near your hands: that's not what lets it through
+                b.kind = b.curKind = NK_BODY, b.target = b.rel = on; r.kind = r.curKind = NK_ITEM, r.parent = r.curParent = 1602, r.target = r.rel = {0, 0.02f, 0, 0, 0, 0, 1}; frames(2, 0); const bool worn = thrB() && thr1();
+                r.kind = r.curKind = NK_WORLD, r.parent = r.curParent = 0, r.nudgeStill = NowSec() - 1, r.madeAt = NowSec() - 5, r.unplaced = 0, r.target = r.rel = r.cur = {my.x + 3, my.y, my.z, 0, 0, 0, 1}; b.kind = b.curKind = kb, b.cur = bc, b.target = bt, b.rel = bl; frames(2, 0);
+                check(worn && !thrB() && !thr1(), "3324: what your friend has on their belt or rig hits nothing you hold, nor does what sits in it; in a hand or down again it does (133)");
+            }
             // it slides along: told 30 times a second
             for (int old = 0; old < 2; old++) {
                 if (old) setenv("LOOSEEVEN_OFF", "1", 1);

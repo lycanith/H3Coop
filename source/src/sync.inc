@@ -623,6 +623,7 @@ struct GhostAI {
     bool alive = false;
     uint64_t manager = 0;            // its EntityManager...
     double armedAt = 0;              // ...and when its weapons were last told
+    int arms = 0;                    // what it holds for them: 1 a gun, 2 a blade
 };
 static PerFriend<GhostAI> g_aiOf;
 #define g_ai g_aiOf[g_who]
@@ -748,6 +749,7 @@ struct EnemyInfo {
     bool hitNew;                 // ...a hit of yours is in it that nobody has heard of
     double lastTeleport;
     bool deadSent;
+    bool despawns;               // 124: dead and about to take itself away (its body said so when last looked at)
     float sharedDmg;             // all shared damage so far (ours + friend's), for a rejoining friend
     uint64_t exploded, severed;  // link index bit masks (shared)
     bool based;                  // lastMustard is set
@@ -774,6 +776,7 @@ struct EnemyInfo {
     bool downHere, fellHeard, fellLogged;
     double bentSince;            // 112: a new one stands bent since then; said so
     bool bentSaid;
+    double outUntil;  // 155: a copy your own dispenser presses out, as long as that takes
     double apartSince, mendAt, apartLogAt;  // 98: parts that belong together are far apart since; put together again then
     uint8_t clothesLooks;        // 75: how often its clothes were looked at (WholeClothes)
     bool diedHere;               // seen dead before it was paired
@@ -825,6 +828,9 @@ struct EnemyInfo {
     double layAt, fellMineAt;      // 155: it lies (or is dead) since; your hit felled it then
     double leftAt;                 // ...joiner: it's the host's to lead again since; how far off it lay, and where (for the log)
     float leftGap;
+    double offMeshAt;            // 155, joiner: it has nothing to walk on here since
+    double bothAt, bothSince;    // 59, joiner: the host is at this fallen one too, last seen; since when both are...
+    float bothGap, bothMost;     // ...and how far it lay from the host's then, and at most
     Vec3 leftPos;
     double handledSince;           // ...since; how far its parts were from theirs (for the log)
     float handledSum, handledWorst;
@@ -857,6 +863,15 @@ struct EnemyInfo {
     // 123, joiner (sosigs.inc): a standing one is held as the host's is, in every physics step
     uintptr_t bodyIs;            // its body as last seen (only compared, never used)
     Stand stand;                 // where its core is told to be
+    StandOwn own;                // 29: while it walks or stumbles its own game's sway, near there
+    Pose ownWants, ownTold;      // ...where that game wanted the core, and what we wrote over it
+    double ownLogAt;
+    double noticeAt, noticeSince, noticeSaid;  // 34, host: looked last whether it has an armed friend in front of it; it has since; said so
+    int8_t noticeWho;            // ...which friend; and what was done about it: 1 its distrust raised, 2 set on them
+    uint8_t noticeDid;
+    Vec3 ownWas;                 // ...how much it swayed, for the log
+    float ownSum;
+    int ownN;
     double standAt;              // DriveBody last said so, and how quickly the core and how much the rest comes along
     float standQuick, standHelp;
     Vec3 calmAt[2][2];           // its feet and head in the last two steps (how much it shakes, for the log)
@@ -1483,7 +1498,7 @@ static bool ReadBody(Il2CppObject* body, uint32_t id, BodyEntry* out) {
     return out->have != 0;
 }
 static void OnBodyPacket(const char* buf, size_t n) {
-    if (!g_cfg.syncEnemies || n < offsetof(BodyPacket, e) || !FromLead()) return;
+    if (!g_cfg.syncEnemies || n < offsetof(BodyPacket, e) || !FromLead() || LeadGone()) return;
     BodyPacket p;
     memcpy(&p, buf, n < sizeof(p) ? n : sizeof(p));
     if (p.levelKey != g_enemyLevelKey || p.count > kBodyMax || offsetof(BodyPacket, e) + p.count * sizeof(BodyEntry) > n) return;
@@ -1574,6 +1589,33 @@ static double g_swungAt[2] = {-1e9, -1e9};  // each hand of yours last went fast
 static float Dist2(const Vec3& a, const Vec3& b);  // shareditems.inc
 static bool PartPos(Il2CppObject* body, uint32_t i, Vec3* at);
 static float LiesOff(const EnemyInfo& e, Il2CppObject* body);  // sosigs.inc: its part furthest from the host's
+// One leads at a time
+static bool LeadAtIt(EnemyInfo& e, double now) {
+    static const bool off = TEST_SWITCH("BOTHLEAD_OFF");
+    if (off || Leads()) return false;
+    const int lead = LeadSlot();
+    if (lead <= 0) return false;
+    bool at = false;
+    for (int i = 0; i < kBodyLinks && now - e.gripAt < 0.25; i++) at |= (e.gripLinks >> i & 1) && (!e.gripBy[i] || e.gripBy[i] == lead);
+    Who w(lead);
+    for (int i = 0; i < kBodyLinks && !at; i++) {  // their hands beside it as it lies in their game: ours may be somewhere else by now
+        const Pose& p = e.bodyPose[i];
+        if (e.bodyHave >> i & 1) for (const Pose* h : {&g_remote.left, &g_remote.right}) at |= Dist2({p.px, p.py, p.pz}, {h->px, h->py, h->pz}) < 0.35f * 0.35f;
+    }
+    if (at) e.bothAt = now;
+    return now - e.bothAt < 0.5;
+}
+static void BothNote(EnemyInfo& e, Il2CppObject* body, bool both, double now) {
+    static int logs = 0;
+    if (both) {
+        const float gap = LiesOff(e, body);
+        if (!e.bothSince) e.bothSince = now, e.bothGap = e.bothMost = gap;
+        e.bothMost = fmaxf(e.bothMost, gap);
+    } else if (e.bothSince && now - e.bothAt > 0.5) {
+        if (now - e.bothSince > 1.0 && LogMore(logs, 20)) LOG("59: you and the host were both at a fallen enemy (%08x) for %.1f s, the host's led: %.2f m from the host's at first, %.2f at most, %.2f now", e.netId, now - e.bothSince, e.bothGap, e.bothMost, LiesOff(e, body));
+        e.bothSince = 0;
+    }
+}
 static void LeftNote(EnemyInfo& e, Il2CppObject* body, double now);
 static void DriveBody(EnemyInfo& e, Il2CppObject* body, double now, bool standing = false) {
     e.standAt = 0;
@@ -1633,7 +1675,7 @@ static void DriveBody(EnemyInfo& e, Il2CppObject* body, double now, bool standin
         if (rate < 1e8f) ease = 1 - expf(-dt * rate);
     }
     // a pull that gives way slowly must also be a weaker one, or it swings past the place and back
-    const float gain = fminf(8.f, rate * 0.5f);
+    float gain = fminf(8.f, rate * 0.5f);
     // your hand at a fallen one: not pulled meanwhile, it's yours to punch or grab; the push or the hold goes to the host's game
     static const bool latch = TEST_SWITCH("BODYTOUCH_OFF");
     bool near = felled;
@@ -1651,11 +1693,14 @@ static void DriveBody(EnemyInfo& e, Il2CppObject* body, double now, bool standin
     }
     // BLADEEVEN_OFF
     near |= !standing && BladeEven() && e.mineLinks && now - e.gripMineAt < 0.25;
+    const bool both = !standing && !latch && (near || now - e.bodyMineAt < 0.5) && now - e.pushSent > 0.15 && LeadAtIt(e, now);
+    if (!standing) BothNote(e, body, both, now);
+    if (both) rate = 6.f, gain = 3.f, ease = 1 - expf(-dt * rate);
     if (latch) e.bodyMine |= near;
     else {
         if (near) e.bodyMineAt = now;
         const bool was = e.bodyMine;
-        e.bodyMine = !standing && now - e.bodyMineAt < 0.5;
+        e.bodyMine = !standing && !both && now - e.bodyMineAt < 0.5;
         if (was && !e.bodyMine && !standing) {
             Vec3 at;
             e.leftAt = PartPos(body, 0, &at) ? now : 0, e.leftGap = LiesOff(e, body), e.leftPos = at;
@@ -1853,7 +1898,7 @@ static void SendEnemyPositions() {
 }
 
 static void OnPosPacket(const char* buf, size_t n) {
-    if (!g_cfg.syncEnemies || n < offsetof(PosPacket, e) || !FromLead()) return;
+    if (!g_cfg.syncEnemies || n < offsetof(PosPacket, e) || !FromLead() || LeadGone()) return;  // 37: their game's last seconds here
     PosPacket p;
     memcpy(&p, buf, n < sizeof(p) ? n : sizeof(p));
     if (p.levelKey != g_enemyLevelKey || p.count > 48 || offsetof(PosPacket, e) + p.count * sizeof(PosEntry) > n) return;
@@ -2161,6 +2206,7 @@ static void FollowHandled(EnemyInfo& e, double now) {
         else w.px += v.x * ahead, w.py += v.y * ahead, w.pz += v.z * ahead, PullLink(e, BodyLink(body, i), w, false, v);
     }
 }
+static bool HandledTold(const EnemyInfo& e, double now) { return !(e.bothSince && now - e.bothAt < 0.5) && (e.bodyMine || now - e.bodyMineAt < 0.5); }
 static void SendHandled(double now) {
     if (HandledOff() || Leads()) return;
     GripPacket p = {};
@@ -2168,7 +2214,7 @@ static void SendHandled(double now) {
     p.levelKey = g_enemyLevelKey;
     int told = 0;
     for (auto& e : g_enemies) {
-        if (!e.netId || !Alive(e.sosig) || !(e.bodyMine || now - e.bodyMineAt < 0.5)) continue;
+        if (!e.netId || !Alive(e.sosig) || !HandledTold(e, now)) continue;
         Il2CppObject* body = SosigBodyOf(e.sosig);
         if (!Alive(body) || !BodyLies(body)) continue;
         if (++told > 6 && !YourFallOff()) break;  // a grenade among many
@@ -2378,13 +2424,46 @@ static void HostStumble(Il2CppObject* loco);
 static void SameTarget(EnemyInfo& e, double now);
 static bool OldThreat();
 static bool OwnFacing(EnemyInfo& e, Vec3 mine, double now, Vec3* dir);
+// 155: the ground a Sosig can walk on, at most `within` metres from there: the engine's own map of it
+static struct { bool tried; const MethodInfo* sample; } WKF;
+static bool WalkFloor(Vec3 p, float within, Vec3* at) {
+    static const bool off = TEST_SWITCH("NAVFLOOR_OFF");
+    if (!WKF.tried) {
+        WKF.tried = true;
+        Il2CppClass* k = FindClass("UnityEngine.AI", "NavMesh");
+        WKF.sample = k ? FindMethod(k, "SamplePosition", 4) : nullptr;
+        LOG("155: the ground enemies walk on: %s", WKF.sample ? "available" : "missing");
+    }
+    if (off || !WKF.sample) return false;
+    struct { Vec3 at, normal; float dist; int32_t mask, hit; } h = {};  // NavMeshHit
+    if (!((bool (*)(Vec3, void*, float, int32_t, const MethodInfo*))MethodPtr(WKF.sample))(p, &h, within, -1, WKF.sample) || !SaneF(h.at.x) || !SaneF(h.at.y) || !SaneF(h.at.z)) return false;
+    *at = h.at;
+    return true;
+}
+// Off that map for 2 s while the host's walks: put on it, where the host's is
+static void BackOnFloor(EnemyInfo& e, Il2CppObject* body, Il2CppObject* nav, Vec3 mine, bool on, double now) {
+    if (on || !S.mTeleport) {
+        e.offMeshAt = 0;
+        return;
+    }
+    if (!e.offMeshAt) e.offMeshAt = now;
+    if (now - e.offMeshAt < 2.0) return;
+    e.offMeshAt = now;
+    Vec3 to;
+    const bool found = WalkFloor(e.hostPos, 2.5f, &to);
+    static int logs = 0;
+    if (LogMore(logs, 20)) LOG("155: an enemy (%08x) had nothing to walk on here for 2 s, %.1f m above where the host's walks: %s", e.netId, mine.y - e.hostPos.y, found ? "put on the ground there" : "no ground near the host's place either");
+    if (!found) return;
+    ((void (*)(Il2CppObject*, Vec3, Vec3, const MethodInfo*))MethodPtr(S.mTeleport))(body, mine, to, S.mTeleport);
+    ((bool (*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(S.mWarp))(nav, to, S.mWarp);
+}
 static void DriveEnemies() {
     if (!PeerLive() || Leads()) return;
     double now = NowSec();
     for (auto& e : g_enemies) {
         if (!e.netId || !Alive(e.sosig)) continue;
         Il2CppObject* body = SosigBodyOf(e.sosig);
-        if (!Alive(body)) continue;
+        if (!Alive(body) || now < e.outUntil) continue;
         if (BodyDead(body) || BodyState(body) == 1) DriveBody(e, body, now);
         else e.bodyMine = false, DriveBody(e, body, now, true);
         if (now - e.hostAt > 1.0 || BodyDead(body)) continue;
@@ -2435,7 +2514,10 @@ static void DriveEnemies() {
         Il2CppObject* loco = RefAt(e.sosig, S.offLocomotor);
         if (S.offOnLink && *(bool*)((char*)loco + S.offOnLink)) continue;  // climbing, or going through a door
         auto is = [&](const MethodInfo* m) { return ((bool (*)(Il2CppObject*, const MethodInfo*))MethodPtr(m))(nav, m); };
-        if (!is(S.mEnabled) || !is(S.mOnMesh)) continue;
+        if (!is(S.mEnabled)) continue;
+        const bool on = is(S.mOnMesh);
+        BackOnFloor(e, body, nav, mine, on, now);
+        if (!on) continue;
         Vec3 v = {e.hostVel.x + d.x * 4, 0, e.hostVel.z + d.z * 4};
         float sp = sqrtf(v.x * v.x + v.z * v.z), cap = 8;
         if (!TEST_SWITCH("ENEMYGLIDE_OFF")) {
@@ -2874,6 +2956,7 @@ static void SendNewLinks(EnemyInfo& e, Il2CppObject* body, double now) {
     if (newEx | newSv) TornLook(body);
 }
 
+static void DespawnedWhole(EnemyInfo& e, double now);  // below
 static void WatchEnemies() {
     double now = NowSec();
     static uint32_t turn = 0;
@@ -2886,9 +2969,14 @@ static void WatchEnemies() {
             // 75: a dead one can still be torn apart (muscle meat) or sliced apart (a blade)
             if (Alive(e.sosig))
                 if (Il2CppObject* lying = SosigBodyOf(e.sosig); Alive(lying)) FightMove(e, lying, now);
-            if (TEST_SWITCH("DEADLINKS_OFF") || !e.netId || !Alive(e.sosig) || (turn + nth) % 6) continue;
+            if (TEST_SWITCH("DEADLINKS_OFF") || !e.netId || (turn + nth) % 6) continue;
+            if (!Alive(e.sosig)) {
+                DespawnedWhole(e, now);
+                continue;
+            }
             Il2CppObject* body = SosigBodyOf(e.sosig);
             if (!Alive(body)) continue;
+            e.despawns = S.offDespawning && *(bool*)((char*)body + S.offDespawning);
             KeepTogether(e, body, now);
             DeadParts(e, body);
             OwedParts(e, body);
@@ -2930,6 +3018,19 @@ static void WatchEnemies() {
             e.deadSent = true;
         }
     }
+}
+
+// The last of them were never seen going, so the friend's copy kept those parts until its own time was up
+static void DespawnedWhole(EnemyInfo& e, double now) {
+    static const bool off = TEST_SWITCH("DESPAWNALL_OFF");
+    if (off || !e.despawns || !e.netId) return;
+    e.despawns = false;
+    if (!(g_levelSettled > 0) || g_levelLeaving) return;
+    int n = 0;
+    for (uint32_t i = 0; i < (uint32_t)kBodyLinks; i++)
+        if (!(e.exploded >> i & 1)) QueueEnemyEvent(EV_SOSIG_LINK, e.netId, i | (1u << 8)), e.exploded |= 1ull << i, n++;
+    static int logs = 0;
+    if (n && LogMore(logs, 20)) LOG("124: a dead enemy (%08x) took itself away here, %.0f s after it died, %d of its parts unsaid: told, so they go in your friend's game too", e.netId, e.diedAt ? now - e.diedAt : -1, n);
 }
 
 // ==== being pushed ====
@@ -3216,6 +3317,38 @@ static void KeepAwakeNearFriend() {
     }
 }
 
+static void NearNote(double now) {
+    static double last = 0;
+    static int logs = 0;
+    static const MethodInfo* inTree = U.GameObject ? FindMethod(U.GameObject, "get_activeInHierarchy", 0) : nullptr;
+    if (now - last < 15.0) return;
+    last = now;
+    struct { int near, hidden, noRoom, off, alone; float first; } n[kMaxPlayers] = {};
+    Vec3 at[kMaxPlayers];
+    bool here[kMaxPlayers] = {true};
+    int alive = 0;
+    EachFriend([&] { here[g_who] = FriendHere(); });
+    for (int s = 0; s < kMaxPlayers; s++) at[s] = here[s] ? PlayerHead(s) : Vec3{0, 0, 0}, n[s].first = 1e9f;
+    for (auto& e : g_enemies) {
+        Vec3 p;
+        if (!Alive(e.sosig) || EnemyIsDead(e) || !EnemyCorePos(e.sosig, &p)) continue;
+        alive++;
+        Il2CppObject *occ = RefAt(e.sosig, SI.offSosig), *go = CallObj0(H.mCompGameObject, e.sosig), *list = Alive(occ) ? RefAt(occ, SI.offRooms) : nullptr;
+        const uint8_t* vis = Alive(occ) ? (uint8_t*)occ + SI.offVisible : nullptr;
+        const bool off = inTree && Alive(go) && !((bool (*)(Il2CppObject*, const MethodInfo*))MethodPtr(inTree))(go, inTree);
+        for (int s = 0; s < kMaxPlayers; s++) {
+            const float far = here[s] ? sqrtf(Dist2(p, at[s])) : 1e9f;
+            n[s].first = fminf(n[s].first, far);
+            if (!(far < 30.f)) continue;
+            n[s].near++, n[s].off += off, n[s].alone += !e.netId, n[s].hidden += vis && vis[0] && !vis[1], n[s].noRoom += list && *(int*)((char*)list + 0x18) <= 0;
+        }
+    }
+    for (int s = 0; alive && s < kMaxPlayers; s++)
+        if (here[s] && LogMore(logs, 200))
+            LOG("155: %d living enemies here; %d within 30 m of %s: %d of those not drawn here now, %d in no room, %d switched off, %d not paired; the nearest %.0f m away", alive, n[s].near, s ? "your friend" : "you", n[s].hidden, n[s].noRoom, n[s].off,
+                n[s].alone, n[s].first);
+}
+
 static void KeepItemsInSight();  // shareditems.inc
 static void SightFrame() {
     if (!SI.tried) ResolveSight();
@@ -3225,6 +3358,7 @@ static void SightFrame() {
     if (!SI.ok || !PeerLive() || now - last < 0.05) return;
     last = now;
     KeepAwakeNearFriend();
+    NearNote(now);
     static int tick = 0;
     if (++tick % 20 == 0) KeepItemsInSight();
     if (tick % 5 == 0) ReleaseOffRends(false);
@@ -3264,6 +3398,8 @@ static Il2CppObject* ProfileOf(uint32_t hash) {
     }
     return nullptr;
 }
+static Il2CppObject* PressOut(Vec3 at, Il2CppObject* prof, int32_t team, bool noLoot, int32_t seed, double* lasts);  // world.inc
+static bool DispenserBusy(Vec3 at);
 // Make the other game's enemy here too, under its id
 static bool MakeEnemy(const HostSpawn& hs) {
     if (!S.mSpawnSosig || !S.profileType || !H.mFindAll || !Alive(g_aiManager)) return false;
@@ -3273,18 +3409,28 @@ static bool MakeEnemy(const HostSpawn& hs) {
     ObjName(prof, nm, sizeof(nm));
     Vec3 pos = {hs.pos.x, hs.pos.y - g_coreHeight, hs.pos.z};
     Quat rot = {0, 0, 0, 1};
+    Vec3 floor;  // 155: told is where its middle was, in the air perhaps, or a crouching one's: its feet go on the ground below
+    if (const bool found = WalkFloor(pos, 2.5f, &floor); !found || fabsf(floor.y - pos.y) > 0.15f) {
+        static int logs = 0;
+        if (LogMore(logs, 20)) LOG("155: your friend's enemy (%08x) is made here with its feet %s", hs.netId, found ? "on the ground, not where its height said" : "where its height says: no ground to walk on within 2.5 m");
+        if (found && LogMore(logs, 20)) LOG("155: ...%.2f m %s, %.2f m aside", fabsf(floor.y - pos.y), floor.y < pos.y ? "lower" : "higher", sqrtf((floor.x - pos.x) * (floor.x - pos.x) + (floor.z - pos.z) * (floor.z - pos.z)));
+        if (found) pos = floor;
+    }
     int32_t team = hs.team, seed = (int32_t)(hs.netId * 7919u);
     bool noLoot = false;
     float yaw = 0;
     if (SetupSpawn(hs.netId, &seed, &noLoot, &yaw)) rot = {0, sinf(yaw / 114.59156f), 0, cosf(yaw / 114.59156f)};
     void* a[6] = {prof, &pos, &rot, &team, &noLoot, &seed};
-    Il2CppObject* s = SafeInvoke(S.mSpawnSosig, g_aiManager, a, "making an enemy");
+    double lasts = 0;
+    Il2CppObject* s = hs.late ? PressOut(hs.pos, prof, team, noLoot, seed, &lasts) : nullptr;
+    if (!s) s = SafeInvoke(S.mSpawnSosig, g_aiManager, a, "making an enemy");
     if (!Alive(s)) return false;
     EnemyInfo* e = EnemyBySosig(s);
     if (!e) e = &TrackEnemy(s);
     e->netId = hs.netId;
     e->spawnPos = hs.pos;
     e->copy = true;
+    if (lasts > 0) e->outUntil = NowSec() + lasts;
     g_copiesMade++;
     LOG("%s from your friend's game joins yours", nm);
     if (SosigSetup* u = SetupFor(hs.netId)) ApplySetup(*e, *u);
@@ -3336,6 +3482,7 @@ static void ShareStrays(uint32_t scene) {
             continue;
         }
         if (hs.late && !SetupFor(hs.netId) && now - hs.since < 1.0 && !TEST_SWITCH("SOSIGSETUP_OFF")) continue;  // how it was made is on its way
+        if (hs.late && now - hs.since < 5.0 && DispenserBusy(hs.pos)) continue;  // 155: one after the other, as there
         hs.tried = true;
         hs.matched = MakeEnemy(hs);
         if (!hs.matched) LOG("an enemy of your friend's (%08x) can't be made here", hs.profHash);

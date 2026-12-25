@@ -122,6 +122,6 @@ static void PlayerWoundsTest(const std::function<void(bool, const char*)>& check
     PG.theirs.clear(); PG.draw.clear(); FLD(rend, PWO_ON, bool) = false; g_pwDrawn.clear(); hurt(20, {100, 1.45f, 50.12f}, {0, 0, 1}, {0, 0, -300}); frame(0.5); const bool none = g_pwDrawn.empty(); FLD(rend, PWO_ON, bool) = true; frame(0.1);
     check(none && g_pwDrawn.size() == 1, "wounds switched off in your settings: not drawn; on again: there (2275)");
     check(bytes > 100 && bytes < 4000, "few bytes for all of it (2276)");
-    PW = pwWas; WD = wdWas; R = rWas; g_dog = dogWas; g_cfg.mode = cfgWas; g_netPlayer = playerWas; U.mPlayerHead = headWas; g_myFloor = floorWas; M.out = outWas; orig_AddDamage = addWas; orig_PlayerDamage = dmgWas; E.peerSession = peerWas; g_netLevel = levelWas; g_haveRemote = haveWas; g_lastRecv = recvWas;
+    PG = PwFriend(); PW = pwWas; WD = wdWas; R = rWas; g_dog = dogWas; g_cfg.mode = cfgWas; g_netPlayer = playerWas; U.mPlayerHead = headWas; g_myFloor = floorWas; M.out = outWas; orig_AddDamage = addWas; orig_PlayerDamage = dmgWas; E.peerSession = peerWas; g_netLevel = levelWas; g_haveRemote = haveWas; g_lastRecv = recvWas;
     g_myDeath = deathWas; g_wornOn = wornWas; S.mHitVfx = hitWas; il2cpp_runtime_invoke = g_pwWas;
 }

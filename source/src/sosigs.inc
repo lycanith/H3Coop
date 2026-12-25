@@ -497,16 +497,36 @@ static void CalmNote(EnemyInfo& e, Il2CppObject* body, double now, float dt) {
         g_calm.off / g_calm.n * 1000, StandOn() ? "held as the host's" : "pulled as before", 1 / dt);
     g_calm.since = now, g_calm.shake = g_calm.off = 0, g_calm.n = 0;
 }
+// 29, joiner: a dizzy one glided instead of stumbling: its own game's sway was written over (StandSway, stand_rules.h)
+static bool OwnSway(EnemyInfo& e, Il2CppObject* target, const Pose& goal, bool dizzy, double now, float dt, Pose* out) {
+    static const bool off = TEST_SWITCH("OWNSWAY_OFF");
+    if (off) return false;
+    Pose is = ReadPose(target);
+    if (PoseGap(is, e.ownTold) > 0.0005f || fabsf(is.qx * e.ownTold.qx + is.qy * e.ownTold.qy + is.qz * e.ownTold.qz + is.qw * e.ownTold.qw) < 0.999995f) e.ownWants = is;
+    const float quick = now - e.hostAt < 0.5 ? sqrtf(Len2(e.hostVel)) : 0;
+    if (!StandSway(e.own, e.stand, e.ownWants, goal, dizzy || quick > 0.3f, e.standQuick, dt, out)) return false;
+    if (dizzy) {  // how far the core sways to the side and up and down, against an even way: for the log
+        Vec3 at = {out->px - e.stand.p.x, out->py - e.stand.p.y, out->pz - e.stand.p.z};
+        e.ownSum += sqrtf(Len2(Minus(at, e.ownWas))), e.ownWas = at, e.ownN++;
+    }
+    static int logs = 0;
+    if (e.ownN > 180 && now - e.ownLogAt > 8) {
+        e.ownLogAt = now;
+        if (LogMore(logs, 20)) LOG("29: a dizzy enemy (%08x) sways by its own game here: %.0f cm of swaying a second, %.0f cm from the host's place now", e.netId, e.ownSum / e.ownN / dt * 100, PoseGap(*out, goal) * 100);
+        e.ownSum = 0, e.ownN = 0;
+    }
+    return true;
+}
 static bool StandHold(EnemyInfo& e, Il2CppObject* body, double now, float dt) {
     if (!StandOn() || now - e.standAt > 0.2 || BodyState(body) != 0 || BodyDead(body) || (e.bodyHave & 4) == 0 || (S.offRecovering && *(bool*)((char*)body + S.offRecovering)) ||
         (e.standQuick <= 0 && !e.stand.on)) {
-        e.stand.on = false;
+        e.stand.on = false, e.own.share = 0;
         return false;
     }
     Il2CppObject *target = RefAt(body, SD.target), *core = LinkBody(body, 2);
     Pose at;
     if (!UAlive(target) || !core || !PartAt(body, 2, &at) || (NA.mRbGetKin && ((bool (*)(Il2CppObject*, const MethodInfo*))MethodPtr(NA.mRbGetKin))(core, NA.mRbGetKin))) {
-        e.stand.on = false;  // out of everybody's sight the game holds all of it still
+        e.stand.on = false, e.own.share = 0;  // out of everybody's sight the game holds all of it still
         return false;
     }
     Vec3 along = now - e.hostAt < 0.5 ? e.hostVel : Vec3{0, 0, 0};
@@ -515,26 +535,40 @@ static bool StandHold(EnemyInfo& e, Il2CppObject* body, double now, float dt) {
     Pose goal = host;
     goal.px += along.x * lead, goal.py += along.y * lead, goal.pz += along.z * lead;
     if (!(PoseGap(at, goal) < kStandApart)) {
-        e.stand.on = false;
+        e.stand.on = false, e.own.share = 0;
         return false;
     }
     StandStep(e.stand, at, goal, along, e.standQuick, dt);
     if (!SaneF(e.stand.p.x) || !SaneF(e.stand.p.y) || !SaneF(e.stand.p.z) || !SaneF(e.stand.q.w)) {
-        e.stand.on = false;
+        e.stand.on = false, e.own.share = 0;
         return false;
     }
-    SetPosRot(target, StandAsk(e.stand, dt), e.stand.q);
+    Stand on = e.stand;
+    float help = e.standHelp;
+    Pose sway;
+    if (OwnSway(e, target, goal, (e.hostFlags & PF_DIZZY) || Dizzy(body), now, dt, &sway) && SaneF(sway.px) && SaneF(sway.py) && SaneF(sway.pz) && SaneF(sway.qw)) {
+        on.p = {sway.px, sway.py, sway.pz}, on.q = {sway.qx, sway.qy, sway.qz, sway.qw};
+        help *= 1 - e.own.share;  // the others swing with it by their joints, as the game has it; the host's sway is a moment old
+        const Vec3 ask = StandAsk(e.stand, dt);  // it trails the host's place a little less than its own game's
+        const float k = 1 - e.own.share;
+        SetPosRot(target, {on.p.x + (ask.x - e.stand.p.x) * k, on.p.y + (ask.y - e.stand.p.y) * k, on.p.z + (ask.z - e.stand.p.z) * k}, on.q);
+        e.ownTold = ReadPose(target);
+    } else {
+        const Vec3 ask = StandAsk(e.stand, dt);
+        SetPosRot(target, ask, e.stand.q);
+        e.ownTold = {ask.x, ask.y, ask.z, e.stand.q.x, e.stand.q.y, e.stand.q.z, e.stand.q.w};
+    }
     const Quat in = QInv({host.qx, host.qy, host.qz, host.qw});
-    for (uint32_t i = 0; i < kBodyLinks && e.standHelp > 0; i++) {
+    for (uint32_t i = 0; i < kBodyLinks && help > 0; i++) {
         if (i == 2 || !(e.bodyHave >> i & 1)) continue;
         const Pose& h = e.bodyPose[i];
         Il2CppObject* rb = LinkBody(body, i);
         Pose is;
         if (!rb || rb == core || !PartAt(body, i, &is)) continue;
-        Vec3 w = StPlace(e.stand, QRot(in, {h.px - host.px, h.py - host.py, h.pz - host.pz}));
-        Quat q = QMul(e.stand.q, QMul(in, {h.qx, h.qy, h.qz, h.qw}));
+        Vec3 w = StPlace(on, QRot(in, {h.px - host.px, h.py - host.py, h.pz - host.pz}));
+        Quat q = QMul(on.q, QMul(in, {h.qx, h.qy, h.qz, h.qw}));
         Vec3 v = SpeedOf(rb), t = ((Vec3(*)(Il2CppObject*, const MethodInfo*))MethodPtr(H.mRbGetAng))(rb, H.mRbGetAng), was = v;
-        if (!StandPart(is, {w.x, w.y, w.z, q.x, q.y, q.z, q.w}, along, e.standHelp, dt, &v, &t)) continue;
+        if (!StandPart(is, {w.x, w.y, w.z, q.x, q.y, q.z, q.w}, along, help, dt, &v, &t)) continue;
         ((void (*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(H.mRbLinVel))(rb, v, H.mRbLinVel);
         ((void (*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(H.mRbAngVel))(rb, t, H.mRbAngVel);
         // our doing, nobody's push: only what's more than this counts as one, PushFrame
@@ -733,5 +767,6 @@ static bool GhostArms(uint8_t* out, size_t size) {
     int now = (guns ? 1 : 0) | (blade ? 2 : 0);
     if (now != was && LogMore(logs, 20)) LOG("107: for the enemies here your friend holds %s", now & 1 ? "a gun" : now & 2 ? "a melee weapon" : "no weapon");
     was = now;
+    g_ai.arms = now;
     return true;
 }

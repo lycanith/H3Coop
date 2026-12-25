@@ -213,7 +213,7 @@ static struct {
     Il2CppObject* lever = nullptr;                                      // FCGLeverSelectorInteraction (may be missing)
     size_t lGun = 0, lIndex = 0, lGp = 0, lTr = 0, lEnd = 0;
     size_t gHas[2] = {}, gSafety[2] = {}, anims = 0, aTr = 0, sTarget = 0;  // Safety
-    const MethodInfo* mNext = nullptr;
+    const MethodInfo *mNext = nullptr, *mPeek = nullptr;  // mPeek: where it would go; may be missing
 } SF;
 static bool SafetyOn() {
     if (SF.tried) return SF.ok || SF.simple;
@@ -223,7 +223,7 @@ static bool SafetyOn() {
     if (T && X) {
         SF.thumb = TypeObj(T), SF.tGun = FieldOff(T, "_firearm"), SF.tIndex = FieldOff(T, "_selectorIndex"), SF.gFcg = FieldOff(G, "fireControlGroup"), SF.fSet = FieldOff(F, "selectors"), SF.setAll = FieldOff(A, "selectors");
         SF.trs = FieldOff(S, "selectorTransforms"), SF.tr = FieldOff(X, "transform"), SF.places = FieldOff(S, "selectorPositions"), SF.target = FieldOff(S, "targetPosNrm"), SF.last = FieldOff(S, "lastHand");
-        SF.mNext = FindMethod(S, "IncrementPosition", 2);
+        SF.mNext = FindMethod(S, "IncrementPosition", 2), SF.mPeek = FindMethod(S, "NextValidPosition", 1);
         SF.ok = SF.thumb && SF.tGun && SF.tIndex && SF.gFcg && SF.fSet && SF.setAll && SF.trs && SF.tr && SF.places && SF.target && SF.last && SF.mNext;
     }
     if (Il2CppClass* L = SF.ok && PieceOn("SAFETYLEVER_OFF") ? FindClass("Footlong", "FCGLeverSelectorInteraction") : nullptr) {
@@ -324,8 +324,10 @@ static bool SafetyDo(NetItem& gun, Rd& in, int, Wr&, uint8_t& why) {  // owner
     NLOG("%s: your friend moved its safety, from %.0f to %.0f (120)", NN(gun), was, to);
     return true;
 }
+static void SafetyBack(uint32_t gun);
 static void SafetyAnswer(uint32_t, uint32_t gun, int result, uint8_t, Rd&) {
     NetItem* n = NetById(gun);
+    if (result != PA_YES) SafetyBack(gun);
     NLOG("the safety of your friend's %s: %s (120)", n ? NN(*n) : "gun", result == PA_YES ? "moved one on in their game" : "it doesn't move in their game");
 }
 static bool SafetyReach(NetItem& gun, Vec3 hand, PartSpot& s) {
@@ -339,6 +341,31 @@ static bool SafetyReach(NetItem& gun, Vec3 hand, PartSpot& s) {
 // A lever for the hand follows it, with the game's own rule for it (LeverLead, partstate.inc), here at once and in their game
 static bool LeverGrab(int hand, NetItem& n, PartHold& p, Vec3 to);
 static bool LeverLead(int hand, NetItem& n, PartHold& p, Vec3 to, double now);
+// 0.57: the thumb's kind was only asked for
+static struct { uint32_t gun = 0; int index = 0; float from = 0, to = 0; double at = 0; } g_thumbStep[2];
+static bool SafetyShow(int hand, uint32_t gun, int index, float v, double now);  // partstate.inc
+static void SafetyDrop(uint32_t gun, int index);
+static bool SafetyClickHere(uint32_t gun, int index, bool back);
+static void SafetyBack(uint32_t gun) {
+    for (auto& s : g_thumbStep) if (s.gun == gun) SafetyDrop(gun, s.index), s.gun = 0;
+}
+static bool SafetyBegin(int hand, NetItem& gun, int index, double now) {
+    SafetyLever o;
+    if (!SF.mPeek || index > 7 || !PieceOn("SAFETYNOW_OFF") || !SafetyOf(gun, {}, index, o) || o.simple) return false;
+    float from = roundf(FloatAt(o.own, SF.target));
+    void* a[1] = {&from};
+    const float to = BoxedFloat(SafeInvoke(SF.mPeek, o.own, a, "where a safety goes next"));
+    void* places = RefAt(o.own, SF.places);
+    if (!SaneF(to) || to == from || to < 0 || !places || to > (float)il2cpp_array_length(places) - 1) return false;
+    g_thumbStep[hand] = {gun.id, index, from, to, now};
+    SafetyClickHere(gun.id, index, to < from);
+    return true;
+}
+static void SafetyStep(int hand, double now) {  // 0.08 s, as a thumb does it
+    auto& s = g_thumbStep[hand];
+    if (!s.gun || now - s.at > 0.12) return;
+    SafetyShow(hand, s.gun, s.index, s.from + (s.to - s.from) * (float)fmin(1, (now - s.at) / 0.08), now);
+}
 static void SafetyHeld(NetItem& gun, PartHold& p, int hand, double now) {
     Vec3 to, from;
     if (!p.user && PartnerPull(p, hand, &to, &from) && LeverGrab(hand, gun, p, to)) p.user = 2;
@@ -346,15 +373,20 @@ static void SafetyHeld(NetItem& gun, PartHold& p, int hand, double now) {
         if (!PartnerPull(p, hand, &to, &from) || !LeverLead(hand, gun, p, to, now)) PartnerLetGo(hand);
         return;
     }
-    if (p.user) return;
+    if (p.user) return SafetyStep(hand, now);
     p.user = 1;
     if (PuppetHere(hand, gun.id)) return;  // that hand does it in their game
     Wr w;
     w.u8((uint8_t)p.which);
     PutSeen(w, gun.id, SafetySeen(gun.id, (int)p.which));
+    if (SafetyBegin(hand, gun, (int)p.which, now)) SafetyStep(hand, now);
     if (!PartnerAsk(kSafetyWhat, gun, w.s)) PartnerLetGo(hand);
 }
-static void SafetyOff(NetItem*, PartHold& p, int hand, int, double now) { if (p.user == 2) HandOut(hand, now); }
+static void SafetyOff(NetItem*, PartHold& p, int hand, int, double now) {
+    if (p.user == 2) return HandOut(hand, now);
+    auto& s = g_thumbStep[hand];
+    if (s.gun && now - s.at < 0.12) SafetyShow(hand, s.gun, s.index, s.to, now);  // let go before it was there
+}
 static const int kSafetyPart = PartnerAddPart({PH_TURN + 2, "safety", "SAFETYHAND_OFF", SafetyReach, nullptr, SafetyHeld, SafetyOff, 0.09f, 0.3f});
 static const int kSafetyDo = PartnerAddWhat({kSafetyWhat, "safety", "SAFETYHAND_OFF", SafetyDo, SafetyAnswer});
 
@@ -404,6 +436,12 @@ static bool HammerBack(Il2CppObject* g) {
     return h && (BoxedBool(SafeInvoke(TD.mHalf, h, nullptr, "looking at a hammer")) || BoxedBool(SafeInvoke(TD.mCocked, h, nullptr, "looking at a hammer")));
 }
 static std::vector<DoorSwing> g_doors;
+static void BreechSound(Il2CppObject* d, size_t audio, Il2CppObject* t) {  // a trapdoor or a rolling block opens
+    Il2CppObject* a = nullptr;
+    if (!TD.mPlay || !audio || !TD.sndOpen || !R.mRefGet || !((bool (*)(void*, Il2CppObject**, const MethodInfo*))MethodPtr(R.mRefGet))((char*)d + audio, &a, R.mRefGet) || !UAlive(a)) return;
+    void* args[2] = {(char*)a + TD.sndOpen, t};
+    SafeCall(TD.mPlay, d, args, "the sound of a breech");
+}
 static bool DoorDo(NetItem& gun, Rd& in, int, Wr& out, uint8_t& why) {
     Il2CppObject *g = nullptr, *d = DoorOf(gun, &g);
     if (!d) return why = DW_KIND, false;
@@ -420,11 +458,7 @@ static bool DoorDo(NetItem& gun, Rd& in, int, Wr& out, uint8_t& why) {
     const bool open = !BoolAt(d, TD.open);
     if (open) {
         BoolAt(d, TD.open) = true, FloatAt(d, TD.lever) = 1;
-        Il2CppObject *a = nullptr, *t = RefAt(d, TD.tr);
-        if (TD.mPlay && TD.audio && TD.sndOpen && R.mRefGet && ((bool (*)(void*, Il2CppObject**, const MethodInfo*))MethodPtr(R.mRefGet))((char*)d + TD.audio, &a, R.mRefGet) && UAlive(a)) {
-            void* args[2] = {(char*)a + TD.sndOpen, t};
-            SafeCall(TD.mPlay, d, args, "a trapdoor's sound");
-        }
+        BreechSound(d, TD.audio, RefAt(d, TD.tr));
     }
     g_doors.push_back({gun.id, open ? 1.f : 0.f, NowSec() + 1.0});
     out.u8(open);

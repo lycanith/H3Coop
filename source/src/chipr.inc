@@ -40,6 +40,7 @@ struct ChipMachine {
     std::string sentWho;       // ...without how far each one is out
     double sentAt = -1e9;
     bool lockTold = false;
+    uint32_t shut = 0;         // slots locked here only because the host keeps this machine to themselves
     double oddSince[kChipSlots] = {}, triedAt[kChipSlots] = {};
     bool lookTold[kChipSlots] = {}, twin[kChipSlots] = {};
     float shown[kChipSlots] = {};      // where the friend's chip is on its way, and which one that's about
@@ -277,11 +278,25 @@ static void ChipHead(Wr& m, uint8_t kind, Vec3 p) {
     m.f(p.x), m.f(p.y), m.f(p.z);
 }
 static uint8_t PosByte(float p) { return (uint8_t)(p <= 0 ? 0 : p >= 2 ? 200 : p * 100 + 0.5f); }
-static bool AnyLocked(Il2CppObject* vendo) {
+static bool AnyLocked(const ChipMachine& cm, Il2CppObject* vendo) {  // by a chip pulled out of it (not by ShutChips)
     bool l = false;
     for (int i = 0, n = 1; i < n; i++)
-        if (Il2CppObject* so = ChipSock(vendo, i, &n)) l |= SockLocked(so);
+        if (Il2CppObject* so = ChipSock(vendo, i, &n)) l |= SockLocked(so) && !(cm.shut >> i & 1);
     return l;
+}
+// Guest: the chips of the Hub's vendos are the host's too while they keep storage and money to themselves
+static void ShutChips(ChipMachine& cm, Il2CppObject* vendo) {
+    const bool on = VendoGuestOn() && VendoShutForYou();
+    if (!on && !cm.shut) return;
+    const uint32_t was = cm.shut;
+    for (int i = 0, n = 1; i < n; i++) {
+        Il2CppObject* so = ChipSock(vendo, i, &n);
+        if (!so) continue;
+        if (on && !SockLocked(so)) SockLocked(so) = true, cm.shut |= 1u << i;
+        else if (!on && (cm.shut >> i & 1)) SockLocked(so) = false;
+    }
+    if (!on) cm.shut = 0;
+    if (!was != !cm.shut) LOG("134: the chip slots of the vendo at (%.1f, %.1f, %.1f) are %s for you", cm.pos.x, cm.pos.y, cm.pos.z, on ? "locked: the host keeps them to themselves" : "open again");
 }
 // Its slots as they are now, if that's news
 static void SayChips(ChipMachine& cm, Il2CppObject* vendo, double now) {
@@ -289,7 +304,7 @@ static void SayChips(ChipMachine& cm, Il2CppObject* vendo, double now) {
     ChipSock(vendo, 0, &n);
     if (!n) return;
     Wr who, all;
-    who.u8(AnyLocked(vendo)), who.u8((uint8_t)n);
+    who.u8(AnyLocked(cm, vendo)), who.u8((uint8_t)n);
     all.s = who.s;
     for (int i = 0; i < n; i++) {
         Il2CppObject* so = ChipSock(vendo, i, &n);
@@ -384,7 +399,7 @@ static void ApplyChips(ChipMachine& cm, Il2CppObject* vendo, double now) {
         if (what == CD_OUT) {
             ChipLog("chip slots: your friend took %s out of slot %d at (%.1f, %.1f, %.1f): out here too", it ? NN(*it) : "a chip", i, cm.pos);
             ChipOutByGame(so);
-            if (AnyLocked(vendo) && !cm.lockTold) {
+            if (AnyLocked(cm, vendo) && !cm.lockTold) {
                 cm.lockTold = true;
                 LOG("chip slots: in a level the game locks a machine's other slots once a chip is pulled out: what's left in them stays");
             }
@@ -458,7 +473,8 @@ static void ApplyChips(ChipMachine& cm, Il2CppObject* vendo, double now) {
     // a stolen chip locks what's left, in both games
     bool locked = false;
     if (g_ch.together) EachFriend([&] { const ChipSaidList* l = FriendHere() ? SaidOf(cm) : nullptr; locked |= l && l->locked; });
-    if (locked && !AnyLocked(vendo)) {
+    if (locked && !AnyLocked(cm, vendo)) {
+        cm.shut = 0;  // for good now
         bool on = true;
         void* a[1] = {&on};
         for (int i = 0; i < n; i++)
@@ -620,7 +636,7 @@ static void ChiprFrame(uint32_t scene) {
                 }
     };
     look();
-    for (auto& h : here) ApplyChips(*h.first, h.second, now);
+    for (auto& h : here) ShutChips(*h.first, h.second), ApplyChips(*h.first, h.second, now);
     look();
     for (auto& h : here) {
         if (together) SayChips(*h.first, h.second, now);

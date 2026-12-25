@@ -175,6 +175,51 @@ static void MagTest(const std::function<void(bool, const char*)>& check) {
         }
         MG.mKnocked = nullptr; g_magKnock = {}; FreeHandle(g_magLatch.latch); g_magLatch = {}; g_skew = skewWas; il2cpp_runtime_invoke = inv;
     }
+    {   // 3218 to 3220: palming (magpalm.inc, MAGPALM_OFF)
+        static FClass kPalm{"MagazinePalming"}; static decltype(il2cpp_runtime_invoke) inv; inv = il2cpp_runtime_invoke; const auto mpWas = PLM; static FObj *pMine, *pMag; static bool drops; drops = false;
+        PLM = {}; PLM.tried = PLM.ok = true; PLM.type = (Il2CppObject*)&kPalm; PLM.offMag = 0x20; PLM.offIndex = 0x38; PLM.offOther = 0x40; PLM.mStop = MI(3218);
+        il2cpp_runtime_invoke = [](const MethodInfo* m, void* self, void** a, Il2CppObject** exc) -> Il2CppObject* {
+            if (m != PLM.mStop) return inv(m, self, a, exc);
+            *exc = nullptr;  // apart, and the game leaves the one it thinks is the main one in the hand: here theirs
+            for (FObj* p : {pMine, pMag}) FLD(p, 0x38, int) = -1, FLD(p, 0x40, FObj*) = nullptr, FLD(CompOf(p->go, &kVrb), O_VRB_PARENT, FObj*) = nullptr;
+            Grab(0, CompOf(pMag->go, &kStorable), true); return nullptr; };
+        auto palmed = [&](FObj* a, FObj* b) {
+            FObj** to[2] = {&pMine, &pMag}; FObj* on[2] = {a, b};
+            for (int i = 0; i < 2; i++) { FObj* p = New(&kPalm); p->go = on[i]->go; on[i]->go->comps.push_back(p); FLD(p, 0x20, FObj*) = CompOf(on[i]->go, &kMagazine); *to[i] = p; }
+            FLD(pMine, 0x40, FObj*) = pMag; FLD(pMag, 0x40, FObj*) = pMine; FLD(pMine, 0x38, int) = FLD(pMag, 0x38, int) = 0; NewGroup({VrbOf(a), VrbOf(b)}); };
+        auto inHand = [&](FObj* m) { return FLD(g_hand[0], O_HOLD, FObj*) == m; };
+        setup(); hold({500, 0.85f, 0}); palmed(mine, mag); M.out.clear(); TakeJoined();
+        const bool said = asks() == 1 && claims() == 1 && NetById(1302)->mine; FLD(CompOf(gun2->go, &kWell), O_WELL_LOCKED, bool) = true; carry(); const bool given = !inGun2(mag2) && !NetById(1304)->mine && NetById(1303)->mine; carry();
+        check(said && given && NetById(1302)->mine && NetById(1306)->mine && inHand(mine), "3218: the magazine in your friend's gun, palmed with one you hold: their gun gives it, both are yours and in your hand (121)"); Drop(0); g_held[0] = {}; kill();
+        setup(); hold({500, 0.85f, 0}); palmed(mine, mag); TakeJoined(); M.out.clear(); LoseItem(*NetById(1302), NetById(1302)->epoch + 1, "your friend had %s already: it stays with them");
+        check(!NetById(1302)->mine && NetById(1306)->mine && inHand(mine) && KeyVrb((Il2CppObject*)VrbOf(mine)) == (Il2CppObject*)VrbOf(mine), "3219: ...they keep it after all: your own magazine stays in your hand"); Drop(0); g_held[0] = {}; kill();
+        setup(); hold({500, 0.4f, 0}); palmed(mine, copy); NetById(1305)->mine = true; copy->go->pos = {500, 0.3f, 0}; FObj* w = CompOf(gun->go, &kWell); FLD(w, O_WELL_MAG, FObj*) = nullptr; Kill(mag->go); NetById(1302)->kind = NK_WORLD; NetById(1302)->parent = 0; g_palmAway[0] = false; PalmAtWell(0); const bool waits = PalmMateItem(*NetById(1306)) != nullptr;
+        mine->go->pos = {500, 0.82f, 0}; copy->go->pos = {500, 0.7f, 0}; PalmAtWell(0);
+        check(waits && !PalmMateItem(*NetById(1306)) && inHand(mine) && g_magIn[0].mag == 1306 && g_magIn[0].away, "3220: two in your hand at the empty well of your friend's gun: the one at its mouth stays in your hand to go in, the other one falls"); Drop(0); g_held[0] = {}; g_magIn[0] = {}; kill();
+        PLM = mpWas; il2cpp_runtime_invoke = inv;
+    }
+    {   // 3221: knocked out by a swing, it flies (MAGFLY_OFF)
+        static Vec3 flew; flew = {0, 0, 0}; auto linWas = H.mRbLinVel; auto angWas = H.mRbAngVel; auto getWas = H.mRbGetLin; H.mRbAngVel = nullptr; H.mRbGetLin = MI(+[](Il2CppObject*, const MethodInfo*) { return Vec3{0, 0, 1}; });
+        H.mRbLinVel = MI(+[](Il2CppObject*, Vec3 v, const MethodInfo*) { flew = v; }); setup(); auto fly = [&](Vec3 v) { flew = {0, 0, 0}; MagFlies(*NetById(1303), *NetById(1304), v); return flew; };
+        const Vec3 a = fly({0, 0, 3}), b = fly({0, 0, 30}), c = fly({0, 0.1f, 0}), d = fly({NAN, 0, 0}); const Quat was = gun2->go->rot; gun2->go->rot = {0, 0.70710678f, 0, 0.70710678f}; const Vec3 e = fly({0, 0, 3}); gun2->go->rot = was;
+        check(fabsf(a.z - 4) < 1e-3f && fabsf(b.z - 7) < 1e-3f && c.z == 0 && d.z == 0 && fabsf(e.x - 3) < 1e-3f && fabsf(e.z - 1) < 1e-3f, "3221: a magazine knocked out by a swing flies the way the swing went, with the gun's own speed, never faster than 6 m/s"); kill(); H.mRbLinVel = linWas; H.mRbAngVel = angWas; H.mRbGetLin = getWas;
+    }
+    {   // 3222: given into their gun, it moves with that gun at once (MAGSEAT_OFF)
+        setup(); hold({500, 0.9f, 0}); g_magSeat.mag = 1306, g_magSeat.gun = 1301, g_magSeat.at = NowSec(); LoseItem(*NetById(1306), 9, "your friend took %s from you"); const NetItem& n = *NetById(1306);
+        check(n.kind == NK_ITEM && n.parent == 1301 && n.curKind == NK_ITEM && fabsf(n.rel.py + 0.1f) < 1e-3f, "3222: your magazine goes into your friend's gun: from that moment it moves with the gun, not where your hand left it"); Drop(0); g_held[0] = {}; kill();
+    }
+    {   // 3223: the hold waits for their word (MAGWAIT_OFF)
+        setup(); pullIt(); const bool on = PartnerHolding(1); g_magPast[1].mag = 1302, g_magPast[1].at = NowSec(); FreeHandle(g_partHold[1].at); frame(); const bool waits = PartnerHolding(1); g_magPast[1].at = -1e9; frame();
+        check(on && waits && !PartnerHolding(1), "3223: their magazine is out in your hand and its copy is made anew: the hold waits for their word, and is over without it"); kill();
+    }
+    {   // 3224, 3225: the rounds in a magazine go with the magazine (ROUNDSINMAG_OFF)
+        const bool mirWas = NA.mirrorOk; NA.mirrorOk = true; setup(); NetItem *g = NetById(1301), *own = NetById(1303); JoinInto(mag2->go, gun2->go); gun2->go->comps.push_back(CompOf(mag2->go, &kMagazine)); FObj* mg = CompOf(mag2->go, &kMagazine); FObj* rd = ((FObj**)((char*)FLD(mg, O_MAG_DISPLAYS, void*) + 0x20))[0];
+        FreeHandle(own->magsArr); own->magsArr = il2cpp_gchandle_new((Il2CppObject*)MkArray({mg}), false); FLD(rd, O_DISPLAY_DATA, FObj*) = MkRound(false); DisplayGoOf(rd)->pos = {520, 0.95f, 0}; std::vector<PartEntry> out; own->mirror.clear(); ReadMirror(*own, out, NowSec(), 0.3);
+        bool told = false; for (auto& e : out) if (e.flags & PE_ONMAG && e.flags & PE_ON) told |= fabsf(e.lp[1] - 0.05f) < 1e-3f; check(told, "3224: the rounds in the magazine of a gun are told as they sit in the magazine");
+        FObj* disp = NewDisplay(nullptr, "Round"); g->mirror.assign(1, NetItem::Mirror{}); auto& m = g->mirror[0]; m.on = m.shown = m.onMag = true; m.def = m.shownDef = 77; m.at = NowSec(); m.rel = {0, 0.05f, 0, 0, 0, 0, 1}; m.disp = il2cpp_gchandle_new((Il2CppObject*)disp, false);
+        mag->go->pos = {500, 0.86f, 0}; MoveMirror(*g, NowSec(), 0.011f); const float first = DisplayGoOf(disp)->pos.y; mag->go->pos = {500, 0.83f, 0}; MirrorLate(); const float then = DisplayGoOf(disp)->pos.y;
+        check(fabsf(first - 0.91f) < 1e-3f && fabsf(then - 0.88f) < 1e-3f, "3225: ...and drawn there: they go along while it slides, also when it's moved later in the same picture"); FreeHandle(m.disp); g->mirror.clear(); own->mirror.clear(); g->ownHidden = false; FreeHandle(own->magsArr); NA.mirrorOk = mirWas; kill();
+    }
     {   // 2317: P8 (MAGGRIPEVEN_OFF)
         auto lag = [&](int hz) { empty(); hold({500, 0.3f, 0}); g_magIn[0] = {}; double t = NowSec(); MagInFrame(0, t); MagInFrame(0, t); const float y = g_magIn[0].grip.py; mine->go->pos.y += 0.02f; for (int i = 0; i < hz / 9; i++) MagInFrame(0, t += 1.0 / hz); const float w = g_magIn[0].grip.py - y; kill(); return w; };
         const float a = lag(72), b = lag(144), c = lag(90); printf("  (how it sits in your hand, 0.11 s after a move of 20 mm: %.2f mm at 72, %.2f at 90, %.2f at 144)\n", a * 1000, c * 1000, b * 1000); check(a > 0.01f && fabsf(a - b) < 0.0005f && fabsf(a - c) < 0.0005f, "2317: how a magazine sits in your hand is evened out alike at 72, 90 and 144 pictures a second (P8)"); }

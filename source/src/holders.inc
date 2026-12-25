@@ -80,6 +80,7 @@ static std::vector<Il2CppObject*> CarrierHolders(NetItem& n, Il2CppObject** load
     return out;
 }
 
+static NetItem::RoundList ClipShown(NetItem& n, const NetItem::RoundList& told);  // clips.inc: without those your hand has just pushed in
 static void ApplyCarrier(NetItem& n) {
     if (!NA.chambersOk || n.mine || n.carried.empty()) return;
     Il2CppObject* loader = nullptr;
@@ -89,7 +90,7 @@ static void ApplyCarrier(NetItem& n) {
     size_t rounds = 0;
     for (size_t i = 0; i < hs.size() && i < n.carried.size(); i++) {
         rounds += n.carried[i].size();
-        if (hs[i]) changed |= WriteHolder(hs[i], n.carried[i]);
+        if (hs[i]) changed |= WriteHolder(hs[i], loader ? n.carried[i] : ClipShown(n, n.carried[i]));
     }
     static int logs = 0;
     if (changed && LogMore(logs, 40)) LOG("your friend's %s (a %s) has %d round(s) in it now: here too (66/67)", NN(n), loader ? "speedloader" : "clip", (int)rounds);

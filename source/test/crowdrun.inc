@@ -57,6 +57,13 @@ template <class A> static void CrowdStep(bool host, A at) {
         Check(CrDead(4), "2603: one killed it: dead for all"); CrSame("hurt"); }
     // the host dies: the others play on, the lowest of them leads
     if (host && at(5, 9.0)) Die();
+    static bool seen = false;
+    if (!host) {  // 37: the moment the guests hear of it, while the host's game is still in the level
+        static double down = 0; Who w(SlotOf(0));
+        if (!down && ChIn(0) && FriendDownHere()) down = NowSec();
+        if (down && FriendHere() && at(29, 0)) seen = true, Check(getenv("HOSTOUT_OFF") ? !Leads() : Leads() == (me == 1) && !LeadIsHere(), "3355: the host died and is still on the way out: the lowest of the others leads at once (37)");
+    }
+    if (!host && at(30, 13.0)) Check(seen, "3356: ...that was looked at");
     if (at(6, 13.0)) {
         if (host) Check(ChHub() && DeadWaiting() && RunBackState() == RB_WAIT, "2604: the host died: waits in the Hub");
         else { Check(ChIn(0) && !g_board, "2605: the host died: the others play on"); Check(Leads() == (me == 1) && (me == 1 || LeadSlot() == SlotOf(1)) && CrAll(), "2606: ...and the lowest number of them leads the enemies"); CrSame("host gone"); } }

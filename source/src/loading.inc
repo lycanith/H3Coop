@@ -55,6 +55,11 @@ static LoadTriggerFn orig_LoadTrigger = nullptr;
 
 // The places on an item where rounds go in: its own, then those of everything fixed to it
 static Il2CppObject* OpenBarrelOf(uint32_t id);  // actions.inc
+// An open barrel is a body of its own
+static bool BarrelStaysOn() {
+    static const bool off = TEST_SWITCH("BARRELISGUN_OFF");
+    return !off;
+}
 static std::vector<Il2CppObject*> LoadTriggers(Il2CppObject* key, size_t* own) {
     std::vector<Il2CppObject*> out;
     Il2CppObject* stuck[16];
@@ -62,13 +67,14 @@ static std::vector<Il2CppObject*> LoadTriggers(Il2CppObject* key, size_t* own) {
     *own = 0;
     // 68: a break action's open barrel isn't part of the gun's body then: its chambers are looked for there too
     NetItem* it = NetByKey(key);
-    if (Il2CppObject* bar = it && ns < 16 ? OpenBarrelOf(it->id) : nullptr) {
+    Il2CppObject* bar = it ? OpenBarrelOf(it->id) : nullptr;
+    if (bar && ns < 16) {
         bool have = false;
         for (int k = 0; k < ns; k++) have |= stuck[k] == bar;
         if (!have) stuck[ns++] = bar;
     }
     for (int b = -1; b < ns; b++) {
-        if (b >= 0 && NetByKey(stuck[b])) continue;  // an item of its own
+        if (b >= 0 && NetByKey(stuck[b]) && !(BarrelStaysOn() && stuck[b] == bar)) continue;  // an item of its own
         Il2CppObject* go = KeyGo(b < 0 ? key : stuck[b]);
         void* arr = UAlive(go) ? GetComponentsDeep(go, LD.type) : nullptr;
         for (uint32_t i = 0, c = arr ? il2cpp_array_length(arr) : 0; i < c; i++) {

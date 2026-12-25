@@ -106,8 +106,17 @@ struct HeldOut {
     double sent = 0;
     Vec3 mainAt = {}, leadThen = {}, leadNow = {};  // where its main grip was wanted in the last step, and the hand that wanted it there
     double mainSince = 0;
+    // 120: how it followed your hand, for one line when you let go
+    struct { std::string name; double since = 0; int steps = 0, helped = 0; float far = 0, most = 0, turn = 0, mostTurn = 0, least = 9; } felt;
 };
 static HeldOut g_heldOut[2];     // by the hand that leads
+static void HeldFelt(const HeldOut& o) {
+    const auto& f = o.felt;
+    static int logs = 0;
+    if (f.steps < 100 || NowSec() - f.since < 4.0 || !LogMore(logs, 60)) return;
+    LOG("held: your %s for %.0f s: behind your hand by %.1f mm and %.1f degrees on average, %.0f mm and %.0f degrees at most; answers %.2f at the least, weighs %.2f; your friend's hand steered it %d %% of that (120)",
+        f.name.c_str(), NowSec() - f.since, f.far / f.steps * 1000, f.turn / f.steps, f.most * 1000, f.mostTurn, f.least, o.mass, f.helped * 100 / f.steps);
+}
 static double FrameClock(double at) {  // the game's time of a step, on the clock the packets are stamped with
     float scale = g_time.mScale && MethodPtr(g_time.mScale) ? CallF(g_time.mScale) : 1.f;
     double d = scale > 0.01f ? (at - g_time.frameAt) / scale : 0;
@@ -139,6 +148,10 @@ static void HeldOutStep(HeldOut& o, double at, float step) {  // before the game
         if (!SanePose(&want) || HrLen({want.px - o.was.px, want.py - o.was.py, want.pz - o.was.pz}) > 5.f) want = is;
         HeldAt a = {FrameClock(at), PoseMul(want, o.rel), PoseMul(is, o.rel), walk, false};
         o.last = a, o.walk = walk;
+        uint32_t seen = 0;
+        const float far = HrLen({want.px - is.px, want.py - is.py, want.pz - is.pz}), turn = HrLen(HrTurn(is, want)) * 57.29578f;
+        auto& f = o.felt;
+        f.steps++, f.helped += PuppetSteers(o.id, &seen) != 0, f.far += far, f.turn += turn, f.most = fmaxf(f.most, far), f.mostTurn = fmaxf(f.mostTurn, turn), f.least = fminf(f.least, o.resp);
         for (int h = 0; h < 2; h++) if ((o.hands >> h & 1) && !(HandEvenOn() && (o.handSeen >> h & 1))) o.handAt[h] = PoseRel(a.want, o.handNow[h]);
         if (o.said.empty() || a.t - o.said.back().t > 0.0155 || a.t < o.said.back().t) {
             if (o.said.size() >= kHeldSaid - 1) o.said.erase(o.said.begin());
@@ -189,13 +202,15 @@ static void HeldOutFrame(double now, float dt) {
         for (auto& x : g_net) if (x.mine && x.heldLocal && x.heldHand == h && !x.lookalike && UAlive(x.key) && !HostOf(x)) { if (!n || x.key == lead) n = &x; if (x.key == lead) break; }
         Il2CppObject *ih = n && g_netPlayer ? HandOf(g_netPlayer, h) : nullptr, *in = UAlive(ih) ? RefAt(ih, IT.offHoldInteractable) : nullptr;
         if (n && (BunchOf(n->key) || !UAlive(in))) n = nullptr;
-        if (!n) { if (o.id) o = HeldOut(); continue; }
+        if (!n) { if (o.id) HeldFelt(o), o = HeldOut(); continue; }
         Il2CppObject *rb = VrbBody(n->key), *tr = KeyTransform(n->key);
         if (o.id != n->id || !(o.in == in) || !(o.rb == rb) || !(o.tr == tr)) {
+            if (o.id && o.id != n->id) HeldFelt(o);
             o = HeldOut();
             Il2CppObject *go = CallObj0(H.mCompGameObject, in), *thr = UAlive(go) ? GetComponent(go, NA.throwableType) : nullptr;
             if (!UAlive(thr) || !UAlive(rb) || !UAlive(tr)) continue;
             o.id = n->id, o.in = in, o.thr = thr, o.rb = rb, o.tr = tr;
+            o.felt.name = NN(*n), o.felt.since = NowSec();
         }
         o.epoch = n->epoch, o.hands = (uint8_t)(1 << h);
         if (UAlive(g_held[1 - h].vrb) && KeyVrb(g_held[1 - h].vrb) == KeyVrb(n->key)) o.hands = 3;

@@ -329,6 +329,9 @@ struct EcoApi {
     Il2CppObject* slotType = nullptr;  // the main menu's save slots
     const MethodInfo* mSlotDraw = nullptr;
     const MethodInfo* mLoadTree = nullptr;
+    const MethodInfo* mPlayerState = nullptr;       // Player.SaveState, what it gives (hands, pockets, clothes), and where a scene's end leaves it
+    FieldInfo* fBetween = nullptr;
+    size_t offWorn = 0, offPockets = 0, offInHand[2] = {0, 0};
     const MethodInfo *mRndGet = nullptr, *mRndSet = nullptr, *mRndInit = nullptr;
 } EA;
 
@@ -457,6 +460,7 @@ static struct Eco {
     uint32_t hostSave = 0;                      // ... and which
     bool wantHub = false;                       // joiner: the Hub is to be loaded again
     double hubAgain = 0;                        // ... and since when it is
+    bool bare = false;                          // joiner: just come from the menu: what they carry is from their own game
 } EC;
 struct EcoGuest {  // host: the session with one guest
     uint32_t helloSession = 0, helloEpoch = 0;  // whom you greeted
@@ -534,6 +538,13 @@ static void EcoResolve() {
         EA.treeType = TypeObj(Tree);
         EA.mLoadTree = FindMethod(Tree, "LoadState", 0);
     }
+    if (Il2CppClass *S = FindClass("Footlong.Serialization", "SavedPlayerState"), *P = FindClass("Footlong", "Player"), *Fl = FindClass("Footlong", "FLSceneManager"); S && P && Fl) {
+        EA.offWorn = FieldOff(S, "Wearables"), EA.offPockets = FieldOff(S, "Pockets");
+        EA.offInHand[0] = FieldOff(S, "HoldingInHandLeft"), EA.offInHand[1] = FieldOff(S, "HoldingInHandRight");
+        EA.mPlayerState = FindMethod(P, "SaveState", 1), EA.fBetween = FieldOf(Fl, "PlayerStateBetweenScenes");
+    }
+    LOG("the joiner comes into the host's Hub without what they carried in their own game (125): %s",
+        EA.offWorn && EA.offPockets && EA.offInHand[0] && EA.offInHand[1] && EA.mPlayerState && EA.fBetween ? "available" : "missing");
     EA.StoreMgr = FindClass("Footlong", "StoreManager");
     if (EA.Store && EA.StoreMgr) {
         EA.storeType = TypeObj(EA.Store);
@@ -1370,6 +1381,7 @@ static bool SwapSave() {
     DropOrderScripts();
     StoreRef(items, slot, scope);
     EC.swapped = true;
+    EC.bare = !TEST_SWITCH("OWNLOOT_OFF");
     if (CurrentScope() != scope) LOG("shared economy: the co-op save didn't take");
     void* ia[1] = {&index};
     SafeCall(EA.mSetActive, nullptr, ia, "switching to the co-op save");
@@ -1399,7 +1411,7 @@ static void RestoreSave(const char* why) {
     }
     FreeHandle(EC.own);
     FreeHandle(EC.ours);
-    EC.swapped = EC.hostIn = EC.wantHub = false;
+    EC.swapped = EC.hostIn = EC.wantHub = EC.bare = false;
     EC.hubAgain = 0;
     g_sceneShift = 0;
     g_ecoGuardFiles = false;  // last
@@ -2104,13 +2116,13 @@ static bool TakeSaveFiles(const std::vector<SaveFile>& files) {
     // what's our own and was changed since goes along (a closed save is never written by the game)
     EachComp(ours, [&](Il2CppObject*, Il2CppObject* c) {
         const char* cls = il2cpp_class_get_name(il2cpp_object_get_class(c));
-        if (SFL.mSave && (!strcmp(cls, "SettingsSaveData") || !strcmp(cls, "PlayerCosmeticsSaveData") || !strcmp(cls, "SavedPlayerHubState")))
+        if (SFL.mSave && (!strcmp(cls, "SettingsSaveData") || !strcmp(cls, "PlayerCosmeticsSaveData") || (!strcmp(cls, "SavedPlayerHubState") && !EC.bare)))
             SafeCall(SFL.mSave, c, nullptr, "keeping your settings and clothes");
     });
     std::vector<std::string> had;
     SaveFilesIn(dir, "", &had);
     for (auto& n : had)
-        if (SaveFileKind(n) != SK_OWN) unlink((dir + "/" + n).c_str());
+        if (SaveFileKind(n) != SK_OWN || (EC.bare && n.find("PlayerHubState.json") != std::string::npos)) unlink((dir + "/" + n).c_str());
     for (auto& f : files) {
         for (size_t i = f.name.find('/'); i != std::string::npos; i = f.name.find('/', i + 1)) MakeDir(dir + "/" + f.name.substr(0, i));
         FILE* w = fopen((dir + "/" + f.name).c_str(), "wb");
@@ -2154,6 +2166,31 @@ static void OnSaveFiles(Rd& r) {
     EC.hostSave = id;
 }
 
+// "Had my own loot when going into his game, like the gear I last got off with"
+static bool ComeBare() {
+    Il2CppObject* p = g_netPlayer;
+    if (!UAlive(p) || !EA.offWorn || !EA.offPockets || !EA.offInHand[0] || !EA.offInHand[1] || !EA.mPlayerState || !EA.fBetween) return false;
+    bool health = true;
+    void* a[1] = {&health};
+    Il2CppObject* s = SafeInvoke(EA.mPlayerState, p, a, "seeing what you carry");
+    if (!s) return false;
+    struct Keep { GcHandle h; ~Keep() { il2cpp_gchandle_free(h); } } keep{il2cpp_gchandle_new(s, true)};
+    int had = 0;
+    for (size_t off : {EA.offWorn, EA.offPockets}) {
+        Il2CppObject* arr = RefAt(s, off);
+        if (!arr) return false;
+        had += (int)il2cpp_array_length(arr);
+        *(uint64_t*)((char*)arr + 0x18) = 0;  // a list made just now, only for this: nothing in it
+    }
+    for (size_t off : EA.offInHand) had += RefAt(s, off) != nullptr, StoreRef(s, (char*)s + off, nullptr);
+    il2cpp_field_static_set_value(EA.fBetween, s);
+    Il2CppObject* now = nullptr;
+    il2cpp_field_static_get_value(EA.fBetween, &now);
+    if (now != s) return false;
+    LOG("125: what you carried in your own game (%d pockets, clothes and hands) stays there: you come into the host's Hub without it; your own save keeps it", had);
+    return true;
+}
+
 // The Hub once more, now that the save is the host's
 static void HubAgainFrame(double now) {
     if (EC.hubAgain && (!g_sceneShift || now - EC.hubAgain > 25.0)) {
@@ -2163,13 +2200,15 @@ static void HubAgainFrame(double now) {
     }
     if (!EC.wantHub || EC.hubAgain || g_here.loading || now - EC.sceneSince < 2.0) return;  // not into the middle of its start
     EC.wantHub = false;
+    struct Once { ~Once() { EC.bare = false; } } once;  // only as you come in: another save of the host's later takes nothing from you
     if (TEST_SWITCH("HUBAGAIN_OFF") || !R.startOk || g_here.fac || Alive(g_here.board) || !R.Hub || !InHub()) {
         for (Il2CppObject* tree : EA.mLoadTree ? AllOf(EA.treeType) : std::vector<Il2CppObject*>()) SafeCall(EA.mLoadTree, tree, nullptr, "decorating the tree");
         LOG("the host's save came while you weren't in the Hub: it's built from it when you get there (125)");
         return;
     }
     const std::string id = SceneText(R.fCurrent);
-    if (id.empty() || !LoadScene(id, 1, true)) {
+    const bool bare = !id.empty() && EC.bare && ComeBare();
+    if (id.empty() || !LoadScene(id, bare ? 2 : 1, true)) {
         LOG("the Hub can't be loaded again: who stands there may differ until you come back to it");
         return;
     }

@@ -7,11 +7,14 @@ struct PlayerWound {
     uint8_t part = 2, partB = 2, kind = 0;
     bool line = false, fresh = false;  // fresh: just happened, not told again
     Vec3 a = {0, 0, 0}, b = {0, 0, 0};  // in the part's space, on its skin
-    float r = 0, dmg = 0, deform = 0;
+    float r = 0, dmg = 0, deform = 0, rb = 0;  // rb: a line's width at its other end, 0: the same
+    int8_t by = 0;                             // the friend who did it (g_who), 0: nobody
+    double at = 0;                             // a guess: when it was drawn
 };
+struct GoreBlade { int part = -1; Vec3 a = {}, b = {}; double last = -1e9, vfx = 0, sound = 0; };  // pvpgore.inc
 static const size_t kPwMax = 64;       // the game's renderer is a picture: it takes any number
 static const float kPwSkin = 0.15f;    // SosigSkeleton.ClosestPointOnBone: a part is 0.15 thick, round at 0.15 above and below
-static const float kPwTop = 2.f;       // PlayerTakeDamage's own most
+static const float kPwTop = 4.f;       // a bullet's most on a Sosig (PlayerTakeDamage's own: 2)
 static const double kPwFade = 1.5;     // so long a healing takes to be seen
 
 struct PwSkinnedBody {  // something the game draws marks on: the ghost, or a mirror's body
@@ -20,6 +23,9 @@ struct PwSkinnedBody {  // something the game draws marks on: the ghost, or a mi
     double until = 0;
     bool clear = false;               // ...and then nothing at all is left
 };
+static bool GoreOn();  // pvpgore.inc
+struct GoreSize { float r = 0, strong = 0, out = 0; };  // a bullet's mark (out: how wide it comes out again, 0: it stays in)
+static GoreSize g_goreTaking;                          // ...of the one that's hitting you just now (pvp.inc)
 static struct {
     bool tried = false, ok = false;
     size_t offHealth = 0, offMax = 0, offEntity = 0, offMelee = 0, offBlades = 0;  // Player, Sosig, SosigHoldable, MeleeWeapon
@@ -42,6 +48,8 @@ static struct {
 } PW;
 struct PwFriend {  // a friend's, on their ghost
     std::vector<PlayerWound> theirs, draw;  // all of them; what isn't on the ghost yet
+    std::vector<PlayerWound> guess;         // drawn here as you did it, their game hasn't said so yet (pvpgore.inc)
+    double cutMeant = -1e9;
     PwSkinnedBody skin;
     GcHandle dog = 0;
     uint32_t peer = 0, worn = 0, told = 0;  // told: their game that knows yours
@@ -143,9 +151,10 @@ static void PwTakeOff(std::vector<PlayerWound>& v, float dmg, float deform) {
 }
 // The same spot again (a laser, a burst): one mark that gets stronger
 static bool PwAdd(std::vector<PlayerWound>& v, PlayerWound& w) {
+    const float top = w.by ? kPwTop : 2.f;
     for (auto& o : v)
         if (!w.line && !o.line && o.part == w.part && Len2(Minus(o.a, w.a)) < 0.03f * 0.03f) {
-            const float d = fminf(w.dmg, fmaxf(0, kPwTop - o.dmg)), f = fminf(w.deform, fmaxf(0, kPwTop - o.deform));
+            const float d = fminf(w.dmg, fmaxf(0, top - o.dmg)), f = fminf(w.deform, fmaxf(0, top - o.deform));
             if (d < 0.01f && f < 0.01f && w.r <= o.r * 1.2f) return false;
             w.dmg = d, w.deform = f;
             o.dmg += d, o.deform += f, o.r = fmaxf(o.r, w.r);
@@ -219,7 +228,7 @@ static void PwHit(Il2CppObject* player, const char* sum, float lost, bool sound,
         if (!SaneF(v)) return;
     PlayerWound w;
     const float feet = g_myFloor == g_myFloor ? g_myFloor : head.y - 1.6f, even = fmaxf(0, fminf(1.f, (lost - 1.f) / 99.f));
-    w.r = even * 0.39f + 0.01f, w.dmg = w.deform = fminf(lost / 5.f, kPwTop);  // as PlayerMirrorBody.PlayerTakeDamage
+    w.r = even * 0.39f + 0.01f, w.dmg = w.deform = fminf(lost / 5.f, 2.f);  // as PlayerMirrorBody.PlayerTakeDamage
     const bool nowhere = Len2(at) < 1e-8f, push = Len2(dir) > 1e-8f;
     if (!scaled) {  // Player.ApplyFallDamage: at your feet, and a dent
         w.kind = PWK_FALL, w.dmg = 0, w.r = 0.15f;
@@ -236,15 +245,16 @@ static void PwHit(Il2CppObject* player, const char* sum, float lost, bool sound,
         if (push && !PwBlade(sum, at)) {  // SosigLink.BluntHit: a dent, no wound, at most 0.1 wide
             w.kind = PWK_CLUB, w.dmg = 0, w.r = 0.1f, w.deform = fmaxf(0.17f, fminf(1.f, lost / 30.f));
         } else {  // SosigLink.UpdateCut: a line 0.05 wide, damage twice the dent
-            w.kind = PWK_BLADE, w.r = 0.05f, w.dmg = fmaxf(0.4f, fminf(kPwTop, lost / 10.f)), w.deform = w.dmg * 0.5f;
+            w.kind = PWK_BLADE, w.r = 0.05f, w.dmg = GoreOn() && PvpTaking() ? fmaxf(0.3f, fminf(1.2f, lost / 25.f)) : fmaxf(0.4f, fminf(2.f, lost / 10.f)), w.deform = w.dmg * 0.5f;
             Vec3 out = VNorm({at.x - head.x, Len2(Minus(at, head)) < 0.25f * 0.25f ? at.y - head.y : 0, at.z - head.z});
             Vec3 v = push ? VNorm(dir) : Vec3{out.z, 0, -out.x};
             Vec3 along = VAdd(v, out, -VDot(v, out));
             if (Len2(along) > 0.25f) {  // else it was a stab: a spot
                 along = VNorm(along);
                 w.line = true;
-                w.partB = PwPlace(head, rot, feet, VAdd(at, along, 0.13f), &w.b);
-                at = VAdd(at, along, -0.13f);
+                const float half = GoreOn() && PvpTaking() ? fmaxf(0.04f, fminf(0.13f, lost * 0.003f)) : 0.13f;  // a scratch isn't a gash
+                w.partB = PwPlace(head, rot, feet, VAdd(at, along, half), &w.b);
+                at = VAdd(at, along, -half);
             }
         }
     }
@@ -252,7 +262,11 @@ static void PwHit(Il2CppObject* player, const char* sum, float lost, bool sound,
     if (!w.line) w.partB = w.part, w.b = w.a;
     // PVPHOLE_OFF: the game's mark
     static const bool wide = TEST_SWITCH("PVPHOLE_OFF");
-    if (!wide && w.kind == PWK_SHOT && PvpTaking()) {
+    if (PvpTaking()) w.by = (int8_t)g_who;
+    if (GoreOn() && w.kind == PWK_SHOT && PvpTaking() && g_goreTaking.r > 0) {  // the same hole the shooter's game has drawn already
+        w.r = g_goreTaking.r, w.dmg = w.deform = g_goreTaking.strong;
+        if (g_goreTaking.out > 0 && push) w.line = true, w.rb = g_goreTaking.out, w.partB = PwPlace(head, rot, feet, VAdd(at, VNorm(dir), 0.24f), &w.b);
+    } else if (!wide && w.kind == PWK_SHOT && PvpTaking()) {
         w.r = 0.018f + 0.0004f * fminf(50.f, lost), w.deform = fminf(w.deform, 0.6f);
         if (lost > 25 && push) {
             const Vec3 d = VNorm(dir);
@@ -281,7 +295,7 @@ static void hk_PlayerDamage(Il2CppObject* self, void* sum, bool sound, bool vfx,
     const float is = *health, lost = was - is;
     PW.last = is;
     if (!(lost > 0) || !SaneF(lost)) return;
-    for (auto& m : PW.mirrors) m.top = fmaxf(m.top, fminf(kPwTop, lost / 5.f));
+    for (auto& m : PW.mirrors) m.top = fmaxf(m.top, fminf(2.f, lost / 5.f));
     if (is > 0) PwHit(self, (const char*)sum, lost, sound, vfx, scaled, now);
 }
 // A mark drawn while you're being hurt is on a mirror's body (wounds.inc asks): remembered, so it can heal there too
@@ -297,10 +311,10 @@ static bool PlayerWoundMirror(Il2CppObject* rend) {
     return true;
 }
 
-static void PwPut(Wr& m, const PlayerWound& w) {
-    m.u8(w.part), m.u8(w.partB), m.u8(w.kind | (w.line ? 128 : 0));
+static void PwPut(Wr& m, const PlayerWound& w, bool all) {
+    m.u8(w.part), m.u8(w.partB), m.u8(w.kind | (w.line ? 128 : 0) | (!all && w.by && w.by == g_who ? 64 : 0));
     m.f(w.a.x), m.f(w.a.y), m.f(w.a.z);
-    if (w.line) m.f(w.b.x), m.f(w.b.y), m.f(w.b.z);
+    if (w.line) m.f(w.b.x), m.f(w.b.y), m.f(w.b.z), m.f(w.rb);
     m.f(w.r), m.f(w.dmg), m.f(w.deform);
 }
 static void PwTell() {
@@ -319,7 +333,7 @@ static void PwTell() {
             if (heal) m.f(PW.heal[0]), m.f(PW.heal[1]);
             const size_t n = v.size() < kPwMax ? v.size() : kPwMax;
             m.u8((uint8_t)n);
-            for (size_t i = v.size() - n; i < v.size(); i++) PwPut(m, v[i]);
+            for (size_t i = v.size() - n; i < v.size(); i++) PwPut(m, v[i], all);
             MsgSend(m.s);
             PW.nTold += (int)n;
         }
@@ -369,9 +383,11 @@ static void PwMine(double now, float dt) {
 // ==== the friend's: on the ghost ====
 
 static void PwForget(bool slow) {
-    PG.theirs.clear(), PG.draw.clear();
+    PG.theirs.clear(), PG.draw.clear(), PG.guess.clear();
     if (PG.skin.rend) PwHealBody(PG.skin, slow ? kPwTop : 0, slow ? kPwTop : 0, true, slow);
 }
+static bool GoreMeant(uint8_t kind);
+static void GoreFrame(double now);
 static void OnPlayerWounds(const std::string& msg) {
     if (PwOff()) return;
     Rd r(msg);
@@ -384,11 +400,11 @@ static void OnPlayerWounds(const std::string& msg) {
     for (int i = 0; i < n && !r.bad; i++) {
         PlayerWound w;
         w.part = r.u8(), w.partB = r.u8(), w.kind = r.u8();
-        w.line = w.kind & 128, w.kind &= 127;
+        w.line = w.kind & 128, w.by = w.kind & 64 ? 1 : 0, w.kind &= 63;
         w.a.x = r.f(), w.a.y = r.f(), w.a.z = r.f(), w.b = w.a;
-        if (w.line) w.b.x = r.f(), w.b.y = r.f(), w.b.z = r.f();
+        if (w.line) w.b.x = r.f(), w.b.y = r.f(), w.b.z = r.f(), w.rb = r.f();
         w.r = r.f(), w.dmg = r.f(), w.deform = r.f();
-        if (r.bad || n > (int)kPwMax || w.part > 3 || w.partB > 3 || w.kind >= PWK_COUNT || !near(w.a) || !near(w.b) || !(w.r > 0 && w.r <= 1.f) ||
+        if (r.bad || n > (int)kPwMax || w.part > 3 || w.partB > 3 || w.kind >= PWK_COUNT || !near(w.a) || !near(w.b) || !(w.r > 0 && w.r <= 1.f) || !(w.rb >= 0 && w.rb <= 1.f) ||
             !(w.dmg >= 0 && w.dmg <= kPwTop) || !(w.deform >= 0 && w.deform <= kPwTop))
             return;
         w.fresh = !(flags & 1);
@@ -401,7 +417,8 @@ static void OnPlayerWounds(const std::string& msg) {
         if (PG.skin.rend) PwHealBody(PG.skin, d, f, false, true);
     }
     for (auto& w : got)
-        if (PwAdd(PG.theirs, w) && PG.draw.size() < 2 * kPwMax) PG.draw.push_back(w);
+        if (w.by && GoreOn() && GoreMeant(w.kind)) continue;  // drawn already, as you did it
+        else if (PwAdd(PG.theirs, w) && PG.draw.size() < 2 * kPwMax) PG.draw.push_back(w);
 }
 static Vec3 PwWorld(Il2CppObject* bone, Vec3 p) { return ((Vec3(*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(WD.mFwd))(bone, p, WD.mFwd); }
 // The one who hurts them sees it at once, not when their game has said how much it was (a long way there and back)
@@ -461,6 +478,22 @@ static void PwClothes(Il2CppObject* rend) {
     static int logs = 0;
     if (LogMore(logs, 5)) LOG("your friend's clothes show their wounds too (%d pieces)", n);
 }
+static void PwDrawOn(Il2CppObject* rend, const PlayerWound& w) {
+    Il2CppObject *a = g_dog.skelBones[w.part], *b = g_dog.skelBones[w.partB];
+    if (!Alive(a) || !Alive(b)) return;
+    if (PG.skin.until && PW.mHealNow) {  // still healing: that first, or it would take from the new one
+        float none = 0;
+        void* h[3] = {&PG.skin.left[0], &PG.skin.left[1], &none};
+        if (PG.skin.clear) SafeInvoke(PW.mReset, rend, nullptr, "a player's wounds are healed");
+        else SafeInvoke(PW.mHealNow, rend, h, "a player's wounds healing");
+        PG.skin.until = 0, PG.skin.left[0] = PG.skin.left[1] = 0, PG.skin.clear = false;
+    }
+    const Vec3 at = PwWorld(a, w.a);
+    g_woundReplay = true;
+    if (w.line) ((AddLineFn)MethodPtr(WD.mLine))(rend, at, w.r, PwWorld(b, w.b), w.rb > 0 ? w.rb : w.r, w.dmg, w.deform, 0, WD.mLine);
+    else ((AddDamageFn)MethodPtr(WD.mAdd))(rend, at, w.r, w.dmg, w.deform, 0, WD.mAdd);
+    g_woundReplay = false;
+}
 static void PwTheirs(double now, float dt) {
     if (PG.peer != E.peerSession) {  // another game over there
         PG.peer = E.peerSession;
@@ -485,9 +518,11 @@ static void PwTheirs(double now, float dt) {
         PG.skin = PwSkinnedBody();
         PG.skin.rend = il2cpp_gchandle_new(rend, false);
         PG.worn = 0;
+        PG.guess.clear();
         PG.draw = PG.theirs;
         for (auto& w : PG.draw) w.fresh = false;
     }
+    GoreFrame(now);
     PwPlay(PG.skin, now, dt);
     PwClothes(rend);
     if (!*((uint8_t*)rend + PW.offOn)) return;  // switched off in this player's settings, or not started up yet
@@ -496,18 +531,8 @@ static void PwTheirs(double now, float dt) {
         const PlayerWound& w = PG.draw[n];
         Il2CppObject *a = g_dog.skelBones[w.part], *b = g_dog.skelBones[w.partB];
         if (!Alive(a) || !Alive(b)) continue;
-        if (PG.skin.until && PW.mHealNow) {  // still healing: that first, or it would take from the new one
-            float none = 0;
-            void* h[3] = {&PG.skin.left[0], &PG.skin.left[1], &none};
-            if (PG.skin.clear) SafeInvoke(PW.mReset, rend, nullptr, "a player's wounds are healed");
-            else SafeInvoke(PW.mHealNow, rend, h, "a player's wounds healing");
-            PG.skin.until = 0, PG.skin.left[0] = PG.skin.left[1] = 0, PG.skin.clear = false;
-        }
         const Vec3 at = PwWorld(a, w.a);
-        g_woundReplay = true;
-        if (w.line) ((AddLineFn)MethodPtr(WD.mLine))(rend, at, w.r, PwWorld(b, w.b), w.r, w.dmg, w.deform, 0, WD.mLine);
-        else ((AddDamageFn)MethodPtr(WD.mAdd))(rend, at, w.r, w.dmg, w.deform, 0, WD.mAdd);
-        g_woundReplay = false;
+        PwDrawOn(rend, w);
         PW.nDrawn++;
         static int logs = 0;
         if (LogMore(logs, 20)) LOG("your friend was hurt by %s: drawn on part %d of their body", kPwName[w.kind], w.part);

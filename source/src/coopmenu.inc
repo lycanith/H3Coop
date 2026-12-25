@@ -105,17 +105,17 @@ static CoopItem CoopItemOf(int i) {
         case CB_MAIN: return {CP_CLOSED | CP_CHOOSE | CP_TYPE | CP_STATUS | CP_KIND | CP_LIST | CP_FIND, true, 452, 182, 323, 120, 51};  // one word in the middle, nothing under it
         case CB_HOST: return {CP_CHOOSE, true, -414, -190.5f, 398.9f, 585.8f, 68, 130, 120, -60, 260, 29};  // these three: CoopLayOut
         case CB_JOIN: return {CP_CHOOSE, true, 0, -190.5f, 398.9f, 585.8f, 68, 130, 120, -60, 260, 29};
-        case CB_FRIEND: return {CP_CHOOSE, true, 414, -190.5f, 398.9f, 585.8f, 48, 146, 130, -60, 260, 29};
-        case CB_LIST: return {CP_CHOOSE, true, 414, -190.5f, 398.9f, 585.8f, 56, 146, 130, -60, 260, 29};
+        case CB_FRIEND: return {CP_CHOOSE, true, 414, -190.5f, 398.9f, 585.8f, 48, 130, 130, -60, 260, 29};  // the four titles stand at one height
+        case CB_LIST: return {CP_CHOOSE, true, 414, -190.5f, 398.9f, 585.8f, 48, 130, 130, -60, 260, 29};
         case CB_PRIVATE: return {CP_KIND, true, -215, -118, 398.9f, 440, 68, 120, 120, -65, 260, 29};
         case CB_PUBLIC: return {CP_KIND, true, 215, -118, 398.9f, 440, 68, 120, 120, -65, 260, 29};
         case CB_MOST: return {CP_KIND, true, 0, -418, 828.9f, 120, 51};
-        case CB_HEAD: return {CP_LIST, false, -230, 100, 980, 56, 42};
+        case CB_HEAD: return {CP_LIST, false, 0, 94, 1100, 52, 42};
         case CB_NONE: return {CP_LIST, false, 0, -150, 1150, 200, 42};
         case CB_PREV: return {CP_LIST, true, -640, -432, 160, 90, 50};
         case CB_PAGE: return {CP_LIST, false, -480, -432, 140, 90, 34};
         case CB_NEXT: return {CP_LIST, true, -320, -432, 160, 90, 50};
-        case CB_FIND: return {CP_LIST, true, 95, -432, 380, 90, 42};
+        case CB_FIND: return {CP_LIST, true, 0, -432, 380, 90, 42};
         case CB_FRESH: return {CP_LIST, true, 530, -432, 380, 90, 42};
         case CB_SWITCH: return {CP_STATUS, true, -215, -415, 398.9f, 120, 46};
         case CB_CODE: return {CP_STATUS, true, 0, -415, 398.9f, 120, 46};
@@ -259,7 +259,7 @@ static bool CoopMake(int i) {
             t.sub = sc && il2cpp_array_length(sc) ? (Il2CppObject*)ArrayAt(sc, 0) : nullptr;
             ok = ok && t.sub && CoopFont(t.sub, it.subFont, it.row ? 516 : 258);
             if (it.row) ok = ok && CoopFont(title, it.font, 513) && CoopPut(tr, false, -it.w / 2 + 330, 0, 600, it.h - 16) && CoopPut(CoopRect(sub), false, it.w / 2 - 405, 0, 750, it.h - 16);
-            else ok = ok && CoopPut(tr, false, 0, it.textY, it.w - 40, it.textH) && CoopPut(CoopRect(sub), false, 0, it.subY, it.w - 50, it.subH);
+            else ok = ok && CoopPut(tr, false, 0, it.textY, it.w - 90, it.textH) && CoopPut(CoopRect(sub), false, 0, it.subY, it.w - 50, it.subH);
         } else ok = ok && CoopPut(tr, true, 0, 0, -24, -16);
     }
     if (CM.setName) {
@@ -397,7 +397,7 @@ static CoopWords CoopCodeWords();
 static CoopWords CoopWordsNow() {
     if (CoopOpen()) {
         const bool in = LobbyIsPublic();
-        const std::string code = g_lm.showCode && M_.code.size() == 6 && !M_.token.empty() ? CoopCode(M_.code) : TX("Public lobby");
+        const std::string code = g_lm.showCode && M_.code.size() == 6 && !M_.token.empty() ? CoopCode(M_.code) : TX("Public Lobby");
         const char* wait = TX("Go back and load your save. Lobby settings are on your wrist, under Co-op.");
         switch (M_.say) {
             case MS_WAITING: return {in ? TX("Your lobby is public. Anybody can join.") : TX("Making your lobby public..."), code, wait, TX("public lobby")};
@@ -496,7 +496,7 @@ static void CoopLayOut() {
         if (!UAlive(t.go) || !UAlive(t.title) || !UAlive(t.sub)) continue;
         const float w = n == 4 ? 345 : it.w;
         CoopPut(CoopRect(t.go), false, CoopAside(n, k), it.y, w, it.h);
-        CoopPut(CallObj0(H.mCompTransform, t.title), false, 0, it.textY, w - 40, it.textH);
+        CoopPut(CallObj0(H.mCompTransform, t.title), false, 0, it.textY, w - 90, it.textH);
         CoopPut(CallObj0(H.mCompTransform, t.sub), false, 0, it.subY, w - 50, it.subH);
     }
 }
@@ -580,15 +580,15 @@ static void CoopWrite() {
     if (g_cm.page == CP_CHOOSE) {
         put(CB_HOST, TX("Host"), TX("Up to three others can join you.\n\nYou all play in your save."));
         put(CB_JOIN, TX("Join"), TX("Type in a lobby's code.\n\nYou play in the host's save. Yours isn't changed."));
-        put(CB_FRIEND, TX("Back to last lobby"), MeetCanReturn() == MEET_HOST ? TX("Host it again, with the same code.") : TX("Rejoin without typing the code."));
-        put(CB_LIST, TX("Public lobbies"), TX("Lobbies anybody can join.\n\nThey see your account's name."));
+        put(CB_FRIEND, TX("Back to Last Lobby"), MeetCanReturn() == MEET_HOST ? TX("Host it again, with the same code.") : TX("Rejoin without typing the code."));
+        put(CB_LIST, TX("Public Lobbies"), TX("Lobbies anybody can join.\n\nThey see your account's name."));
         CoopLayOut();
     } else if (g_cm.page == CP_KIND) {
         put(CB_PRIVATE, TX("Private"), TX("Only players with your code can join."));
         put(CB_PUBLIC, TX("Public"), TX("Anybody can join. The list shows your account's name.\n\nYou can change this on your wrist."));
-        put(CB_MOST, TF("Max players: {1}", {std::to_string(MostMine())}));
+        put(CB_MOST, TF("Max Players: {1}", {std::to_string(MostMine())}));
     } else if (g_cm.page == CP_LIST) {
-        put(CB_HEAD, g_lm.find.empty() ? TX("Public lobbies") : TF("Public lobbies with \"{1}\"", {g_lm.find}));
+        put(CB_HEAD, g_lm.find.empty() ? TX("Public Lobbies") : TF("Public Lobbies with \"{1}\"", {g_lm.find}));
         for (int k = 0; k < kCoopRows; k++)
             if (const LobbyRow* r = CoopRowAt(k)) {
                 std::string a, b;
@@ -599,7 +599,7 @@ static void CoopWrite() {
         put(CB_NONE, CoopListNote());
         put(CB_PREV, "<"), put(CB_NEXT, ">");
         put(CB_PAGE, TF("Page {1}", {std::to_string(g_lm.no)}));
-        put(CB_FIND, g_lm.find.empty() ? TX("Search") : TX("Show all"));
+        put(CB_FIND, g_lm.find.empty() ? TX("Search") : TX("Show All"));
         put(CB_FRESH, TX("Refresh"));
     } else if (g_cm.page == CP_FIND) {
         put(CB_TYPED, g_lm.find + "_");
@@ -622,10 +622,10 @@ static void CoopWrite() {
         put(CB_SAY, w.say);
         put(CB_BIG, w.big.empty() ? " " : w.big);
         put(CB_WHY, w.why.empty() ? " " : w.why);
-        put(CB_AGAIN, M_.stopped ? TX("Try again") : TX("Go on"));
+        put(CB_AGAIN, M_.stopped ? TX("Try Again") : TX("Go On"));
         put(CB_STOP, M_.stopped ? TX("OK") : TX("Stop"));
-        put(CB_SWITCH, LobbyIsPublic() ? TX("Make it private") : LobbyWantsPublic() ? TX("Keep it private") : TX("Make it public"));
-        put(CB_CODE, g_lm.showCode ? TX("Hide the code") : TX("Show the code"));
+        put(CB_SWITCH, LobbyIsPublic() ? TX("Make It Private") : LobbyWantsPublic() ? TX("Keep It Private") : TX("Make It Public"));
+        put(CB_CODE, g_lm.showCode ? TX("Hide the Code") : TX("Show the Code"));
         CoopStatusLayOut();
     }
 }

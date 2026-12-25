@@ -16,14 +16,15 @@ static void SimMove(float to) {
 #include <algorithm>
 #include <set>
 static FClass kBarCol{"BoxCollider"}; static std::set<std::pair<void*, void*>> g_barLets;
-static FClass kBarrelPoint{"GrabPoint"}; static bool g_barrelHeld = false, g_shellIn = false;
+static FClass kBarrelPoint{"GrabPoint"}; static bool g_barrelHeld = false, g_shellIn = false; static FObj* g_rackLook = nullptr;  // what your fingers are shown on
 static decltype(il2cpp_runtime_invoke) g_rackWas = nullptr;
 static Il2CppObject* RackInvoke(const MethodInfo* m, void* self, void** a, Il2CppObject** exc) {
     static struct { void* k; void* mon; union { bool v; float f; }; } box = {}; FObj* o = (FObj*)self; *exc = nullptr;
     if (m == RK.mMove) { if (o == g_rs.bolt) SimMove(*(float*)a[0]); else g_copyMoved++; return nullptr; }
     if (m == RK.mDraw) { FObj* an = FLD(o, RB_ANIM, FObj*); Vec3 s = FLD(an, RA_START, Vec3); FLD(an, RA_TR, FObj*)->pos = {s.x, s.y, s.z - FLD(o, RB_LEN, float) * FLD(o, RB_POS, float)}; return nullptr; }
     if (m == PT.mGrip) { box.f = 0; box.v = g_rackGrip && o == g_hand[1]; return (Il2CppObject*)&box; }
-    if (m == PT.mSetGrab || m == PT.mTimerSet) return nullptr;
+    if (m == PT.mSetGrab) { g_rackLook = (FObj*)a[0]; return nullptr; }
+    if (m == PT.mTimerSet) return nullptr;
     if (BX.mIsTrigger && m == BX.mIsTrigger) { box.f = 0; box.v = FLD(o, 0x20, bool); return (Il2CppObject*)&box; }
     if (BX.mIsTrigger && m == BL.mIgnore) { std::pair<void*, void*> k(a[0], a[1]); if (*(bool*)a[2]) g_barLets.insert(k); else g_barLets.erase(k); return nullptr; }
     if (m == BX.mHeld) { box.f = 0; box.v = g_barrelHeld; return (Il2CppObject*)&box; }
@@ -162,6 +163,14 @@ static void PartRackTest(const std::function<void(bool, const char*)>& check) {
       crun(0.3, 38, 2, 0.02f); crun(0.4, 2, 2, 0.02f); check(it && asks == 1 && !FLD(g2, 0x40, bool) && fabsf(shownAng()) < 1, "your hand at the forend of the open gun has the barrel, not the grip, and shuts it (120, 1202)");
       g_rackGrip = false; crun(0.2, 60, 60, 0.4f); FLD(g2, 0x40, bool) = true; g_coachAng = 40; crun(0.4, 60, 60, 0.4f); along = -0.04f; crun(0.05, 40, 40, 0); g_rackGrip = true; crun(0.1, 40, 40, 0); check(!PartnerHolding(1) || g_partHold[1].entry != kBarrelPart, "...a hand at the shells hasn't got it (68, 1203)");
       along = 0.45f; g_rackGrip = false; crun(0.3, 60, 60, 0.4f); g_partnerParts = partsWas; asks = 0; }
+    // 3216, 3217: the new shotgun and the small pistol
+    { auto bx = BX; const size_t par = NA.offGpParents; auto ld = LD; NA.offGpParents = 0x20; BX.pointType = (Il2CppObject*)&kBarrelPoint; FObj *in = New(&kInter), *gp = New(&kBarrelPoint); FLD(in, NA.offInteractableVrb, FObj*) = FLD(g1, 0x20, FObj*); FLD(gp, 0x20, void*) = MkList({in}); gp->go = r1; r1->comps.push_back(gp);
+      g_rackGrip = false; crun(0.6, 60, 60, 0.4f); FLD(g2, 0x40, bool) = true; g_coachAng = 40; crun(0.4, 60, 60, 0.4f); g_rackLook = nullptr; crun(0.05, 40, 40, 0.02f); g_rackGrip = true; crun(0.1, 40, 40, 0.02f); const bool on = PartnerHolding(1) && g_rackLook == gp && !g_partHold[1].puppet; g_rackGrip = false; crun(0.1, 40, 40, 0.4f);
+      check(on && !PartnerHolding(1), "3216: your hand on the open barrel of your friend's shotgun is shown closed around it (120, BARRELHAND_OFF)");
+      static FClass kLoadT{"RoundLoadTrigger"}; FObj* trig = New(&kLoadT); trig->go = r2; r2->comps.push_back(trig); LD.type = (Il2CppObject*)&kLoadT; ActFor(4702); g_pup[0] = Pup(); g_pup[0].gun = 4702; Il2CppObject* bar = (Il2CppObject*)FLD(g2, 0x20, FObj*); bool stays = OpenBarrelOf(4702) == bar;
+      for (int i = 0; i < 4; i++) stays &= PupGive(0, bar, NowSec()); size_t own = 0; NetItem* gun = NetById(4702); const bool loads = gun && LoadTriggers(gun->key, &own).size() == 1;
+      check(stays && !g_pup[0].gift && !NetByKey(bar) && loads, "3217: your friend's hand on your open barrel: it isn't taken for a thing that came off, and rounds still go in (66, BARRELISGUN_OFF)");
+      g_pup[0] = Pup(); r2->comps.pop_back(); r1->comps.pop_back(); BX = bx; LD = ld; NA.offGpParents = par; crun(0.3, 60, 60, 0.4f); }
     // an open hand, from below; and one from above
     g_rackGrip = false; crun(0.3, 60, 60, 0.4f); FLD(g2, 0x40, bool) = true; g_coachAng = 40; asks = 0; crun(0.4, 60, 60, 0.4f); crun(0.15, 40, 40, -0.05f); crun(0.3, 40, 0, -0.05f);
     check(!asks && fabsf(shownAng() - 40) < 3, "an open hand that goes away above the barrel doesn't take it along (120)");

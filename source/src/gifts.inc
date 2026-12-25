@@ -4,7 +4,9 @@
 struct GiftApi {
     bool tried = false, ok = false;
     Il2CppObject* type = nullptr;
-    size_t offGifts = 0, offOpened = 0, offId = 0, offBox = 0, offCall = 0;
+    size_t offGifts = 0, offOpened = 0, offId = 0, offBox = 0, offCall = 0, offMore = 0;
+    Il2CppObject* wrapType = nullptr;
+    size_t offWrapRends = 0, offWrapMats = 0, offWrap = 0;
     const MethodInfo* mSave = nullptr;
 } GF;
 struct GiftOne {
@@ -12,7 +14,12 @@ struct GiftOne {
     Pin gift, call;     // the game's own entry; what its box calls when it's opened
     uint32_t item = 0;  // the shared box, ours or a friend's
     double told = -1e9;
+    Pin wrapBox, wrap;  // the box looked at last, and what picks its wrapping
 };
+static std::map<std::string, uint8_t> g_giftWrap;  // which wrapping each has, for as long as you're together
+static double g_giftsSince = 0;
+struct GiftSpot { Vec3 at; double t; };
+static std::vector<GiftSpot> g_giftSpots;  // presents opened by us that have more in them than fits in the box
 static std::vector<GiftOne> g_gifts;
 static Pin g_giftMaker;
 static std::map<std::string, uint32_t> g_giftHeard;  // said by a friend; perhaps the box isn't here yet
@@ -37,11 +44,16 @@ static void ResolveGifts() {
         GF.offId = FieldOff(G, "ID");
         GF.offBox = FieldOff(G, "_spawnedGift");
         GF.offCall = FieldOff(B, "OnOpened");
+        GF.offMore = FieldOff(G, "AdditionalItems");
+        if (Il2CppClass* Mr = FindClass("Footlong", "MaterialRandomizer")) {
+            GF.offWrapRends = FieldOff(Mr, "renderers"), GF.offWrapMats = FieldOff(Mr, "mats"), GF.offWrap = FieldOff(Mr, "randomMatIndex");
+            if (GF.offWrapRends && GF.offWrapMats && GF.offWrap && U.mSetSharedMaterial) GF.wrapType = TypeObj(Mr);
+        }
         GF.ok = GF.offGifts && GF.offOpened && GF.mSave && GF.offId && GF.offBox && GF.offCall && SH.offStorable && SH.boxType;
         const MethodInfo* start = GF.ok ? FindMethod(S, "Start", 0) : nullptr;
         if (start) SwapMethodPtr(start, (void*)hk_GiftStart, (void**)&orig_GiftStart);
     }
-    LOG("the Hub's presents are shared: %s", GF.ok ? "available" : "missing");
+    LOG("the Hub's presents are shared: %s; the same wrapping for everyone: %s", GF.ok ? "available" : "missing", GF.wrapType ? "available" : "missing");
 }
 
 static Il2CppObject* GiftBox(const GiftOne& g) {
@@ -49,7 +61,7 @@ static Il2CppObject* GiftBox(const GiftOne& g) {
     return UAlive(b) ? b : nullptr;
 }
 static void GiftsForget() {
-    for (auto& g : g_gifts) g.gift = nullptr, g.call = nullptr;
+    for (auto& g : g_gifts) g.gift = nullptr, g.call = nullptr, g.wrapBox = nullptr, g.wrap = nullptr;
     g_gifts.clear();
     g_giftMaker = nullptr;
 }
@@ -88,7 +100,11 @@ static void GiftOwnGoes(GiftOne& g, const char* why) {
     Il2CppObject* b = GiftBox(g);
     if (!b || GiftShared(b)) return;
     LOG("present %s: %s; ours goes", g.id.c_str(), why);
-    DestroyWhole(RefAt(b, SH.offStorable));
+    // its body, not its Storable: until 0.57 that was taken for a body
+    Il2CppObject *st = RefAt(b, SH.offStorable), *v = UAlive(st) ? StorableVrb(st) : nullptr;
+    if (UAlive(v)) DestroyWhole(v);
+    else DestroyLater(CallObj0(H.mCompGameObject, b));
+    StoreRef(g.gift, (char*)(Il2CppObject*)g.gift + GF.offBox, nullptr);
 }
 // A friend opened it
 static void GiftMark(GiftOne& g, bool save) {
@@ -113,10 +129,100 @@ static void ShowGifts(const J& is) {  // economy.inc: the host's save says which
             if (a->a[i].v == '"' + g.id + '"') GiftMark(g, false);
 }
 
+static Il2CppObject* GiftWrapOf(GiftOne& g) {
+    Il2CppObject* box = GF.wrapType && !TEST_SWITCH("GIFTWRAP_OFF") ? GiftBox(g) : nullptr;
+    if (!box) return nullptr;
+    if (!(g.wrapBox == box)) {
+        Il2CppObject* go = CallObj0(H.mCompGameObject, box);
+        g.wrapBox = box, g.wrap = UAlive(go) ? GetComponent(go, GF.wrapType) : nullptr;
+    }
+    return UAlive(g.wrap) ? (Il2CppObject*)g.wrap : nullptr;
+}
+static void GiftWrapIn(GiftOne& g) {  // each frame: Start picks another one after we've set it
+    auto w = g_giftWrap.find(g.id);
+    Il2CppObject* m = w != g_giftWrap.end() ? GiftWrapOf(g) : nullptr;
+    if (!m || *(int32_t*)((char*)m + GF.offWrap) == w->second) return;
+    void *mats = RefAt(m, GF.offWrapMats), *rends = RefAt(m, GF.offWrapRends);
+    Il2CppObject* mat = mats && w->second < il2cpp_array_length(mats) ? (Il2CppObject*)ArrayAt(mats, w->second) : nullptr;
+    if (!UAlive(mat) || !rends) return;
+    *(int32_t*)((char*)m + GF.offWrap) = w->second;
+    for (uint32_t i = 0, n = il2cpp_array_length(rends); i < n && i < 16; i++) {
+        Il2CppObject* r = (Il2CppObject*)ArrayAt(rends, i);
+        if (UAlive(r)) ((void (*)(Il2CppObject*, Il2CppObject*, const MethodInfo*))MethodPtr(U.mSetSharedMaterial))(r, mat, U.mSetSharedMaterial);
+    }
+}
+static void GiftWraps(double now) {
+    if (!GroupSession() || !PeerLive()) { g_giftWrap.clear(); return; }
+    static uint32_t told = 0;
+    static double toldAt = -1e9;
+    if (Leads() && now - g_giftsSince > 0.5) {  // by then the game has picked
+        uint32_t is = SessionsHere() * 31u + 7;
+        Wr w;
+        w.u8(60), w.u32(0);
+        uint8_t count = 0;
+        for (auto& g : g_gifts) {
+            Il2CppObject* m = g_giftWrap.count(g.id) ? nullptr : GiftWrapOf(g);
+            if (m) g_giftWrap[g.id] = (uint8_t)*(int32_t*)((char*)m + GF.offWrap);
+        }
+        Wr l;
+        for (auto& x : g_giftWrap) {
+            if (count >= 64) break;
+            l.str(x.first), l.u8(x.second), count++;
+            is = is * 33u + x.second;
+        }
+        if (count && (is != told || now - toldAt > 20.0)) {
+            if (is != told) LOG("presents: the wrapping of %d told to your friends", count);
+            told = is, toldAt = now;
+            w.u8(count);
+            w.s += l.s;
+            MsgSend(w.s);
+        }
+    }
+    for (auto& g : g_gifts) GiftWrapIn(g);
+}
+
+// Ours was opened: what the game put beside it that no pocket takes is shared too
+static void GiftOpenedHere(uint32_t item, const Pose& at) {  // boxes.inc: TellBurst
+    for (auto& g : g_gifts) {
+        void* more = g.item == item && GF.offMore ? RefAt(g.gift, GF.offMore) : nullptr;
+        if (more && il2cpp_array_length(more) && g_giftSpots.size() < 8) g_giftSpots.push_back({{at.px, at.py, at.pz}, NowSec()});
+    }
+}
+static void GiftPages(double now) {
+    for (size_t i = 0; i < g_giftSpots.size();) {
+        const GiftSpot s = g_giftSpots[i];
+        if (now - s.t < 0.15) { i++; continue; }
+        g_giftSpots.erase(g_giftSpots.begin() + i);
+        if (TEST_SWITCH("GIFTPAGE_OFF") || !NetOn() || !NA.throwableType) continue;
+        for (Il2CppObject* t : AllOf(NA.throwableType)) {
+            Il2CppObject *go = UAlive(t) ? CallObj0(H.mCompGameObject, t) : nullptr, *v = UAlive(go) ? GetComponent(go, NA.vrbType) : nullptr;
+            char nm[64] = "";
+            if (!UAlive(v) || KeyVrb(v) != v || NetByKey(v) || UAlive(KeyStorable(v)) || !(Dist2(GetPos(CallObj0(H.mCompTransform, t)), s.at) < 1.5f * 1.5f)) continue;
+            ObjName(go, nm, sizeof(nm));
+            if (!strstr(nm, "(Clone)")) continue;  // a part of the Hub: both have it
+            LOG("present: %s came out of it too: shared (146)", nm);
+            NetRegister(v, nullptr, "came out of a present you opened");
+        }
+    }
+}
+
 static void OnGiftMsg(const std::string& msg) {
     Rd r(msg);
     r.u8();
     const uint32_t item = r.u32();
+    if (!item) {
+        const int n = r.u8();
+        std::map<std::string, uint8_t> got;
+        for (int i = 0; i < n && i < 64 && !r.bad; i++) {
+            const std::string id = r.str();
+            const uint8_t which = r.u8();
+            if (!r.bad && !id.empty() && id.size() <= 64) got[id] = which;
+        }
+        if (r.bad || !FromLead()) return;
+        if (got != g_giftWrap) LOG("presents: %d wrapped as your friend's", (int)got.size());
+        g_giftWrap = got;
+        return;
+    }
     const std::string id = r.str();
     if (r.bad || id.empty() || id.size() > 64 || (g_giftHeard.size() >= 64 && !g_giftHeard.count(id))) return;
     g_giftHeard[id] = item;
@@ -138,6 +244,7 @@ static void GiftsFind() {
             g_gifts.back().call = RefAt(b, GF.offCall);
         }
     }
+    g_giftsSince = NowSec();
     if (g_giftMaker) LOG("presents in the Hub: %d not opened yet", (int)g_gifts.size());
 }
 
@@ -159,8 +266,10 @@ static void GiftsFrame(uint32_t scene, double now) {  // behind ItemBoxesFrame: 
         for (auto& x : g_itemBoxes)
             if (box && x.isBox && x.mine && il2cpp_gchandle_get_target(x.b.h) == box) mine = x.item;
         if (mine) {  // in our hands, or put down by us: say which present it is (again now and then: somebody may have come)
-            if (!PeerLive() || !GroupSession() || (g.item == mine && now - g.told < 3.0)) continue;
-            g.item = mine, g.told = now;
+            const bool same = g.item == mine;
+            g.item = mine;
+            if (!PeerLive() || !GroupSession() || (same && now - g.told < 3.0)) continue;
+            g.told = now;
             Wr w;
             w.u8(60), w.u32(mine), w.str(g.id);
             MsgSend(w.s);
@@ -178,4 +287,6 @@ static void GiftsFrame(uint32_t scene, double now) {  // behind ItemBoxesFrame: 
         GiftBoxAsTheGames(theirs, false);
         LOG("present %s: your friend's box is it here too", g.id.c_str());
     }
+    GiftWraps(now);
+    GiftPages(now);
 }

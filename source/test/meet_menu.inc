@@ -157,7 +157,7 @@ static void EnterTest() {  // the joiner goes straight on to standing or seated
     Check(!g_runComp[1]->f[2], "1465: a run you left unfinished in your own save isn't taken up now");
     g_menu = false; g_sceneName = "Hub"; Gone(g_canvas); Frames(0.1); Check(g_runComp[1]->f[2] == run, "1466: ...and is in it again as soon as the menu is left");
     g_menu = true; g_sceneName = "Menu"; NewMenu(); Frames(2.5); Check(g_loads == 1 && g_cm.page == CP_CLOSED && Shown(g_row), "1467: back in the main menu later: nothing goes on by itself, the saves are there");
-    Press(CB_MAIN); Frames(2); Check(g_loads == 1 && See(CB_AGAIN) && Says(CB_AGAIN) == "Go on" && See(CB_STOP), "1468: ...a button does it"); Dump("connected, back again");
+    Press(CB_MAIN); Frames(2); Check(g_loads == 1 && See(CB_AGAIN) && Says(CB_AGAIN) == "Go On" && See(CB_STOP), "1468: ...a button does it"); Dump("connected, back again");
     Press(CB_AGAIN); Frames(3, [] { return g_options->active; }); Frames(0.1); Check(g_loads == 2 && g_options->active && !g_runComp[1]->f[2], "1469: ...and it works");
     BackToMenu(); Frames(2); Check(g_loads == 2 && See(CB_AGAIN) && g_runComp[1]->f[2] == run, "1470: Back on the next screen: the menu stays, the run is in your save again");
     Press(CB_STOP); Check(M_.role == MEET_NOBODY && See(CB_HOST), "1471: Stop: out of it"); Together(false);
@@ -165,7 +165,7 @@ static void EnterTest() {  // the joiner goes straight on to standing or seated
     TypeCode("K7M4QP"); Together(true); Frames(0.4); Press(CB_MAIN); Frames(2); Check(g_loads == 2 && g_cm.page == CP_CLOSED && Shown(g_row), "1472: Back in that second: the saves, to pick one yourself");
     Press(CB_MAIN); g_ask->active = true; Frames(1.8); bool waits = g_loads == 2; g_ask->active = false; Frames(3, [] { return g_options->active; }); Frames(0.1); Check(waits && g_loads == 3, "1473: the page again: on, but not over the game's own question"); BackToMenu(); Frames(0.1);
     Press(CB_STOP); Together(false); TypeCode("K7M4QP"); Together(true); Frames(0.4); Press(CB_STOP); Frames(2); Check(g_loads == 3 && M_.role == MEET_NOBODY, "1474: Stop in that second: nothing goes on"); Together(false);
-    TypeCode("K7M4QP"); MeetStop(MS_BADCODE); Frames(2); Check(g_loads == 3 && Says(CB_BIG) == "Wrong code" && Says(CB_AGAIN) == "Try again", "1475: a failed try stays in the menu"); Press(CB_STOP);
+    TypeCode("K7M4QP"); MeetStop(MS_BADCODE); Frames(2); Check(g_loads == 3 && Says(CB_BIG) == "Wrong code" && Says(CB_AGAIN) == "Try Again", "1475: a failed try stays in the menu"); Press(CB_STOP);
     HostPrivate(); M_.nextAsk = NowSec() + 999; Together(true); Frames(2); Check(g_loads == 3 && Says(CB_BIG) == "Connected" && !See(CB_AGAIN), "1476: the host picks a save as ever"); Press(CB_STOP); Together(false);
     // no save at all
     g_newGame[0] = g_newGame[1] = true; g_profile = 0; fresh(); TypeCode("K7M4QP"); Together(true); Frames(5, [] { return g_options->active; }); Check(g_loads == 4 && g_options->active && !g_profile, "1477: no save yet: the first one, with what the game asks in a new one"); BackToMenu(); Frames(0.1); Press(CB_STOP); Together(false);

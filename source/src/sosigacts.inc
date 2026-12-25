@@ -282,6 +282,92 @@ static void SearchToo(EnemyInfo& e, SosigActs& a, double now) {  // joiner
     static int logs = 0;
     if (LogMore(logs, 20)) LOG("S2: the host's enemy (%08x) looks for what it heard at (%.1f, %.1f, %.1f): ours goes looking there too", e.netId, a.where.x, a.where.y, a.where.z);
 }
+// So the same rule is kept here for friends
+static struct { bool tried, ok; size_t assess, limit; } GN;
+static const float kNoticeFar = 30.f;
+static bool SightClear(Vec3 from, Vec3 to) {
+    alignas(8) char hit[96] = {};  // RaycastHit
+    const Vec3 d = Minus(to, from);
+    const float l = sqrtf(Len2(d));
+    if (!g_mSphereCast || !(l > 0.3f)) return l <= 0.3f;
+    return !((bool (*)(Vec3, float, Vec3, void*, float, int, int, const MethodInfo*))MethodPtr(g_mSphereCast))(from, 0.02f, {d.x / l, d.y / l, d.z / l}, hit, l - 0.15f, 1 << 3, 1 /* ignore triggers */, g_mSphereCast);
+}
+static void SetOn(Il2CppObject* brain, uint64_t who, Vec3 at) {  // as SameTarget does in a guest's game
+    char* t = (char*)brain + S.offThreat;
+    memcpy(t, &who, 8);
+    memcpy(t + S.offSeenPos, &at, sizeof(at));
+    *(float*)(t + S.offSeenAt) = LevelTime();
+    *(bool*)(t + S.offSees) = true;
+    if (S.offNeutralized) *(bool*)(t + S.offNeutralized) = false;
+}
+static void GuardNotices(EnemyInfo& e, double now) {
+    static const bool off = TEST_SWITCH("GUARDSEES_OFF");
+    if (off || OldThreat() || !SX.search || !S.mNeutralLevel || !S.offNeutralSec || !S.offMemory || !S.offSeenPos || !g_mSphereCast || now - e.noticeAt < 0.2) return;
+    if (!GN.tried) {
+        GN.tried = true;
+        Il2CppClass *B = FindClass("Footlong.AI", "SosigBrain"), *D = FindClass("Footlong.Content", "SosigNeutralThreatAssessmentDef");
+        GN.assess = B ? FieldOff(B, "neutralThreatAssessment") : 0, GN.limit = D ? FieldOff(D, "threshold") : 0;
+        GN.ok = GN.assess && GN.limit;
+        LOG("34: guards that go looking notice an armed friend: %s", GN.ok ? "yes" : "NO");
+    }
+    const float dt = (float)fmin(now - e.noticeAt, 0.5);
+    e.noticeAt = now;
+    Il2CppObject *brain = RefAt(e.sosig, S.offBrain), *body = SosigBodyOf(e.sosig);
+    Vec3 where;
+    Pose head;
+    if (!GN.ok || !Alive(brain) || !*(bool*)((char*)brain + S.offNeutralSec) || !Alive(body) || BodyState(body) != 0 || Dizzy(body)) {
+        e.noticeSince = 0, e.noticeWho = 0;
+        return;
+    }
+    static int own = 0, helped = 0, set = 0;
+    if (HasThreat(e.sosig)) {
+        uint64_t who;
+        memcpy(&who, (char*)brain + S.offThreat, 8);
+        if (e.noticeSince && !e.noticeDid && EntitySlot(who) && LogMore(own, 20)) LOG("34: a guard (%08x) that went looking took your friend for an enemy by itself, %.1f s after it had them in front of it", e.netId, now - e.noticeSince);
+        e.noticeSince = 0, e.noticeWho = 0;
+        return;
+    }
+    if (SosigDoes(brain, &where) != SD_SEARCH || !PartAt(body, 3, &head)) {
+        e.noticeSince = 0, e.noticeWho = 0;
+        return;
+    }
+    Il2CppObject* feet = EnemyFeet(e.sosig, nullptr);
+    if (!feet) return;
+    const float yaw = YawOf(ReadPose(feet)) / 57.29578f;
+    const Vec3 eyes = {head.px, head.py, head.pz};
+    int sees = 0;
+    float far = 0;
+    Vec3 them = {0, 0, 0};
+    for (int s = 1; s < kMaxPlayers && !sees; s++) {
+        if (!g_aiOf[s].alive || !g_aiOf[s].arms) continue;
+        them = PlayerHead(s);
+        const Vec3 d = Minus(them, eyes);
+        far = sqrtf(Len2(d));
+        const float flat = sqrtf(d.x * d.x + d.z * d.z);
+        if (!(far < kNoticeFar) || (flat > 0.5f && (d.x * sinf(yaw) + d.z * cosf(yaw)) / flat < -0.26f) || !SightClear(eyes, them)) continue;
+        sees = s;
+    }
+    if (!sees || sees != e.noticeWho) {
+        e.noticeWho = (int8_t)sees, e.noticeSince = sees ? now : 0, e.noticeDid = 0;
+        return;
+    }
+    if (now - e.noticeSince < 0.4) return;
+    uint64_t who = g_aiOf[sees].entity;
+    Il2CppObject *mem = RefAt(brain, S.offMemory), *def = RefAt(brain, GN.assess);
+    if (!mem) return;
+    float more = dt;
+    void* a[2] = {&who, &more};
+    SafeInvoke(S.mNeutralLevel, mem, a, "a guard's distrust");
+    if (!e.noticeDid) {
+        e.noticeDid = 1;
+        if (LogMore(helped, 20)) LOG("34: a guard (%08x) went looking and has your friend %.1f m in front of it, armed, nothing between: it did nothing by itself for %.1f s, it distrusts them now", e.netId, far, now - e.noticeSince);
+        return;
+    }
+    if (e.noticeDid > 1 || now - e.noticeSince < 1.4 || (UAlive(def) && *(float*)((char*)def + GN.limit) > 1.f)) return;  // a bystander takes longer, or lets it be
+    e.noticeDid = 2;
+    SetOn(brain, who, them);
+    if (LogMore(set, 20)) LOG("34: ...its eyes (%08x) don't find your friend all the same, %.1f m away: it's set on them", e.netId, far);
+}
 static void HearFear(Rd& r) {
     EnemyInfo* e = EnemyByNet(r.u32());
     const float s = r.u16() / 100.f, d = r.u16() / 100.f;
@@ -319,6 +405,7 @@ static void SosigActsFrame() {
         if (!e.netId || !Alive(e.sosig) || EnemyIsDead(e)) continue;
         SosigActs& a = ActsOf(e);
         if (reload) ReloadWatch(e, a, now);
+        if (lead) GuardNotices(e, now);
         if (look && fear && !lead) FearOut(e, a, now), SearchToo(e, a, now);
     }
     auto& c = g_talkCount;

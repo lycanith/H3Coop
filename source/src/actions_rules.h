@@ -141,6 +141,8 @@ static inline float TurnAbout(const float* axis, const float* from, const float*
     float y = (c[0] * axis[0] + c[1] * axis[1] + c[2] * axis[2]) / sqrtf(n), x = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     return fabsf(x) + fabsf(y) < 1e-9f ? 0 : atan2f(y, x) * 57.29578f;
 }
+// ...the same angle told in whole turns nearest to the last one
+static inline float TurnOn(float angle, float last) { return angle + 360 * roundf((last - angle) / 360); }
 // The friend works a part only while nobody else's hand is on it, and one hand of theirs at a time
 struct PartSaid { int hand = 0; double at = -1e9; };
 static inline bool PartHandTakes(const PartSaid& p, int hand, double now) { return !p.hand || p.hand == hand || now - p.at > 0.3; }

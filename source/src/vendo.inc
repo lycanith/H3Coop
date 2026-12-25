@@ -479,7 +479,7 @@ struct VendoHere {
     std::vector<Press> pressing;  // buttons that are down, and what they were as they went down
 };
 static std::vector<VendoHere> g_vendos;
-struct VendoMsg { uint32_t rev; Vec3 pos; bool timers; float left[2]; uint8_t player, menu; VendoPage page; double at; };
+struct VendoMsg { uint32_t rev; Vec3 pos; bool timers; float left[2]; uint8_t player, menu; VendoPage page; double at; bool no; };  // no: from a guest who may not use it
 static std::vector<VendoMsg> g_vendoMsgs;  // received, not handled yet
 static std::vector<VendoScrollMsg> g_vendoScrollMsgs;
 static uint32_t g_vendoPeer = 0;           // the friend's session the numbers are about
@@ -634,6 +634,17 @@ static void SendVendo(const VendoHere& v) {
     MsgSend(w.s);
 }
 
+// Host: the Hub's vendos are yours alone while the guest who sent this may not use your storage and money
+static bool GuestMayStore();    // hostset.inc
+static bool HostLetsStorage();  // hostset.inc
+static bool VendoGuestOn() { static const bool off = TEST_SWITCH("VENDOGUEST_OFF"); return !off; }
+static bool VendoRefused(const Vec3& at, const char* what) {
+    if (!VendoGuestOn() || g_cfg.mode != Config::HOST || !R.Hub || !InHub() || GuestMayStore()) return false;
+    static int logs = 0;
+    if (LogMore(logs, 30)) LOG("134: player %d %s at your vendo (%.1f, %.1f, %.1f), which is yours alone now: nothing changes here", g_who + 1, what, at.x, at.y, at.z);
+    return true;
+}
+
 static void OnVendoMsg(Rd& r, uint8_t type, uint32_t rev) {  // NetOnMessage: about the level we're in
     VendoMsg m = {};
     m.rev = rev;
@@ -654,6 +665,7 @@ static void OnVendoMsg(Rd& r, uint8_t type, uint32_t rev) {  // NetOnMessage: ab
     m.player = (uint8_t)TheirNumber();  // who sent it, not who they say they are
     m.at = NowSec();
     if (r.bad || !SaneF(m.pos.x) || !SaneF(m.pos.y) || !SaneF(m.pos.z) || g_vendoMsgs.size() > 200) return;
+    if (!m.timers) m.no = VendoRefused(m.pos, "turned a page");
     g_vendoMsgs.push_back(m);
 }
 
@@ -670,6 +682,7 @@ static void OnVendoScroll(Rd& r) {
     m.at = NowSec();
     m.player = (uint8_t)TheirNumber();  // who sent it, not who they say they are
     if (r.bad || !SaneF(m.pos.x) || !SaneF(m.pos.y) || !SaneF(m.pos.z) || !SaneF(m.p[0]) || !SaneF(m.p[1])) return;
+    if (VendoRefused(m.pos, (m.flags & VSF_PRESS) ? "pressed a button" : "moved a list or changed the screen")) return;
     if (g_vendoScrollMsgs.size() >= 128) g_vendoScrollMsgs.erase(g_vendoScrollMsgs.begin());
     g_vendoScrollMsgs.push_back(m);
 }
@@ -1544,6 +1557,7 @@ static void OnPlaceMsg(const std::string& msg) {
             }
     }
     if (r.bad || !SaneF(m.pos.x) || !SaneF(m.pos.y) || !SaneF(m.pos.z) || !SaneF(m.touched) || g_vendoWhole.size() > 100) return;
+    if (what != 3 && VendoRefused(m.pos, "sent a whole screen")) return;
     for (size_t i = 0; i < g_vendoWhole.size(); i++)  // an older check of the same one
         if (what == 2 && g_vendoWhole[i].what == 2 && g_vendoWhole[i].pos.x == m.pos.x && g_vendoWhole[i].pos.z == m.pos.z) g_vendoWhole.erase(g_vendoWhole.begin() + (long)i--);
     g_vendoWhole.push_back(m);
@@ -1651,7 +1665,6 @@ static bool AtVendoByTheGame(VendoHere& v, Il2CppObject* s) {
 }
 
 // 134: a guest who may not use the host's storage and money can't use the Hub's vendos either
-static bool HostLetsStorage();  // hostset.inc
 static bool VendoShutForYou() {
     static const bool off = TEST_SWITCH("VENDOLOCK_OFF");
     return !off && g_cfg.mode == Config::JOIN && !HostLetsStorage() && R.Hub && InHub();
@@ -1726,6 +1739,14 @@ static void MenuFrame(VendoHere& v, bool together) {
             if (r && !TEST_SWITCH("VENDOSHUT_OFF")) *r = -1;
         v.atIt = false;
         if (*nearby) SensorEvent(s, false);
+        Il2CppObject* m = VendoGuestOn() ? il2cpp_gchandle_get_target(v.h) : nullptr;
+        Il2CppObject* go = UAlive(m) && VD.offOs ? VendoGo(RefAt(m, VD.offOs)) : nullptr;
+        if (UAlive(go) && H.mActiveSelf && ((bool (*)(Il2CppObject*, const MethodInfo*))MethodPtr(H.mActiveSelf))(go, H.mActiveSelf)) {
+            static int logs = 0;
+            if (LogMore(logs, 20)) shutLog("on although it's off: its screen goes off");
+            SensorEvent(s, false);
+            if (((bool (*)(Il2CppObject*, const MethodInfo*))MethodPtr(H.mActiveSelf))(go, H.mActiveSelf)) SetActive(go, false);
+        }
     }
     if (v.held && !*nearby && ((bool (*)(Il2CppObject*, const MethodInfo*))MethodPtr(VD.mActive))(s, VD.mActive)) SensorEvent(s, true);
     if (together && v.atItTold != (0x80 | (v.atIt ? 1 : 0))) {
@@ -1813,6 +1834,9 @@ static void VendoFrame(double now, bool together) {
                 if (*end < t + m.left[k]) *end = t + m.left[k];
                 best->timer[k].theirEnd = t + m.left[k];
             }
+        } else if (best && m.no) {  // 134: theirs goes back to yours, with a number above the one they gave it
+            best->rev = std::max(best->rev, m.rev) + 1;
+            if (GroupSession()) SendVendo(*best);
         } else if (best && !m.timers && (m.rev > best->rev || (m.rev == best->rev && TheirsFirst(m.player)))) {
             best->rev = m.rev;
             best->known = true;

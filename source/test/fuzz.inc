@@ -58,7 +58,7 @@ template <class C> static void FuzzTest(C& check) {
         NetItem n;
         n.id = 9001 + (uint32_t)i, n.mine = i < 2, n.epoch = 3, n.lastReplace = 0, n.heldLocal = !i;
         FObj* o = MakeItem("Item_Fuzz", {(float)i, 1, 0}, 0);
-        n.key = (Il2CppObject*)o;
+        n.key = (Il2CppObject*)VrbOf(o);  // a thing is known by its body, not by its Storable
         g_net.push_back(n), g_fzIds.push_back(n.id);
     }
     g_fzIds.push_back(77);  // the enemy

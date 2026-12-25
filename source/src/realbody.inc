@@ -52,6 +52,10 @@ static bool FleshHang(Pin* shape, Pin* flesh) {
         HangOn(shape[i], g_dog.skelBones[i], kFleshLayer);
         ((void (*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(U.mSetLocalScale))(CallObj0(U.mGoGetTransform, shape[i]), {1, 1, 1}, U.mSetLocalScale);
     }
+    // Their head hit nothing and nothing hit it
+    static const bool ghostly = TEST_SWITCH("HEADHIT_OFF");
+    if (Il2CppObject* head = FleshBone(3); !ghostly && H.mRbDetect && MethodPtr(H.mRbDetect))
+        ((void (*)(Il2CppObject*, bool, const MethodInfo*))MethodPtr(H.mRbDetect))(head, true, H.mRbDetect), LOG("your friend's head can be hit like the rest of them (133)");
     return true;
 }
 

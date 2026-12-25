@@ -2,7 +2,7 @@
 // 120, the base for: magazine out and in, break action shut, racking, attachments, a clip's rounds
 // HOW A PIECE PLUGS IN (own file, included in h3coop.cpp anywhere after partner.inc; no other file to touch)
 
-enum { PH_MAG = 1, PH_SLIDE, PH_BARREL, PH_FOREGRIP, PH_ATTACH, PH_CLIP, PH_BOLT, PH_TURN };  // kinds of parts (99: the tests')
+enum { PH_MAG = 1, PH_SLIDE, PH_BARREL, PH_FOREGRIP, PH_ATTACH, PH_CLIP, PH_BOLT, PH_TURN, PH_ROLL = PH_TURN + 6 };  // kinds of parts (99: the tests')
 enum { PE_OPENED = 1, PE_FAR, PE_THEIRS, PE_FULL, PE_GONE, PE_PIECE, PE_HAND };      // why a hold ended
 enum { PA_NO = 0, PA_YES = 1, PA_LATE = 2 };
 enum { PW_OK = 0, PW_OFF, PW_NOTOWNER, PW_NOTHELD, PW_EPOCH, PW_TIMEOUT, PW_GONE, PW_PIECE = 16 };
@@ -12,6 +12,7 @@ struct PartSpot {
     Vec3 where = {};                                             // the spot (world)
     uint32_t which = 0;
     float behind = 0;                                            // m: anything else this much further away goes first
+    Il2CppObject* look = nullptr;                                // no gp: your fingers are only shown on this one
 };
 struct PartHold {
     int entry = -1;        // which PartnerPart (-1: no hold)
@@ -22,7 +23,7 @@ struct PartHold {
     bool trigger = false;  // held by the trigger, not the grip
     bool beam = false;     // taken with the beam (partturn.inc): from anywhere
     bool puppet = false;   // a hand of the game holds it in THEIR game (puppet.inc)
-    GcHandle part = 0, at = 0, gp = 0;
+    GcHandle part = 0, at = 0, gp = 0, look = 0;
     Vec3 inHand = {}, onPart = {};  // the spot as the hand saw it when it closed; and as `at` sees it
     double since = 0;
 };
@@ -168,6 +169,7 @@ static void PuppetEnd(int hand, double now);
 static bool PuppetRefuses(Il2CppObject* gp);
 static bool PuppetMutesWhat(uint8_t what, uint32_t gun);
 static bool MagComing(const PartHold& p);  // partmag.inc
+static bool MagAwaits(const PartHold& p, int h);
 static int g_pupHeld = -1;  // while a piece's `held` runs: 1 for a puppet's hold, 0 for one of the old way
 static const float kPuppetFar = 0.6f;  // m (the game itself takes it off sooner, where it does on your own)
 
@@ -210,13 +212,13 @@ static void EndHold(int hand, int why, double now) {
     Who who(p.who);
     g_partHold[hand] = PartHold();
     PartnerPart& e = g_partnerParts[p.entry];
-    if (!p.byGame && p.gp) PartnerPose(g_netPlayer ? HandOf(g_netPlayer, hand) : nullptr, nullptr, il2cpp_gchandle_get_target(p.gp));
+    if (GcHandle on = p.byGame ? 0 : p.gp ? p.gp : p.look) PartnerPose(g_netPlayer ? HandOf(g_netPlayer, hand) : nullptr, nullptr, il2cpp_gchandle_get_target(on));
     static const char* const kWhy[] = {"", "let go", "too far away", "it isn't in their hand any more", "something else is in it", "you're not together any more", "done", "their own hand is on it"};
     NetItem* gun = NetById(p.gun);
     NLOG("your hand is off the %s of your friend's %s: %s (120)", e.name, gun ? NN(*gun) : "gun", kWhy[why]);
     if (p.puppet) PuppetEnd(hand, now);
     if (e.letGo) e.letGo(gun, p, hand, why, now);
-    FreeHandle(p.part), FreeHandle(p.at), FreeHandle(p.gp);
+    FreeHandle(p.part), FreeHandle(p.at), FreeHandle(p.gp), FreeHandle(p.look);
 }
 static void PartnerLetGo(int hand) { EndHold(hand, PE_PIECE, NowSec()); }  // for the pieces: the hand is free from here on
 
@@ -227,6 +229,7 @@ static void BeginHold(int hand, int entry, NetItem& gun, const PartSpot& s, bool
     p.who = g_who, p.entry = entry, p.gun = gun.id, p.which = s.which, p.byGame = byGame, p.trigger = trigger, p.since = now;
     p.part = il2cpp_gchandle_new(s.part, false), p.at = il2cpp_gchandle_new(s.at, false);
     if (UAlive(s.gp)) p.gp = il2cpp_gchandle_new(s.gp, false);
+    else if (UAlive(s.look)) p.look = il2cpp_gchandle_new(s.look, false);
     Pose w = {s.where.x, s.where.y, s.where.z, 0, 0, 0, 1}, h = PoseRel(PartnerHandPose(hand), w), a = PoseRel(ReadPose(s.at), w);
     p.inHand = {h.px, h.py, h.pz}, p.onPart = {a.px, a.py, a.pz};
     p.puppet = !byGame && PuppetBegin(hand, gun, g_partnerParts[entry].kind, s, now);
@@ -318,9 +321,14 @@ static void PartnerHand(int h, double now) {
             if (p.gp && UnderTheirHand(*g, il2cpp_gchandle_get_target(p.gp))) return EndHold(h, PE_HAND, now);
             if (!(p.trigger ? trig : grip)) return EndHold(h, PE_OPENED, now);
             const float far = p.beam ? 2.f : MagComing(p) ? 1.5f : p.puppet ? fmaxf(kPuppetFar, g_partnerParts[p.entry].far) : g_partnerParts[p.entry].far;
-            if (!PartnerPull(p, h, &to, &from) || Dist2(to, from) > far * far) return EndHold(h, PE_FAR, now);
+            const bool found = PartnerPull(p, h, &to, &from);
+            if ((!found || Dist2(to, from) > far * far) && !MagAwaits(p, h)) {
+                NLOG("...%s (120)", found ? "its place there is too far from your hand" : "its place there is gone");
+                return EndHold(h, PE_FAR, now);
+            }
         }
-        if (p.gp) PartnerPose(ih, il2cpp_gchandle_get_target(p.gp), nullptr);
+        Il2CppObject* on = p.gp ? il2cpp_gchandle_get_target(p.gp) : p.look ? il2cpp_gchandle_get_target(p.look) : nullptr;
+        if (UAlive(on)) PartnerPose(ih, on, nullptr);
         if (PT.mTimerSet && PT.offNoGrab) {  // a closed hand would pick up the next best thing
             float t = 0.1f;
             void* a[1] = {&t};

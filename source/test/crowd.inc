@@ -125,7 +125,7 @@ static int Crowd(bool host, double secs) {
         if (at(12, 18.5)) {
             check(FriendsIn() == players - 2, "18.5 s: the first joiner has left, the others are still here");
             FObj* k = Find("Item_Knife");
-            if (!g_dropPct) check(!k, "...what they held went with them (109), in every game");
+            if (!g_dropPct) check(k && Count("Item_Knife") == 1 && ownerOf(k) == 0, "3267: ...what they held fell there, once, the same one's in every game (143)");
             check(Count("Item_Cup") == 1, "...what they had put down is still there, once");
             printf("cup later %d\n", ownerOf(Find("Item_Cup")));  // somebody who's still here
             printf("gun later %d\n", ownerOf(gun));  // the same in every game
@@ -137,8 +137,7 @@ static int Crowd(bool host, double secs) {
         if (host && at(16, 19.2)) Hover(1, Find("Item_Cup"));
         if (host && at(17, 19.7)) Grab(1, Find("Item_Cup"));
         if (at(18, 21.5)) {
-            const FObj* own = Find("Item_Knife");
-            check(!own || (g_dropPct && !NetByKey((Il2CppObject*)VrbOf((FObj*)own))), "...what the first joiner held is gone by now, whatever was lost");
+            check(Count("Item_Knife") == 1 && (g_dropPct || ownerOf(Find("Item_Knife")) == 0), "3268: ...what the first joiner held is still there, once (143)");
             if (FObj* k = Find("Item_Knife")) {
                 NetItem* n = NetByKey((Il2CppObject*)VrbOf(k));
                 printf("  (the knife here: %s", n ? "shared" : "nobody's");

@@ -285,14 +285,14 @@ static void WcMain(WcPage& p) {
     switch (RunBackState()) {
         case RB_READY:
             if (RunBackAsked()) p.line(WK_ROW, WB_NONE, TX("Going in..."));
-            else p.line(WK_GO, WB_GO, RunBackJoins() ? TX("Join the run") : TX("Go back in"));
+            else p.line(WK_GO, WB_GO, RunBackJoins() ? TX("Join the Run") : TX("Go Back In"));
             break;
         case RB_CLASS: p.line(WK_ROW, WB_NONE, TX("Pick a class in the Hub first")); break;
         case RB_WAIT: p.line(RunBackAsked() ? WK_GO : WK_BUTTON, WB_GO, TX("Go in at the next level"), WcOn(RunBackAsked())); break;
     }
     const bool host = M_.role == MEET_HOST, code = !M_.stopped && M_.code.size() == 6 && (host ? !M_.token.empty() : !g_lm.byList);
     if (code) p.line(WK_BUTTON, WB_CODE, CodeShown() ? TF("Code: {1}", {CoopCode(M_.code)}) : TX("Code: hidden"), CodeShown() ? TX("Hide") : TX("Show"));
-    else if (!host && g_lm.byList && !M_.stopped) p.line(WK_ROW, WB_NONE, TX("Public lobby"));
+    else if (!host && g_lm.byList && !M_.stopped) p.line(WK_ROW, WB_NONE, TX("Public Lobby"));
     const std::string how = g_wcp.noteTill > NowSec() ? g_wcp.note : WcState();
     if (!how.empty()) p.small(how);
     const std::vector<WristRow> rows = WristRows();
@@ -303,7 +303,7 @@ static void WcMain(WcPage& p) {
         const std::string place = r.place.empty() && !r.me ? TX("On the way") : WcCut(TextPlace(r.place), 46);
         p.line(open ? WK_BUTTON : WK_ROW, open ? WB_SEAT0 + r.seat : WB_NONE, r.me ? TF("{1} (you)", {WcCut(r.name, 28)}) : WcCut(r.name, 40), place + (open ? "  >" : ""), high);
     }
-    p.foot(WK_BUTTON, WB_SET, TX("Settings"), -1), p.foot(WK_RED, WB_LEAVE, host ? TX("Close lobby") : TX("Leave"), 1);
+    p.foot(WK_BUTTON, WB_SET, TX("Settings"), -1), p.foot(WK_RED, WB_LEAVE, host ? TX("Close Lobby") : TX("Leave"), 1);
 }
 static void WcPlayer(WcPage& p, double now) {
     p.head(g_wcp.who), p.small(g_wh.theirs[g_wcp.seat].empty() ? TX("On the way") : TextPlace(g_wh.theirs[g_wcp.seat]));
@@ -319,24 +319,24 @@ static void WcPlayer(WcPage& p, double now) {
 }
 static void WcSettings(WcPage& p) {
     const bool host = WcHost();
-    if (!NameTagsOff()) p.line(WK_BUTTON, WB_NAMES, TX("Names above heads"), WcOn(NamesShown()));
+    if (!NameTagsOff()) p.line(WK_BUTTON, WB_NAMES, TX("Names Above Heads"), WcOn(NamesShown()));
     p.line(WK_BUTTON, WB_ALERTS, TX("Alerts"), WcOn(NoticesShown()));
     if (PvpThere() && !M_.stopped) p.line(WK_BUTTON, WB_PVP, WcCut(PvpWords(PauseName(host ? std::max(1, PauseGuest()) : 0)), 88));
     if (host) {
         p.head(TX("Only the host sees these"));
         const std::string open = LobbyIsPublic() ? TX("Public") : LobbyWantsPublic() ? TX("Going public...") : TX("Private"), most = std::to_string(MostMine());
-        if (CoopLobbies() && MostThere()) p.half(WB_PUBLIC, TX("Lobby"), open, -1), p.half(WB_MOST, TX("Max players"), most, 1);
+        if (CoopLobbies() && MostThere()) p.half(WB_PUBLIC, TX("Lobby"), open, -1), p.half(WB_MOST, TX("Max Players"), most, 1);
         else if (CoopLobbies()) p.line(WK_BUTTON, WB_PUBLIC, TX("Lobby"), open);
-        else if (MostThere()) p.line(WK_BUTTON, WB_MOST, TX("Max players"), most);
+        else if (MostThere()) p.line(WK_BUTTON, WB_MOST, TX("Max Players"), most);
         if (HostSetThere()) {
-            p.line(WK_BUTTON, WB_STORE, TX("Who can use my resources"), HostEveryone() ? TX("Everyone") : TX("Whitelist"));
+            p.line(WK_BUTTON, WB_STORE, TX("Who Can Use My Resources"), HostEveryone() ? TX("Everyone") : TX("Whitelist"));
         }
-        if (MoreThere()) p.line(WK_BUTTON, WB_LEVELS, TX("Enemies and loot"), g_plainLevels ? TX("Default") : TX("More with more players"));
+        if (MoreThere()) p.line(WK_BUTTON, WB_LEVELS, TX("Enemies and Loot"), g_plainLevels ? TX("Default") : TX("More with more players"));
         if (HostSetThere()) {
             g_whitelist.load();
             p.half(WB_WHITE, TX("Whitelist"), std::to_string(g_whitelist.all.size()) + "  >", -1);
             p.half(WB_BANNED, TX("Banned"), std::to_string(LobbyBanned().size()) + "  >", 1);
-        } else p.line(WK_BUTTON, WB_BANNED, TX("Banned players"), std::to_string(LobbyBanned().size()) + "  >");
+        } else p.line(WK_BUTTON, WB_BANNED, TX("Banned Players"), std::to_string(LobbyBanned().size()) + "  >");
         if (g_pp.tried && !CoopOpen()) p.small(CoopLobbyWhy(g_lobbySay));
     } else if (M_.say == MS_CONNECTED) p.small(HostLetsStorage() ? TX("You can use the host's resources") : TX("The host isn't sharing resources"));
     p.foot(WK_BUTTON, WB_BACK, TX("Back"));
@@ -345,7 +345,7 @@ static void WcList(WcPage& p, bool banned) {
     std::vector<std::string> names;
     if (banned) for (auto& b : LobbyBanned()) names.push_back(b.name);
     else for (auto& b : g_whitelist.all) names.push_back(b.name);
-    p.head(banned ? TX("Banned players") : TX("Can use your resources"));
+    p.head(banned ? TX("Banned Players") : TX("Can Use Your Resources"));
     if (names.empty()) p.small(banned ? TX("Nobody") : TX("Nobody yet. Press a player's name to add them"), 9);
     if (g_wcp.from >= names.size()) g_wcp.from = 0;
     for (size_t i = g_wcp.from; i < names.size() && i < g_wcp.from + kWcPerPage; i++) {

@@ -86,6 +86,7 @@ static void MagMeetFrame(double now) {  // the ones that are over
         Il2CppObject *a = il2cpp_gchandle_get_target(m.mag), *b = il2cpp_gchandle_get_target(m.with);
         if (UAlive(a) && UAlive(b)) {
             Il2CppObject* s = MagOf(a);
+            if (!s && KeyVrb(a) == KeyVrb(b)) { m.wanted = now - 1e-6; continue; }  // a clip in its rifle: it comes out again, and the pair is undone then
             if (KeyVrb(a) != KeyVrb(b)) {
                 if (s && NA.offMagWell && UAlive(RefAt(s, NA.offMagWell))) { m.wanted = now - 1e-6; continue; }  // in a well, on its way
                 if (now - m.wanted < 2.0 && Dist2(GetPos(KeyTransform(a)), GetPos(KeyTransform(b))) < 0.5f * 0.5f) continue;

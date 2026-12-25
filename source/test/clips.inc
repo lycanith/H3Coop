@@ -48,5 +48,12 @@ static void ClipsTest(const std::function<void(bool, const char*)>& check) {
     FoldAttachments(NowSec()); FoldAttachments(NowSec() + 0.5); FoldAttachments(NowSec() + 1);
     check(NetById(1160) && NetById(1160)->mine && HostOf(*NetById(1160)) == NetById(1161) && M.out.empty(), "a clip in your rifle stays an item of its own: your friend's hand can stay on it (1650)");
     if (NetById(1160)) { check(ComesAndGoes((Il2CppObject*)VrbOf(clip)) && !ComesAndGoes((Il2CppObject*)VrbOf(rifle)), "...only the clip does, not a rifle with one in it (1651)"); DetachBody((Il2CppObject*)VrbOf(clip)); check(removed == 1 && !UAlive(FLD(c, 0x30, Il2CppObject*)), "...and it comes out of it by itself, without the rifle (1652)"); }
+    // CLIPSTAY_OFF: they've just pulled it out, and it's still at the socket here
+    put(false, true, NK_WORLD); g_clipOuted.id = 1160; g_clipOuted.at = NowSec(); { auto trWas = H.mCompTransform; const int in = touch(); g_clipOuted.at = NowSec() - 1; const int later = touch(); H.mCompTransform = trWas;
+    check(!in && later == 1, "3242: your friend pulls the clip out of your rifle: it doesn't slip straight back in, a second later it goes in again"); }
+    // CLIPPASS_OFF: theirs in their hand at your rifle: through each other, and solid again when it's gone
+    { auto mmWas = MM; auto ctWas = U.colliderType; auto meetWas = g_magMeet; g_magMeet.clear(); MM.tried = true; MM.mIgnore = MI(963); MM.mTrigger = MI(964); U.colliderType = (Il2CppObject*)&kObj;
+      put(false, true, NK_WORLD); g_net[1].heldLocal = true; ClipPasses(NowSec()); const size_t near = g_magMeet.size(); g_magMeet.clear(); clip->go->pos = {30, 1.1f, 32}; ClipPasses(NowSec()); const size_t far = g_magMeet.size(); g_magMeet = meetWas; MM = mmWas; U.colliderType = ctWas;
+      check(near == 1 && !far, "3245: a clip in one's hand at the rifle in the other's goes through it instead of shoving it; two metres off it's solid"); }
     g_net.clear(); M.out.clear(); il2cpp_runtime_invoke = wasInv; HL = wasHL; CD = wasCD; NA.mForceDrop = wasDrop; NA.offVrbParent = wasP; NA.offCompoundRoot = wasR; g_held[0].vrb = hv[0]; g_held[1].vrb = hv[1]; g_held[0].interactable = wasHold;
 }

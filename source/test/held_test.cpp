@@ -606,6 +606,27 @@ int main() {
         }
         Check(1611, w < 0.0005 && a < 0.002, "where their hand wants it can be read back exactly from the speeds the game set");
     }
+    {   // 3226: a hand on the front goes past the main grip to behind it, and back, trembling by a few mm (HANDSPAST_OFF)
+        auto pass = [&](bool on, float side, float* round) {
+            g_handsPast = on; float worst = 0; Vec3 was = {}; *round = 0;
+            for (int i = 0; i <= 400; i++) {
+                const float d = i <= 200 ? i * 0.003f : (400 - i) * 0.003f, wob = 0.004f * sinf(i * 2.4f);  // 0.6 m there and back, 3 mm a step
+                Pose w = At(0); const float l = HrLen(kFront); w.px += -kFront.x / l * d + side * kFront.z / l + wob, w.py += side * 0.5f - wob, w.pz += -kFront.z / l * d - side * kFront.x / l;
+                const Pose r = HeldShare(At(0), w, kMain, kFront, 1, 1); const Vec3 f = HrAt(r, kFront); if (i) worst = fmaxf(worst, HrLen(HrAdd(f, was, -1.f))); was = f; *round = fmaxf(*round, HrLen(HrTurn(At(0), r)));
+            }
+            return worst; };
+        g_handsPast = !getenv("HANDSPAST_OFF"); const bool on = g_handsPast; float turn[3], a = pass(on, 0.01f, turn), b = pass(on, 0.05f, turn + 1), c = pass(on, 0.002f, turn + 2), t2, old = pass(false, 0.01f, &t2); g_handsPast = on;
+        Pose aimed = At(0), w = At(0); w.py += 0.12f; const Pose now = HeldShare(aimed, w, kMain, kFront, 1, 1); g_handsPast = false; const Pose then = HeldShare(aimed, w, kMain, kFront, 1, 1); g_handsPast = on;
+        printf("  (the hands pass each other: the front moves by %.0f, %.0f, %.0f mm at most in a 3 mm step, turned by %.0f, %.0f, %.0f degrees at most; before: %.0f mm, %.0f)\n", a * 1000, b * 1000, c * 1000, turn[0] * 57.3f, turn[1] * 57.3f, turn[2] * 57.3f, old * 1000, t2 * 57.3f);
+        Check(3226, a < 0.045f && b < 0.045f && c < 0.045f && Far(now, then) < 0.002, "one player's hand goes past the other's on one gun: it doesn't fly round, and aiming with both is as before");
+    }
+    {   // 3241: the friend turns their gun right round in one go: the copy goes there ahead of theirs, and isn't put back (TURNSOON_OFF)
+        g_turnSoon = !getenv("TURNSOON_OFF"); const float st = 1 / 90.f; const Pose old = At(0, 0, 0), wants = At(0, 0, 3.0f); HeldBody b; Pose x = old; int puts = 0;
+        for (int i = 0; i < 30; i++) { const HeldAt t = {0, wants, wants, {0, 0, 0}, false}, now = {0, i < 20 ? old : wants, i < 20 ? old : wants, {0, 0, 0}, false};
+            HeldPull f = HeldForce(b, x, {0, 0, 0}, {0, 0, 0}, t, now, 1, st, kHeldMost, st); if (f.put) puts++, x = f.at; else x = HeldWant(x, f.v, f.w, {0, 0, 0}, st, 1); }
+        printf("  (turned round in one go: put back %d times, %.0f degrees off at the end)\n", puts, HrLen(HrTurn(x, wants)) * 57.3f);
+        Check(3241, puts == 0 && HrLen(HrTurn(x, wants)) < 0.1f, "the friend turns their gun right round: the copy goes with it once, and isn't put back again and again");
+    }
     {   // something turns it round and round: the pull alone takes the shortest way each time, and never gets it back (HELDSPIN_OFF)
         const bool on = !getenv("HELDSPIN_OFF"); const float st = 1 / 90.f; const Pose there = At(0, 0, 0); const HeldAt t = {0, there, there, {0, 0, 0}, false};
         auto shoved = [&](float rate, float upTo, int* puts) { HeldBody b; Pose x = there; float away = 0; for (int i = 0; i < 90; i++) { HeldPull f = HeldForce(b, x, {0, 0, 0}, {0, 0, 0}, t, t, 1, st, kHeldMost, st, 1, on); if (f.put) x = f.at, ++*puts; else if (HrLen(HrTurn(there, x)) < upTo) HrTurnBy(x, {0, 0, rate * st}); away += HrLen(HrTurn(there, x)) > 1.2f ? st : 0; } return away; };

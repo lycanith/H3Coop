@@ -160,6 +160,85 @@ static Result Run(int how, float stiff, float damp, int hz, unsigned seed, float
     }
     return {(float)sqrt(shake / n) * (hz / 90.f) * (hz / 90.f), (float)bend, (float)off, (float)core};
 }
+// 29: a dizzy one, seen from the side
+struct Reel { float host, copy, bobHost, bobCopy, off, jerk; };
+struct Reeler {
+    Body b;
+    float v = 0, lean = 0, tick = 0;
+    void Feet(float speed, float dt) {
+        float was = v;
+        v = speed, b.feet += v * dt;
+        float a = (v - was) / dt, to = 0.7f * v + 0.3f * fmaxf(-8, fminf(8, a));
+        lean += (to - lean) * fminf(1, 5 * dt), tick += dt * (0.8f + fabsf(v)) * 2.5f;
+        b.cx = b.feet, b.cy = 1.1f + 0.06f * sinf(tick * 3.1416f) * fminf(1, fabsf(v));
+        b.ca = -fmaxf(-20, fminf(20, 6 * lean)) / 57.3f;
+    }
+};
+static Reel RunDizzy(bool own, float quick, unsigned seed) {
+    std::mt19937 rnd(seed);
+    Reeler h, j;
+    h.b.Start(0), j.b.Start(0.05f);
+    j.tick = 0.7f;
+    std::deque<Sent> air;
+    std::deque<float> vel;
+    Pose have[4] = {};
+    double haveAt = -1, sendAt = 0;
+    const float dt = 1 / 90.f;
+    Stand s = {};
+    StandOwn o = {};
+    Reel r = {};
+    float evenH = 0, evenJ = 0, upH = 0, upJ = 0, noise = 0, to = 0, hostV = 0, last[2] = {};
+    int n = 0;
+    for (double now = 0; now < 30; now += dt) {
+        if (fmod(now, 0.45) < dt) to = ((int)(rnd() % 2001) - 1000) / 1000.f * 2.2f;
+        noise += (to - noise) * fminf(1, 6 * dt);
+        h.Feet(noise, dt), h.b.Hold(dt), h.b.Step(dt);
+        vel.push_back(noise);
+        if (vel.size() > 12) hostV = vel.front(), vel.pop_front();
+        if (now >= sendAt) {
+            Sent p = {now + 0.12 + rnd() % 9 / 1000.0, {}};
+            for (int i = 0; i < 4; i++) p.p[i] = Of(h.b.r[i]);
+            air.push_back(p), sendAt = now + 0.05;
+        }
+        while (!air.empty() && air.front().at <= now) memcpy(have, air.front().p, sizeof(have)), haveAt = now, air.pop_front();
+        if (haveAt < 0) continue;
+        const float lead = (float)fmin(now - haveAt, 0.25);
+        Pose goal = have[2], out;
+        goal.px += hostV * lead;
+        j.Feet(hostV + (have[2].px + hostV * lead - j.b.feet) * 3, dt);
+        StandStep(s, Of(j.b.r[2]), goal, {hostV, 0, 0}, quick, dt);
+        Pose mine = {j.b.cx, j.b.cy, 0, 0, 0, sinf(j.b.ca / 2), cosf(j.b.ca / 2)};
+        Vec3 ask = StandAsk(s, dt);
+        Stand on = s;
+        float help = quick > 0 ? 1 : 0;
+        if (own && StandSway(o, s, mine, goal, true, quick, dt, &out)) {
+            on.p = {out.px, out.py, 0}, on.q = {0, 0, out.qz, out.qw}, help *= 1 - o.share;
+            ask = {on.p.x + (ask.x - s.p.x) * (1 - o.share), on.p.y + (ask.y - s.p.y) * (1 - o.share), 0};
+        }
+        j.b.cx = ask.x, j.b.cy = ask.y, j.b.ca = 2 * atan2f(on.q.z, on.q.w);
+        j.b.Hold(dt);
+        for (int i = 0; i < 4 && help > 0; i++) {
+            if (i == 2) continue;
+            Quat in = QInv({have[2].qx, have[2].qy, have[2].qz, have[2].qw});
+            Vec3 at = StPlace(on, QRot(in, {have[i].px - have[2].px, have[i].py - have[2].py, 0}));
+            Quat q = QMul(on.q, QMul(in, {have[i].qx, have[i].qy, have[i].qz, have[i].qw}));
+            Vec3 v = {j.b.r[i].vx, j.b.r[i].vy, 0}, w = {0, 0, j.b.r[i].w};
+            if (StandPart(Of(j.b.r[i]), {at.x, at.y, 0, q.x, q.y, q.z, q.w}, {hostV, 0, 0}, help, dt, &v, &w)) j.b.r[i].vx = v.x, j.b.r[i].vy = v.y, j.b.r[i].w = w.z;
+        }
+        j.b.Step(dt);
+        // the lean: head against core; the bob: the core up and down
+        const float a = h.b.r[3].x - h.b.r[2].x, b = j.b.r[3].x - j.b.r[2].x;
+        evenH += (a - evenH) * dt * 2, evenJ += (b - evenJ) * dt * 2, upH += (h.b.r[2].y - upH) * dt * 2, upJ += (j.b.r[2].y - upJ) * dt * 2;
+        if (now > 3) {
+            r.host += (a - evenH) * (a - evenH), r.copy += (b - evenJ) * (b - evenJ), n++;
+            r.bobHost += (h.b.r[2].y - upH) * (h.b.r[2].y - upH), r.bobCopy += (j.b.r[2].y - upJ) * (j.b.r[2].y - upJ);
+            r.off += fabsf(j.b.r[2].x - goal.px);
+            r.jerk = fmaxf(r.jerk, fabsf(j.b.r[2].x - 2 * last[0] + last[1]) * 1000);
+        }
+        last[1] = last[0], last[0] = j.b.r[2].x;
+    }
+    return {sqrtf(r.host / n) * 1000, sqrtf(r.copy / n) * 1000, sqrtf(r.bobHost / n) * 1000, sqrtf(r.bobCopy / n) * 1000, r.off / n * 1000, r.jerk};
+}
 int main(int argc, char** argv) {
     bool show = argc > 1;
     if (show) {
@@ -203,6 +282,32 @@ int main(int argc, char** argv) {
         }
         if (show) printf("turned about by %.0f degrees on the way to 170, at most %.1f rad/s\n", turned * 57.3f, most);
         Check(1355, fabsf(last - 2.967f) < 0.01f && turned < 3.0f, "112: the host's looks the other way: ours turns there once, without spinning on");
+    }
+    {
+        float least = 1e9, glide = 0, bob = 1e9, flat = 0, off = 0, jerk = 0;
+        for (unsigned seed : {5u, 9u, 21u})
+            for (float quick : {kStandQuick, kStandGentle, 0.f}) {
+                Reel a = RunDizzy(false, quick, seed), b = RunDizzy(true, quick, seed);
+                if (show) printf("dizzy, quick %2.0f: leans about by %.0f mm at the host's, held %.0f, its own %.0f; bobs %.1f, %.1f, %.1f; off %.0f, %.0f; jerk %.1f, %.1f\n", quick, a.host, a.copy, b.copy, a.bobHost, a.bobCopy, b.bobCopy, a.off, b.off, a.jerk, b.jerk);
+                least = fminf(least, b.copy / b.host), bob = fminf(bob, b.bobCopy / b.bobHost), jerk = fmaxf(jerk, b.jerk);
+                if (quick < kStandQuick) glide = fmaxf(glide, a.copy / a.host), flat = fmaxf(flat, a.bobCopy / a.bobHost);
+                if (quick > 0) off = fmaxf(off, b.off);
+            }
+        printf("29: a dizzy copy sways by at least %.2f of the host's, bobs by %.2f; while fought before: at most %.2f and %.2f; %.0f mm off on average, jerk %.1f mm\n", least, bob, glide, flat, off, jerk);
+        Check(3300, glide < 0.8f && flat < 0.3f, "29: held as the host's, a dizzy one glides while you fight it");
+        Check(3301, least > 0.6f && bob > 0.8f, "29: by its own game's sway it leans and bobs about as much as the host's");
+        Check(3302, off < 120, "29: and stays within 12 cm of the host's place on average");
+        Stand s = {};
+        StandOwn o = {};
+        Pose out, at = {0, 1, 0, 0, 0, 0, 1}, own = {0.1f, 1, 0, 0, 0, 0, 1}, prev = at;
+        float step = 0;
+        bool back = false;
+        for (int i = 0; i < 270; i++) {  // it walks for a second, then stands: nothing jumps when its own sway comes in and goes
+            StandStep(s, at, at, {0, 0, 0}, kStandQuick, 1 / 90.f);
+            Pose is = StandSway(o, s, own, at, i < 90, kStandQuick, 1 / 90.f, &out) ? out : at;
+            step = fmaxf(step, fabsf(is.px - prev.px)), prev = is, back = i > 150 && is.px == at.px;
+        }
+        Check(3303, step < 0.003f && back, "29: its own sway comes in and goes without a jump, and a standing one is held as before");
     }
     printf(g_fails ? "SOME FAILED\n" : "ALL OK\n");
     return g_fails != 0;

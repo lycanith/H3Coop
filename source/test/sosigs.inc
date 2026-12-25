@@ -332,6 +332,8 @@ static void SosigStep(bool host, double t, AT at, EN enemyAt) {
         FLD(b, 0x148, float) = 0; FLD(b, 0x188, float) = 0; FLD(b, OFF_BODY_STATE, int) = 0;
         TossTest(host, ei, b, now);
         FallTest(host, ei, b);
+        FloorTest(host, ei, b);
+        if (host) GuardTest(ei, b);
         ClothesTest(host, ei, b);
         NpcSeedTest(host);
         BendTest(ei, b, now);

@@ -34,8 +34,7 @@ static void InstallInlineHooks() {
         {"Footlong.AI", "SosigBrain", "Speak", 4, 0, "FMODUnity.EventReference", 600, (void*)hk_SosigSpeak, (void**)&orig_SosigSpeak},
         // the seed a Sosig is made from (spawns.inc)
         {"Footlong", "AIManager", "SpawnSosig", 6, 5, "System.Int32", 2500, (void*)hk_SpawnSosig, (void**)&orig_SpawnSosig},
-        // more enemies and loot with more players (crowdlevel.inc, 22)
-        {"Footlong", "LevelLayoutUtils", "SpawnEnemyEncounter", 4, 0, "Footlong.PCG.EnemyEncounter", 1300, (void*)hk_Encounter, (void**)&orig_Encounter},
+        // more loot with more players (crowdlevel.inc, 22)
         {"Footlong", "LevelLayoutUtils/GenericLootSpawner", "Spawn", 4, 0, "Footlong.PCG.GeneratedLevel", 200, (void*)hk_LootSpawn, (void**)&orig_LootSpawn},
         // what hurts the player (playerwounds.inc)
         {"Footlong", "Player", "Damage", 5, 0, "Footlong.Damage.DamageSummary", 800, (void*)hk_PlayerDamage, (void**)&orig_PlayerDamage},

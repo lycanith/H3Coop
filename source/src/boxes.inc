@@ -148,6 +148,8 @@ static void ItemBoxesFrame(Il2CppObject* player, double now) {
 }
 
 // Your item is gone (OwnItems, before the friend is told so): a box you tore open?
+static void GiftBurst(uint32_t item);  // gifts.inc
+static void GiftOpenedHere(uint32_t item, const Pose& at);
 static void TellBurst(NetItem& n) {
     ItemBox* x = ItemBoxes() ? ItemBoxById(n.id) : nullptr;
     if (!x || !x->mine || NowSec() - x->b.pulledAt > 0.5) return;
@@ -158,9 +160,9 @@ static void TellBurst(NetItem& n) {
     w.pose(x->b.lastPose);
     MsgSend(w.s);
     LOG("box: you tore open the one with %s; it bursts for your friend too", x->b.name);
+    GiftOpenedHere(n.id, x->b.lastPose);
 }
 
-static void GiftBurst(uint32_t item);  // gifts.inc
 static void OnItemBoxMsg(uint8_t what, Rd& r) {
     uint32_t id = r.u32();
     ItemBox* x = ItemBoxById(id);
@@ -176,7 +178,7 @@ static void OnItemBoxMsg(uint8_t what, Rd& r) {
     g_itemTags.erase(id);
     if (r.bad || !ItemBoxes() || !x || !n || n->mine || !UAlive(n->key)) return;
     LOG("box: your friend tore open the one with %s: it bursts here too", x->b.name);
-    GiftBurst(id);
     ItemBoxRest(*x);
     BurstBox(x->b, p);  // the copy itself goes with the word that the item is gone, right behind this one
+    GiftBurst(id);
 }

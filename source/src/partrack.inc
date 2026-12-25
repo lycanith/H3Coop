@@ -160,11 +160,26 @@ static bool BarrelForend() {
     static const bool off = TEST_SWITCH("BARRELFOREND_OFF");
     return !off;
 }
+// Your hand on the open barrel is shown closed around it, on the forend's own grab point
+static bool GripOfBody(Il2CppObject* gp, Il2CppObject* body, Il2CppObject** in);  // partgrip.inc
+static Il2CppObject* BarrelHandAt(Il2CppObject* gun, Vec3 hand) {
+    static const bool off = TEST_SWITCH("BARRELHAND_OFF");
+    Il2CppObject *h = off ? nullptr : HingeOf(gun), *body = h ? RefAt(h, AC.offBarrel) : nullptr, *go = UAlive(body) ? KeyGo(body) : nullptr, *best = nullptr;
+    void* arr = UAlive(go) && BX.pointType && NA.offGpParents && NA.offInteractableVrb ? GetComponentsDeep(go, BX.pointType) : nullptr;
+    float bd = 1e9f;
+    for (uint32_t i = 0, c = arr ? il2cpp_array_length(arr) : 0; i < c && i < 32; i++) {
+        Il2CppObject *gp = (Il2CppObject*)ArrayAt(arr, i), *in = nullptr;
+        if (!UAlive(gp) || !GripOfBody(gp, body, &in)) continue;
+        const float d = Dist2(GetPos(CallObj0(H.mCompTransform, gp)), hand);
+        if (d < bd) bd = d, best = gp;
+    }
+    return best;
+}
 static bool BarrelReach(NetItem& gun, Vec3 hand, PartSpot& s) {
     OpenBarrel o;
     if (!OpenBarrelNear(gun, hand, o, BarrelForend())) return false;
     if (o.t < 0.45f && o.d > 0.08f) return false;  // a hand at the shells isn't one at the forend
-    s.part = s.at = o.tr, s.where = o.spot;
+    s.part = s.at = o.tr, s.where = o.spot, s.look = BarrelHandAt(o.gun, hand);
     if (BarrelForend()) s.behind = -0.08f;
     return true;
 }

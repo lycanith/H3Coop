@@ -131,7 +131,7 @@ static int PauseGuest() { return M_.role == MEET_HOST && !M_.stopped && LobbyHer
 static CoopWords PauseWordsNow() {
     const bool host = M_.role == MEET_HOST, open = CoopOpen(), list = !host && g_lm.byList;
     std::string code = !M_.stopped && M_.code.size() == 6 && (!host || !M_.token.empty()) ? CoopCode(M_.code) : "";
-    if (list || (open && !g_pp.showCode)) code = TX("Public lobby");
+    if (list || (open && !g_pp.showCode)) code = TX("Public Lobby");
     std::string brief = TF("Players: {1} of {2}", {std::to_string(LobbyHere()), std::to_string(LobbyMost())});
     if (!M_.stopped) {  // who, as far as this game knows
         if (FriendsIn() > 1) {
@@ -171,9 +171,9 @@ static void PauseWrite(double now) {
     if (g_pp.page == PP_STATUS) {
         CoopWords w = PauseWordsNow();
         put(PB_SAY, w.say), put(PB_BIG, w.big), put(PB_WHO, w.brief), put(PB_WHY, w.why);
-        put(PB_LEAVE, host ? TX("Close your lobby") : TX("Leave"));
+        put(PB_LEAVE, host ? TX("Close Your Lobby") : TX("Leave"));
         put(PB_SET, TX("Settings"));
-        put(PB_CODE, g_pp.showCode ? TX("Hide the code") : TX("Show the code"));
+        put(PB_CODE, g_pp.showCode ? TX("Hide the Code") : TX("Show the Code"));
     } else if (g_pp.page == PP_SET) {
         put(PB_NAMES, NamesShown() ? TX("Names above heads: on") : TX("Names above heads: off"));
         put(PB_PVP, PvpWords(PauseName(host ? std::max(1, PauseGuest()) : 0)));
@@ -233,7 +233,9 @@ static void PauseLeave(double now) {
     MeetGoodbye();
     MeetClear();                    // tells the meeting point too: the seat, or the room, is free
     if (host) MeetForgetRoom();     // a joiner may come back: "Back to last lobby"
+    g_iLeave = !host;
     EachFriend([] { ForgetFriend(); });
+    g_iLeave = false;
     LOG("co-op in the menu: %s", host ? "you closed your lobby, and play on alone" : g_pp.stuck ? "you left, but the main menu couldn't be loaded" : "you left; on to the main menu");
 }
 static void PauseLeft() {  // in the main menu: now the role may end
@@ -245,6 +247,7 @@ static void PauseLeft() {  // in the main menu: now the role may end
 static double g_titleAway = 0;  // since when it wasn't the main menu
 static void TitleLeave(bool menu, double now) {
     static const bool off = TEST_SWITCH("TITLELEAVE_OFF");
+    g_atTitle = menu;
     if (!menu) {
         if (!g_titleAway) g_titleAway = now;
         return;

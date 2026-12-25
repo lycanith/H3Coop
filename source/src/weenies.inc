@@ -40,6 +40,7 @@ struct WeenieInfo {
     int nParts;
     uint8_t behav[kWeenieParts];  // each part's _destructBehavior when last looked at (0: gone or nothing)
     float base[kWeenieParts], pend[kWeenieParts];
+    float mineBody, mineParts[kWeenieParts];  // a follower: what your own hits took off it since it was paired
     bool fuseSent;
     bool secLocked;  // host: what was told about its Sec's lock; joiner: locked here as the host's
     Vec3 secRoom;    // that room's place
@@ -375,6 +376,8 @@ static void SetFollowing(WeenieInfo& wi, bool on) {
         WF<float>(w, WN.offHealth) = 3.0e38f;  // it dies when the host's does
         for (int i = 0; i < wi.nParts; i++)
             if (Il2CppObject* p = WeeniePart(w, i)) WF<float>(p, WN.offCompThresh) = kPartPin;
+        wi.mineBody = wi.pendingDmg;  // what waited for the pairing is told now
+        memcpy(wi.mineParts, wi.pend, sizeof(wi.pend));
     } else {
         int type = 3;  // as Weenie.Start registers it
         void* a[2] = {w, &type};
@@ -480,6 +483,31 @@ static void MakeMissingWeenies() {
     }
 }
 
+// 31: "killing a weenie had a tiny delay": the friend's shot went to the host, and its end came back a whole trip later
+static double g_weenieTellNow = 0;
+static bool WeenieEndsHere(WeenieInfo& wi) {
+    static const bool off = TEST_SWITCH("WEENIENOW_OFF");
+    if (off || !wi.follower || !wi.netId || LeadGone() || !UAlive(wi.w) || WF<bool>(wi.w, WN.offDead)) return false;
+    Il2CppObject* ex = ExplodingOf(wi.w);
+    if (ex && (WF<bool>(ex, WN.offExTriggered) || WF<bool>(ex, WN.offExExploded))) return false;
+    auto enough = [](float mine, float had) { return had > 0 && mine > had * 1.001f + 0.01f; };
+    bool dies = enough(wi.mineBody, wi.realHealth);
+    for (int i = 0; i < wi.nParts && !dies; i++) {
+        Il2CppObject* p = enough(wi.mineParts[i], wi.base[i]) ? WeeniePart(wi.w, i) : nullptr;
+        const int how = p ? WF<int>(p, WN.offCompBehav) : 0;
+        dies = how == 3;
+        if (how != 1 && how != 2) continue;
+        ApplyWeeniePart(wi, i, how);
+        g_weenieTellNow = NowSec();
+        WLOG("Weenies: your hits broke the %s of a %s: here at once, the host's game is told (31)", how == 1 ? "flight" : "vision", WeenieName(wi.kind));
+    }
+    if (!dies) return false;
+    g_weenieTellNow = NowSec();
+    ApplyWeenieDie(wi, 0, MyNumber());
+    WLOG("Weenies: your hits were enough for a %s: destroyed here at once, the host's game is told (31)", WeenieName(wi.kind));
+    return true;
+}
+
 // ==== watching: damage of ours, and (host) what happened to it ====
 static void WatchWeenies() {
     const bool lead = Leads();
@@ -492,7 +520,7 @@ static void WatchWeenies() {
         wi.lastTaken = taken;
         bool mine = g_myEntity && WeenieHitBy(w) == g_myEntity;
         if (lost > 0 && mine) {
-            if (!lead) wi.pendingDmg += lost;
+            if (!lead) wi.pendingDmg += lost, wi.mineBody += lost;
             wi.lastBy = MyNumber();
         }
         if (!lead && wi.follower) {
@@ -500,8 +528,9 @@ static void WatchWeenies() {
                 Il2CppObject* p = alive ? WeeniePart(w, i) : nullptr;
                 if (!p) continue;
                 float d = kPartPin - WF<float>(p, WN.offCompThresh);
-                if (d > 0) wi.pend[i] += d, WF<float>(p, WN.offCompThresh) = kPartPin;
+                if (d > 0) wi.pend[i] += d, wi.mineParts[i] += d, WF<float>(p, WN.offCompThresh) = kPartPin;
             }
+            if (alive) WeenieEndsHere(wi);
         }
         if (lead && wi.netId) {
             for (int i = 0; i < wi.nParts && alive; i++) {
@@ -553,7 +582,7 @@ static void WatchWeenies() {
 static void FlushWeenieEvents() {
     static double last = 0;
     double now = NowSec();
-    if (now - last < 0.1 || Leads()) return;
+    if ((now - last < 0.1 && g_weenieTellNow < last) || Leads()) return;
     last = now;
     for (auto& wi : g_weenies) {
         if (!wi.netId) continue;  // kept until it's paired
@@ -770,7 +799,7 @@ static void SendWeeniePoses() {
 }
 
 static void OnWeeniePacket(const char* buf, size_t n) {
-    if (!WN.ok || n < offsetof(WeeniePosePacket, e) || !FromLead()) return;
+    if (!WN.ok || n < offsetof(WeeniePosePacket, e) || !FromLead() || LeadGone()) return;
     WeeniePosePacket p;
     memcpy(&p, buf, n < sizeof(p) ? n : sizeof(p));
     if (p.levelKey != g_enemyLevelKey || p.count > kWeenieMax || offsetof(WeeniePosePacket, e) + p.count * sizeof(WeeniePoseEntry) > n) return;
@@ -842,6 +871,7 @@ static void TellWeenies() {
     if (n) LOG("Weenies: told your friend about %d", n);
 }
 static void WeeniesOnStreamRestart() {
+    for (auto& wi : g_weenies) wi.mineBody = 0, memset(wi.mineParts, 0, sizeof(wi.mineParts));  // some of it may never have arrived: 31
     g_refsTold.clear();
     TellWeenies();
 }
@@ -877,9 +907,12 @@ static void WeeniesFrame() {
         for (auto& wi : g_weenies) any |= wi.follower && !wi.gone;
         if (FriendsIn() < 2 ? PeerLive() && !FriendDownHere() : LeadSlot() != 0) lostAt = 0;  // L1: nor from the Hub
         else if (!lostAt) lostAt = NowSec();
-        if (any && lostAt && NowSec() - lostAt > 5.0) ReleaseWeenies("the host is gone");
-        MatchWeenies();
-        MakeMissingWeenies();
+        const bool out = LeadGone();  // 37: they died here: at once
+        if (any && lostAt && (out || NowSec() - lostAt > 5.0)) ReleaseWeenies(out ? "the host died; 37" : "the host is gone");
+        if (!out) {
+            MatchWeenies();
+            MakeMissingWeenies();
+        }
     }
     WatchWeenies();
     FlushWeenieEvents();

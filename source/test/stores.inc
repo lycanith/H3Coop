@@ -41,7 +41,8 @@ static FObj* PutBox(FObj* def, int price, const char* section, Vec3 p) {
 }
 // one that lies in the level: not for sale, its tag only out while it's in a hand
 static std::vector<FObj*> g_lootBoxes;
-static void AddLootBox(FObj* st) { FObj* b = BoxOn(st, Def("Item_Prize"), 0, ""); FLD(b, O_BX_SALE, bool) = false; g_lootBoxes.push_back(b); }
+static void GiftWrapOn(FObj* st);  // gifts.inc
+static void AddLootBox(FObj* st) { FObj* b = BoxOn(st, Def("Item_Prize"), 0, ""); FLD(b, O_BX_SALE, bool) = false; g_lootBoxes.push_back(b); GiftWrapOn(st); }
 static void TagOpens(FObj* b); static bool g_gripped[2];
 static FObj* LootBox() { for (FObj* b : g_lootBoxes) if (Live(b)) return b; return nullptr; }
 static FObj* BoxWith(const char* def) { for (auto* b : StoreBoxes()) if (Live(b) && FLD(b, O_BX_DEF, FObj*)->name == def) return b; return nullptr; }
