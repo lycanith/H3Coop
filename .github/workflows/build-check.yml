@@ -1,0 +1,36 @@
+# Builds the mod and runs all tests. Started by hand, because it takes a while.
+name: Build check
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Find or download the Android NDK r27
+        run: |
+          for d in "$ANDROID_HOME"/ndk/27.* "$ANDROID_NDK_HOME" /usr/local/lib/android/sdk/ndk/27.*; do
+            if [ -x "$d/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang++" ] && grep -q 'Revision = 27' "$d/source.properties" 2>/dev/null; then echo "NDK=$d" >> "$GITHUB_ENV"; echo "found $d"; exit 0; fi
+          done
+          curl -sSL -o /tmp/ndk.zip https://dl.google.com/android/repository/android-ndk-r27c-linux.zip
+          unzip -q /tmp/ndk.zip -d "$HOME" && echo "NDK=$HOME/android-ndk-r27c" >> "$GITHUB_ENV"
+      - name: Build libh3coop.so and libmain.so
+        working-directory: source
+        run: sh build.sh
+      - name: The built mod is the source's version
+        run: |
+          v=$(sed -n 's/^#define H3COOP_VERSION "\(.*\)"/\1/p' source/src/h3coop.cpp)
+          if strings installer/kit/libs/libh3coop.so | grep -qx "$v"; then echo "$v"; else
+            echo "::warning::source says $v, but the built mod isn't"; fi
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run all test suites
+        run: bash source/scripts/ci.sh

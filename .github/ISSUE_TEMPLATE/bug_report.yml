@@ -1,0 +1,34 @@
+name: Bug report
+description: Something's broken, or looks different for each of you
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Mod version
+      placeholder: 0.55.0
+    validations:
+      required: true
+  - type: dropdown
+    id: players
+    attributes:
+      label: Players
+      options: ["2", "3", "4", "Just me"]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Where, roughly when, and who saw it (host, guest, everyone).
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The h3coop.log of everyone who played ([where to find it](../blob/HEAD/docs/Troubleshooting.md#reporting-a-bug)). Take out names and IP addresses. No game files, please.
+  - type: input
+    id: mods
+    attributes:
+      label: Other mods
