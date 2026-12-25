@@ -2,6 +2,5 @@
 *.sh text eol=lf
 *.py text eol=lf
 *.bat text eol=crlf
-python/** -text
-libs/** -text
-signing/** -text
+installer/kit/libs/** -text
+installer/kit/signing/** -text

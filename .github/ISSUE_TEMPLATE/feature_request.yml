@@ -1,11 +1,10 @@
 name: Idea
-description: Something you'd like the mod to do
+description: Something you'd like to see
 labels: [enhancement]
 body:
   - type: textarea
     id: idea
     attributes:
-      label: What would you like?
-      description: What it should look and feel like in the game.
+      label: What's your idea?
     validations:
       required: true

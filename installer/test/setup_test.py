@@ -1,9 +1,9 @@
 """Tries the cleaning-up in setup.py (clean_old) on made-up folders. Nothing real is touched.
 
-    python tools/setup_test.py"""
+    python installer/test/setup_test.py"""
 import json, os, struct, subprocess, sys, tempfile, time, zipfile
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "kit"))
 import setup
 
 ROOT = setup.HERE

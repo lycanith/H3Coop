@@ -2,74 +2,49 @@
 
 ![H3Coop: co-op for H3VR2, up to four players](docs/banner.svg)
 
-A co-op mod for H3VR2. Up to four players play the whole game together: the Hub, the campaign, the ranges and everything in between.
+Co-op for H3VR2, up to four players. The Hub, the campaign, the ranges, all of it.
 
-It's made for the Quest version of H3VR2: on a Windows PC in Venture, or on a Quest 3 or 3S.
+Works on PC through Venture, and on Quest 3 and 3S.
 
-> **Work in progress.** Much of the newest version has only been through the automatic tests, not through real play sessions. Expect bugs, and keep a backup of your saves.
+> **Work in progress.** A lot of the newest version hasn't had a proper play session yet. Expect bugs, and back up your saves.
 
 ## Features
 
-- **Play together:** up to four in one lobby, by a code of six characters or from a list of public lobbies.
-- **Real shared items:** hand things over, take them out of a friend's hands, load, rack and aim one gun together.
-- **The same enemies for everybody:** damage, wounds, cuts, falls and deaths.
-- **The same world:** doors, alarms, loot, shops, vending machines, weather, levers.
-- **One save:** everybody plays in the host's. Yours is never written to.
-- **Come and go:** join in the middle of a run, and come back at the next level after you die.
-- **You see each other:** as hot dogs, with your own gloves, clothes and fingers.
-- **More with more players:** levels can have more enemies and loot. The host decides.
-- **PvP:** only when both players switched it on.
-- **The host is in charge:** kick, ban, a whitelist, who may use their money and storage.
+- Join with a code, or pick a public lobby
+- Items are really shared: hand them over, grab them out of a friend's hands, rack and aim one gun together
+- Same enemies, wounds, loot, doors, shops and weather for everyone
+- Everyone plays in the host's save, and yours stays as it is
+- Join mid-run, or come back after you die
+- More enemies and loot for bigger groups, if the host wants
+- PvP, if you both turn it on
+- Kick, ban and whitelist
+- You're all hot dogs
 
 ## Install
 
-Get the installer from the **[Releases page](../../releases/latest)**. It brings everything it needs.
+Grab it from the **[latest release](../../releases/latest)**:
 
-- **PC, in Venture:** `H3Coop-PC-Setup.exe`. Quit the game, open it, press **Install H3Coop**.
-- **Quest 3 or 3S:** `H3Coop-Quest-Setup.exe`, on a Windows PC. Turn on developer mode, plug the headset in, press **Install or update H3Coop**.
+- **PC:** `H3Coop-PC-Setup.exe`
+- **Quest:** `H3Coop-Quest-Setup.exe`, on a Windows PC with the headset plugged in. Or [from your browser](https://h3coop.pages.dev/#quest).
 
-If Windows says it protected your PC, press **More info**, then **Run anyway**. Step by step, updating and going back: **[Installation](docs/Installation.md)**.
+Everyone needs the same version of the mod and the game. More in [Installation](docs/Installation.md).
 
 ## Play
 
-In the main menu, before you pick a save, press **Co-op**. One presses **Host** and shares the code, the others press **Join** and type it in. Everything else is on your wrist menu, on the page Co-op.
+Press **Co-op** in the main menu before you pick a save. One of you hosts and shares the code. The rest is on your wrist menu.
 
-## Documentation
+[Playing together](docs/Playing.md) · [Troubleshooting](docs/Troubleshooting.md) · [Discord](https://discord.gg/qJJGTPsbZX)
 
-| Page | What's in it |
-|---|---|
-| [Installation](docs/Installation.md) | installing, updating, back to the normal game |
-| [Playing together](docs/Playing.md) | lobbies, runs, dying, shared things, PvP |
-| [Troubleshooting](docs/Troubleshooting.md) | can't connect, something looks wrong, reporting a bug |
-| [How it works](docs/How-it-works.md) | who decides what, and how the games stay the same |
+## Good to know
 
-Questions, or looking for players? Come to the [Discord](https://discord.gg/qJJGTPsbZX).
+- The installer has to re-sign the game, so the mod skips the game's signature check. The purchase check isn't touched. Please don't share patched copies.
+- Leaderboards are off while the mod is in.
+- Joining by code connects you directly, so your PCs see each other's IP address. Public lobbies go through a relay.
 
-## Networking
+## Code
 
-Two games find each other through a small server of our own (`server/`), then talk directly, encrypted. If there's no direct way, the encrypted packets take a detour through a Cloudflare relay. With a direct connection, the players' PCs know each other's IP addresses.
+`source` is the mod, `server` helps players find each other, `installer` makes the two .exe files. See [How it works](docs/How-it-works.md) and [Building](source/BUILD.md).
 
-## What it changes in the game
+[GPL 3.0](LICENSE). Uses [libjuice](https://github.com/paullouisageneau/libjuice) (MPL 2.0, slightly changed), [Monocypher](https://monocypher.org) (BSD), [And64InlineHook](https://github.com/Rprop/And64InlineHook) (MIT) and Android's apksigner (Apache 2.0).
 
-- The installer adds the mod to the game and signs it anew. The game's check of its signature would stop such a copy, so the mod skips that check.
-- **The game's purchase check isn't touched.** There are no game files in here. Please don't share patched copies.
-- The game's online service (leaderboards) is off while the mod is in. No scores are sent from a modded game.
-
-## Credits
-
-| What | Licence |
-|---|---|
-| [libjuice](https://github.com/paullouisageneau/libjuice) 1.7.6, with small changes (`h3coop.patch`) | MPL 2.0 |
-| [Monocypher](https://monocypher.org) 4.0.3 | BSD 2-clause or CC0 |
-| [And64InlineHook](https://github.com/Rprop/And64InlineHook) | MIT |
-| apksigner, from the Android SDK | Apache 2.0 |
-
-Their notices are beside them, in `source/third_party` and `signing`.
-
-## Licence
-
-[GPL 3.0](LICENSE). You may use, study, change and share it. A changed version that you share stays under the GPL, with its source.
-
-## Disclaimer
-
-This is an unofficial fan project. It isn't made, supported or approved by RUST LTD, Venture or Meta. H3VR2 belongs to RUST LTD.
+A fan project, not affiliated with RUST LTD, Venture or Meta.

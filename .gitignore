@@ -1,32 +1,27 @@
-# The game, and everything made from it
-/clean/
-/install/
-/old/
-/build/
+# Never commit the game or keys
 *.apk
 *.hdog
 *.idsig
-H3Coop-friend.zip
-
-# This PC's own: answers, keys, logs
-my-setup.json
-h3coop-name.key
-h3coop-group.txt
-h3coop-room.txt
-signing/*.pk8
-signing/*.pem
-signing/*.jks
-*.log
-
-# The meeting point's keys and tools
+*.pk8
+*.pem
+*.jks
+*.key
 .dev.vars*
 .env*
-.wrangler/
-node_modules/
+h3coop-*.txt
+my-setup.json
 
-# Made by building and looking things up
-source/out/
-tools/cache/
+# Built or downloaded
+/source/out/
+/installer/out/
+/installer/kit/clean/
+/installer/kit/install/
+/installer/kit/old/
+/installer/kit/build/
+/installer/kit/python/
+node_modules/
+.wrangler/
 __pycache__/
 *.pyc
 *.build.txt
+*.log

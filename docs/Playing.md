@@ -2,46 +2,38 @@
 
 ## Lobbies
 
-Everything starts in the main menu, **before you pick a save**: press **Co-op**.
+Press **Co-op** in the main menu, before you pick a save.
 
-- **Host:** you get a code of six characters. Share it, go back and load your save. You also choose how many may play, up to four.
-- **Join:** type in the code. When the host is in their save, go back and pick any of yours: you play in the host's.
-- **Public lobbies:** a list of lobbies that anybody can join. Yours is only in it if you make it public. Others see your account's name there.
-- **Back to last lobby:** without typing the code again.
+- **Host** gives you a code to share. Then load your save.
+- **Join** takes that code. Then load any save: you'll be playing in the host's.
+- **Public lobbies** lists the open ones. Yours only shows up there if you make it public, and then people see your account name.
+- **Back to last lobby** saves you typing the code again.
 
-The code is on your wrist menu too, on the page **Co-op**. There you also see who's in and where they are.
-
-**Who should host?** Whoever has the best connection. A high ping is felt by that player only, as long as they aren't the host.
+The person with the best connection should host. High ping only bothers the player who has it, unless that's the host.
 
 ## Runs
 
-- When somebody starts a run, the others come along into the same level. Leaving a level, going on and going back to the Hub are done together too.
-- The Hub's lever comes out once everybody has picked a class. The host's money pays for paid classes.
-- **When you die,** what you carry falls to the ground and you wait in the Hub. You can go back in at the next level. When all of you are dead, the run is over.
-- **Joining in the middle:** you're in the Hub first, and go in at the next level if you want to.
-- Whoever isn't in a run can do what they like: the ranges, the sandbox, the shops.
+- Everyone goes in, moves on and leaves together.
+- The Hub's lever comes out once everybody has picked a class. Paid classes are on the host.
+- If you die, you drop everything and wait in the Hub until the next level. If everyone's dead, the run is over.
+- If you join mid-run, you also start in the Hub.
+- Not in the run? The ranges, the sandbox and the shops are all yours.
 
 ## What's shared
 
-| Shared | Each player's own |
-|---|---|
-| items, ammunition, magazines, backpacks | health, power-ups |
-| enemies, their wounds and weapons | names, lines in view |
-| doors, alarms, lasers, containers, loot | your own save |
-| shops, vending machines, storage, work orders | the settings app of the vending machines |
-| money and resources (the host's) | |
+Pretty much everything: items, enemies, loot, doors, shops, storage, money, work orders.
 
-You can hold on to a friend, but you never move them or their view.
+Your health, power-ups, vending machine settings and your own save stay yours.
 
 ## PvP
 
-It's off. You can only hurt each other when **both** have switched it on, on the wrist menu's page Co-op.
+Off by default. You can only hurt each other if you've both turned it on, on the wrist menu.
 
-## For hosts
+## Hosting
 
-On the wrist menu's page Co-op:
+On the wrist menu's **Co-op** page you can:
 
-- **Kick** (they can't come back into this lobby) or **ban** (they can't join any lobby of yours).
-- **Who can use my resources:** everyone, or only the players on your whitelist. In a public lobby, strangers can't unless you say so.
-- **Max players,** and whether levels have more enemies and loot with more players.
-- Make the lobby public or private, or close it.
+- kick someone from this lobby, or ban them from all of yours
+- choose who can spend your money and use your storage
+- set the max players, and more enemies and loot for bigger groups
+- make the lobby public or private, or close it

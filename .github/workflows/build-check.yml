@@ -1,9 +1,5 @@
-# Builds the mod with the Android NDK r27, checks that libs/ carries the version in the
-# source, and runs all test suites (DROP=0; a suite fails the check only if it fails three runs in a row).
-# Not covered: anything that needs the real game (clean/, tools/game.sh, installing, playing).
+# Builds the mod and runs all tests. Started by hand, because it takes a while.
 name: Build check
-# By hand only (Actions tab > Build check > Run workflow, or `gh workflow run build-check.yml`): it takes long.
-# Run the same suites on your PC before you push (scripts/allin.sh).
 on:
   workflow_dispatch:
 permissions:
@@ -26,11 +22,11 @@ jobs:
       - name: Build libh3coop.so and libmain.so
         working-directory: source
         run: sh build.sh
-      - name: libs/ carries the version in the source
+      - name: The built mod is the source's version
         run: |
           v=$(sed -n 's/^#define H3COOP_VERSION "\(.*\)"/\1/p' source/src/h3coop.cpp)
-          if strings libs/libh3coop.so | grep -qx "$v"; then echo "libs/ is $v"; else
-            echo "::warning::source says $v, but libs/libh3coop.so doesn't carry it: not released yet (players still get the older libs/ with update.bat)"; fi
+          if strings installer/kit/libs/libh3coop.so | grep -qx "$v"; then echo "$v"; else
+            echo "::warning::source says $v, but the built mod isn't"; fi
   tests:
     runs-on: ubuntu-latest
     timeout-minutes: 45
