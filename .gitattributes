@@ -1,6 +1,0 @@
-* text=auto
-*.sh text eol=lf
-*.py text eol=lf
-*.bat text eol=crlf
-installer/kit/libs/** -text
-installer/kit/signing/** -text
