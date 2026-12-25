@@ -14,12 +14,14 @@ static void WcGame() {
     add("Graphic", "set_color", 1, [](FakeObj* o, void** a) { o->go->g[8] = ((float*)a[0])[0]; return nullptr; });
     add("Transform", "Find", 1, [](FakeObj* o, void** a) { return (void*)AtPath(o, Str(a[0])); });
     add("Graphic", "set_raycastTarget", 1, [](FakeObj* o, void** a) { o->go->g[9] = *(bool*)a[0]; return nullptr; });
+    K("Selectable"); g_fieldAt["<isPointerDown>k__BackingField"] = 0; add("TMP_Text", "set_fontSize", 1, [](FakeObj*, void**) { return nullptr; });
     K("LayoutElement"); K("HashSet`1"); g_fieldAt["_currentPointers"] = 3;
     auto two = [](float x, float y) { auto* r = (float*)calloc(1, 0x20); r[4] = x, r[5] = y; return (void*)r; };
     add("RectTransform", "get_sizeDelta", 0, [two](FakeObj* o, void**) { return two(o->g[2], o->g[3]); }); add("RectTransform", "get_anchoredPosition", 0, [two](FakeObj* o, void**) { return two(o->g[0], o->g[1]); });
     add("LayoutElement", "get_flexibleWidth", 0, [two](FakeObj* o, void**) { return two(o->g[0], 0); }); add("LayoutElement", "set_flexibleWidth", 1, [](FakeObj* o, void** a) { o->g[0] = *(float*)a[0]; return nullptr; });
     add("HashSet`1", "Clear", 0, [](FakeObj* o, void**) { o->g[0] = 0; return nullptr; });
     add("ReactiveButton", "get_IsHovered", 0, nullptr); K("ReactiveButton")->m.front()->fn = (void*)+[](Il2CppObject* o, const MethodInfo*) { FakeObj* s = (FakeObj*)((FakeObj*)o)->f[3]; return s && s->g[0] > 0; }; }
+static bool g_wcNoLock = false;
 static void WcNew(bool odd = false) {
     NewWrist("20261215C", 30); g_wcMenu = g_wl->up; g_wcHandler = Comp(g_wcMenu, "WristMenuStateHandler"); FakeObj* bar = Way(g_wcMenu, "TopMenuBar/Background"); bar->up->g[2] = -100, bar->up->g[3] = 16; FakeObj* bell = Way(g_wcMenu, "Notifications"); bell->g[0] = -50, bell->g[1] = 8;
     auto text = [](FakeObj* on, const char* n, const char* s) { FakeObj* t = Node(n, on); t->b = s; Comp(t, "TextMeshProUGUI"); return t; };
@@ -30,7 +32,7 @@ static void WcNew(bool odd = false) {
     Way(g_wcMenu, "WearablesMenu"); Way(g_wcMenu, "WorkOrdersMenu")->active = false; Comp(Way(g_wcMenu, "SceneMenu/Canvas/Shadow"), "Graphic"); AtPath(g_wcMenu, "SceneMenu")->active = false;
     FakeObj* group = Way(g_wcMenu, "SceneMenu/Canvas/Layout/Sandbox Stuff"); Comp(text(group, "Sandbox Cleanup Header", "Sandbox Cleanup"), "Graphic"); group = Node("Sandbox Cleanup Buttons", group);
     FakeObj* b = Node("Sandbox Button Clear Empty Mags", group, 22.5f, -4.5f, 44, 9); ButtonOf(b, {CallOf(nullptr, "Footlong.WristMenuScenePage, Footlong", "Btn_Sandbox_ClearEmptyMags", 1)})->k = K("ReactiveButton"); Comp(b, "Graphic");
-    Node("Highlight", b)->active = false; Node("Border", b); text(b, "Text (TMP)", "Clear Empty Mags"); }
+    Node("Highlight", b)->active = false; Node("Border", b); text(b, "Text (TMP)", "Clear Empty Mags"); Comp(b, "Selectable"); if (!g_wcNoLock) { FakeObj* lock = Way(g_wcMenu, "WorldLockedMenu"); lock->active = false; Comp(text(lock, "Lock Icon", "\xEF\x80\xA3"), "Graphic"); } }
 static FakeObj* WcTabObj() { return (FakeObj*)(Il2CppObject*)g_wcp.tab; }
 static FakeObj* WcBoxObj() { return (FakeObj*)(Il2CppObject*)g_wcp.box; }
 static bool WcUp() { return WcBoxObj() && Shown(WcBoxObj()); }
@@ -59,12 +61,31 @@ static void WcDump(const char* page) {
     for (auto& l : WcLines(NowSec())) fprintf(f, "%d\t%g\t%g\t%g\t%g\t%s\t%s\n", l.kind, l.x, l.y, l.w, l.h, l.l.c_str(), l.r.c_str()); fclose(f); }
 static MeetLink g_wcLink;
 static void WcFriend(bool on) { g_wcLink.ready = 1, g_wcLink.state = JUICE_STATE_CONNECTED; M_.s[1].link = on ? &g_wcLink : nullptr; Together(on); M_.s[1].secret = on ? "x" : ""; M_.s[1].ice = on ? "x" : ""; M_.s[1].told = on; M_.s[1].id = on ? std::string(16, 'w') : ""; g_link.rows[0].player = 1; g_link.rows[0].known = on; }  // a way that's there, with nobody at its end
+static FakeObj* VwGo(int i) { return (FakeObj*)(Il2CppObject*)g_vw.b[i].go; }
+static std::string VwIcon(const char* s) { std::string o; for (; *s; s++) o += (char)(0xC0 | (uint8_t)*s >> 6), o += (char)(0x80 | (*s & 63)); return o; }  // the pretend strings take each byte for a letter
+static std::string VwSays(int i) { return g_vw.sign[i] ? ((FakeObj*)(Il2CppObject*)g_vw.sign[i])->go->b : ((FakeObj*)(Il2CppObject*)g_vw.b[i].left)->go->b; }
+static void WcVoice() {  // the microphone and the radio, on the page Co-op of a lobby with a friend in it
+    if (VoiceOff()) return;
+    const auto start = g_micStart; g_micStart = [] { g_mic.runs = true; g_mic.state = MIC_OPEN; }; g_vo.allowed = true;
+    Check(VwGo(0) && VwGo(1) && Shown(VwGo(0)) && Shown(VwGo(1)) && VwSays(0) == VwIcon(kVwMuted) && VwSays(1) == VwIcon(kVwRadio) && WcHas("Microphone | Muted"), "3400: the microphone and the radio beside the tabs; it's muted at first");
+    WcTap(AtPath(g_wcMenu, "TopMenuBar/Background/Wearables")); Check(!WcUp() && Shown(VwGo(0)) && Shown(VwGo(1)), "3401: on another page of the menu: still there");
+    Frames(0.35); Tap(VwGo(0)); Frames(0.1); const bool on = VoiceMicOn() && VwSays(0) == VwIcon(kVwMic) && SwitchNumber("mic", 9) == 1; WcTap(WcTabObj()); Check(on && WcHas("Microphone | On"), "3402: pressed: on, and it's remembered");
+    WcPress(WB_MIC); Check(!VoiceMicOn() && WcHas("Microphone | Muted") && VwSays(0) == VwIcon(kVwMuted) && SwitchNumber("mic", 9) == 0, "3403: the one on the page does the same");
+    FakeObj* down = (FakeObj*)(Il2CppObject*)g_vw.down; *(bool*)&down->f[0] = true; Frames(0.05); const bool air = g_vo.radio && g_vw.kind[1] == WK_GO; Frames(0.5); const bool stays = g_vo.radio; *(bool*)&down->f[0] = false; Frames(0.05);
+    Check(air && stays && !g_vo.radio && g_vw.kind[1] == WK_BUTTON, "3404: the radio is on for as long as it's held");
+    *(bool*)&down->f[0] = true; Frames(0.05); WristOpen(false); Frames(0.05); const bool shut = !g_vo.radio; *(bool*)&down->f[0] = false; WristOpen(true); Frames(0.1); WcStill(); Check(shut, "3405: the menu shut meanwhile: off");
+    WcPress(WB_SEAT0 + 1); WcPress(WB_MUTE); const bool quiet = VoiceMuted(1) && WcHas("Unmute"); WcPress(WB_BACK); const bool said = WcHas("Casey (muted) | "); WcPress(WB_SEAT0 + 1); WcPress(WB_MUTE); Check(quiet && said && !VoiceMuted(1) && WcHas("\nMute\n") && WcTidy(), "3406: a player muted, and heard again"); WcPress(WB_BACK);
+    {   // as a guest: a name opens a page too, with only that on it
+        const auto was = M_.role; const auto say = M_.say; M_.role = MEET_JOIN; M_.say = MS_CONNECTED; std::string first, second; auto read = [](std::string& to) { for (auto& l : WcLines(NowSec())) to += l.l + ";"; };
+        bool name = false; for (auto& l : WcLines(NowSec())) name |= l.id == WB_SEAT0 && l.kind == WK_BUTTON; WcPressed(WB_SEAT0, NowSec()); const bool there = g_wcp.page == WP_PLAYER; read(second); printf("  (%s)\n", WcPlain(second).c_str());
+        Check(name && there && second.find("Mute;Back;") != std::string::npos && second.find("Kick") == std::string::npos && second.find("Whitelist") == std::string::npos, "3407: a guest can mute, not kick"); WcDump("Guest, pressed on the host"); M_.role = was, M_.say = say; WcTo(WP_MAIN, NowSec()); Frames(0.6); }
+    g_micStart = start, g_vo.allowed = false, g_mic.runs = false, g_mic.state = MIC_SHUT, g_mic.want = false; }
 static void WcTest() {
     g_menu = true; g_sceneName = "Menu"; Frames(0.1); MeetGo(MEET_HOST, "", false); Frames(8, [] { return Said(MS_WAITING); }); M_.nextAsk = NowSec() + 999; const std::string code = CoopCode(M_.code);
     g_fl.on = true; g_fl.names[0] = "Admin"; g_fl.names[1] = "Casey"; g_wh.look = NowSec() + 1e6; g_wh.mine = "Hub";
     g_menu = false; g_sceneName = "Hub"; WcNew(); const size_t own = g_wcMenu->kids.size(); NewPause(); Frames(3);
     FakeObj* bar = AtPath(g_wcMenu, "TopMenuBar/Background");
-    Check(bar->kids.size() == 7 && WcTabObj() && Shown(WcTabObj()) && WcTabObj()->up == bar && bar->kids.back() == WcTabObj() && !WcUp() && g_wcMenu->kids.size() == own + 1 && !AtPath(WcTabObj(), "Highlight")->active, "2700: a fourth tab after Game, made while the menu is shut; the page doesn't show yet");
+    Check(bar->kids.size() == 7 && WcTabObj() && Shown(WcTabObj()) && WcTabObj()->up == bar && bar->kids.back() == WcTabObj() && !WcUp() && g_wcMenu->kids.size() == own + 1 + 2 * !VoiceOff() && !AtPath(WcTabObj(), "Highlight")->active, "2700: a fourth tab after Game, made while the menu is shut; the page doesn't show yet");
     Check(WcWide() == "-90 -45 8 18 29 24.5 25", "3041: room for four: the bar is wider, the bell moved along, Work has the most");
     WristOpen(true); Frames(0.1); const bool kit = WcUp(); WcTap(WcTabObj());
     Check(!kit && WcUp() && AtPath(WcTabObj(), "Highlight")->active && !AtPath(g_wcMenu, "WearablesMenu")->active && !AtPath(g_wcMenu, "SceneMenu")->active, "2701: pressed: it lights up as the game's do, the other pages go, ours comes");
@@ -91,10 +112,11 @@ static void WcTest() {
     Check(WcHas("Players 2/4") && WcHas("Casey | Sandbox  >") && WcTidy(), "2706: a friend: their name can be pressed"); WcDump("Host, a friend is in");
     { WcPiece* me = nullptr; for (auto& p : g_wcp.p) if (p.on && p.is.l == "Admin (you)") me = &p; Check(me && me->is.kind == WK_ROW && !((FakeObj*)(Il2CppObject*)me->go)->g[9] && !((FakeObj*)(Il2CppObject*)me->frame)->active, "2707: your own can't: no frame, the pointer goes through"); }
     WcPress(WB_SEAT0 + 1); g_fl.storage = false; Frames(0.3);
-    Check(WcHas("Casey\nSandbox\nWhitelist | Off\nMay not use your resources\nKick\nCan't come back into this lobby\nBan\nCan't join any lobby of yours\nBack") && WcTidy(), "2708: their page: whitelist, kick, ban"); WcDump("Host, pressed on Casey");
+    Check(WcHas("Casey\nSandbox\nMute\nWhitelist | Off\nMay not use your resources\nKick\nCan't come back into this lobby\nBan\nCan't join any lobby of yours\nBack") && WcTidy(), "2708: their page: whitelist, kick, ban"); WcDump("Host, pressed on Casey");
     WcPress(WB_PWHITE); Check(WcHas("Whitelist | On") && WcHas("May use your resources") && g_whitelist.all.size() == 1 && !g_whitelist.all[0].name.empty(), "2709: on the whitelist, with their name"); WcPress(WB_PWHITE); Check(WcHas("Whitelist | Off") && g_whitelist.all.empty(), "2710: ...and off again"); WcPress(WB_PWHITE);
     WcPress(WB_KICK); Check(!g_fl.kicked && WcHas("Press again to kick") && WcHas("\nBan\n"), "2711: Kick asks for a second press"); Frames(4.2); Check(WcHas("\nKick\n"), "2712: not pressed again: forgotten");
     WcPress(WB_BAN); WcPress(WB_KICK); Check(!g_fl.kicked && WcHas("Press again to kick") && WcHas("\nBan\n"), "2713: Ban, then Kick: neither yet"); WcPress(WB_KICK); Check(g_fl.kicked == 1 && g_wcp.page == WP_MAIN, "2714: twice: kicked"); g_fl.kicked = 0;
+    WcVoice();
     WcPress(WB_SEAT0 + 1); g_fl.names[1] = "Eve"; Frames(0.1); Check(g_wcp.page == WP_MAIN, "2715: somebody else has that seat now: not the page about the one before"); g_fl.names[1] = "Casey"; Frames(0.3);
     // settings
     WcPress(WB_SET); Check(WcHas("Names Above Heads | On\nAlerts | On\n") && WcHas("Only the host sees these\nLobby | Private\nMax Players | 4\nWho Can Use My Resources | Whitelist\nEnemies and Loot | More with more players\nWhitelist | 1  >\nBanned | 0  >\n") && WcTidy(), "2716: the settings, the host's too");

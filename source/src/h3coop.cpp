@@ -36,7 +36,7 @@ static bool g_settingsLocked = false;  // the tests switch it
 #define TEST_SWITCH(name) (getenv(name) != nullptr)
 #define H3COOP_KIND "testing version: h3coop.cfg counts"
 #endif
-#define H3COOP_VERSION "0.57.1"
+#define H3COOP_VERSION "0.58.0"
 #define TAG "H3Coop"
 
 // ==== logging ====
@@ -1976,7 +1976,7 @@ struct StatePacket {
     uint32_t at;         // when this was so, by the sender's clock (0.1 ms; 0: not said)
 };
 #pragma pack(pop)
-static const uint8_t kProtocol = 65;  // StatePacket.version: both sides need the same
+static const uint8_t kProtocol = 66;  // StatePacket.version: both sides need the same
 // The most one packet may carry: 1200 bytes on the wire, less the encryption's 32 (net.inc)
 static const size_t kNetMaxPlain = 1168;
 static_assert(sizeof(StatePacket) <= kNetMaxPlain, "too big to send");
@@ -2218,6 +2218,7 @@ static void OnGripPacket(const char* buf, size_t n);
 static void OnWeeniePacket(const char* buf, size_t n);  // weenies.inc
 static void OnActPacket(const char* buf, size_t n);     // actions.inc
 static void OnScanrPacket(const char* buf, size_t n);   // scanr.inc
+static void OnVoicePacket(const char* buf, size_t n);   // voice.inc
 static void OnSosigShots(const char* buf, size_t len);  // sosigguns.inc
 static void MessagesFrame();  // shareditems.inc
 static void OnPlayersPacket(const char* buf, size_t n);
@@ -2314,6 +2315,7 @@ static void Dispatch(char* buf, size_t n) {
         if (n >= 13) OnScanrPacket(buf, (size_t)n);
         return;
     }
+    if (!memcmp(buf, "H3VC", 4)) return OnVoicePacket(buf, (size_t)n);
     if (!memcmp(buf, kPartsMagic, 4)) {
         OnPartsPacket(buf, (size_t)n);
         return;
@@ -3008,6 +3010,7 @@ static bool SlotHere(int slot) {
 #include "guests.inc"  // who comes in: a lasting id, the banned ones, the whitelist
 #include "hostset.inc"  // 134: what the host lets others do
 #include "names.inc"  // 128: names above heads
+#include "voice.inc"  // 157: voice chat, and the radio
 #include "playerwounds.inc"  // what hurts a player is seen on their body
 #include "coopmenu.inc"  // 20: Co-op in the main menu
 #include "wristcode.inc"  // 20: the code on your wrist, behind the game's version
@@ -3020,6 +3023,7 @@ static bool SlotHere(int slot) {
 #include "pausemenu.inc"  // 130: Co-op in the pause menu, where the wrist menu has none
 #include "notice.inc"  // short lines of text in view: who came, left, went elsewhere
 #include "wristcoop.inc"  // 141: Co-op on the wrist menu
+#include "voicewrist.inc"  // 157: the microphone and the radio on the wrist menu, the sign above names
 #include "hooks.inc"
 
 // A feature that couldn't find its part of the game turns itself off
@@ -3533,6 +3537,7 @@ static void OnFrame(Il2CppObject* player) {
     HostSetFrame(now);
     MoreFrame();
     RefillFrame(now);
+    VoiceFrame(now);
     EachFriend([&] { NamesFrame(now); });
     PlayerWoundFrame(now);
     PvpFrame(now);
@@ -3542,6 +3547,7 @@ static void OnFrame(Il2CppObject* player) {
     WhereFrame(now);
     WristLobbyFrame(now);
     WristCoopFrame(scene, now);
+    VoiceWristFrame(now);
     NoticeFrame(player, scene, menu, now);
     if (g_cfg.mode == Config::OFF) {
         if (menu) EachFriend([] { ShowGhost(false), ShowHotdog(false); });

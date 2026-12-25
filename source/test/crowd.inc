@@ -116,6 +116,23 @@ static int Crowd(bool host, double secs) {
             FObj* k = Find("Item_Knife");
             if (!g_dropPct) check(ownerOf(k) == 1 && (me == 1 || (k && fabsf(k->go->pos.x - handOf(1).x - 0.6f) < 0.06f)), "...and the knife in the first joiner's other hand");
         }
+        VS.tried = true;  // no sound engine here
+        if (me == last && t > 14.5 && t < 15.5) {  // 157: the last one speaks into the radio for a second
+            static VoiceOut voice;
+            static double next = 14.5;
+            auto send = [](const VoicePacket& p, size_t n) { NetSend(&p, n); };
+            for (; next < t; next += 0.02) {
+                int16_t s[kVoBlock];
+                for (int k = 0; k < kVoBlock; k++) s[k] = (int16_t)(4000 * sin(k * 0.3));
+                voice.block(s, true, true, send);
+            }
+        }
+        if (at(19, 16.2) && !VoiceOff()) {
+            int theirs = 0, others = 0;
+            EachFriend([&] { (TheirNumber() == last ? theirs : others) += (int)g_mouth.in.came; });
+            printf("  (%d packets of a voice from player %d, %d from others)\n", theirs, last, others);
+            check(!others && (me == last ? !theirs : theirs > (g_dropPct ? 10 : 22)), "3408: one speaks into the radio: every other game gets it, as that player's, also through the host");
+        }
         if (me == 1 && at(11, 16.5)) {  // quits to the title
             for (int k = 0; k < (g_dropPct ? 4 : 1); k++) MeetGoodbye();  // all three lost: they'd be waited for
             NetFlush();

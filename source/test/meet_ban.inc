@@ -7,6 +7,7 @@ static void BanTest() {
     auto wait = [](const char* mine, const char* theirs) { Tell(mine, "x"); Hear(theirs, 60); };
     auto together = [] { Frames(30, [] { return Said(MS_CONNECTED); }); ToHub(); Frames(10, [] { return PeerLive() && E.peerSession; }); return PeerLive() && E.peerSession; };
     auto away = [](bool banned) { Frames(40, [] { return Said(MS_AWAY); }); return Said(MS_AWAY) && M_.stopped && M_.banned == banned && !PeerLive() && !E.peerSession && !MeetCanReturn(); };
+    g_vo.told = true;  // 157: the hint about the microphone isn't counted
     const std::string code = lobby("b1");
     bool ok = together(); Frames(5, [] { return Heard("Bobby joined") || !g_host; });
     if (g_host) {

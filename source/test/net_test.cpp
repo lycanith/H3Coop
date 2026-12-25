@@ -445,6 +445,7 @@ static void f_gcfree(GcHandle) {}
 #include "playerwounds.inc"  // 0.49: wounds on players
 #include "world49.inc"  // 0.49: loose things, bodies, the level
 #include "pvp.inc"  // 17: players hurting each other
+#include "voice.inc"  // 157: voice chat
 #include "morelevel.inc"  // 22: more enemies and loot with more players
 #include "world50.inc"  // L1: dropping everything, the starting gear
 #include "level57.inc"  // 0.57: a vent's bars

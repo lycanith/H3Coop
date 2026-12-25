@@ -13,6 +13,7 @@ enum FairKind : uint8_t {
     FAIR_SHOT,    // hits on you
     FAIR_BLOW,
     FAIR_MONEY,   // added to the host's money or resources, all four together
+    FAIR_VOICE,   // voice chat, 25 packets a second
     FAIR_KINDS
 };
 struct FairRule { double most, perSec; const char* what; };
@@ -20,6 +21,7 @@ static const FairRule kFair[FAIR_KINDS] = {
     {12000, 3000, "packets"}, {6000, 600, "events"},      {10000, 1000, "messages"}, {4000, 100, "new things"},
     {12, 0.1, "restarts"},    {40, 0.5, "questions"},     {12, 0.2, "moves of the whole group"},
     {20, 1, "slow motions"},  {240, 120, "hits on you"},  {40, 20, "blows on you"}, {1e6, 1e6 / 600, "money"},
+    {120, 40, "voice"},
 };
 static const int kFairTell = 5, kFairOut = 20;
 struct FairPlayer {

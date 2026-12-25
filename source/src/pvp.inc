@@ -746,6 +746,19 @@ static void PvpDied() {
     how = 1;
     LOG("PvP: your friend killed you; you're back at the dispenser in a moment (17)");
 }
+// Dying of anything else in the Hub or a sandbox: you keep what you carry
+static struct { bool tried = false; Il2CppClass *challenge = nullptr, *lesson = nullptr; } g_ownWay;  // whose places start over
+static void KeepThingsDying() {
+    static const bool off = TEST_SWITCH("DIEKEEP_OFF");
+    if (!g_ownWay.tried) g_ownWay.tried = true, g_ownWay.challenge = FindClass("", "Challenge_Manager"), g_ownWay.lesson = FindClass("", "SL_Manager");
+    Il2CppObject* p = g_netPlayer;
+    if (off || !GroupSession() || g_here.fac || Alive(g_here.board) || !PV.handling || !PV.resetting || PV.fell == p) return;
+    int32_t& how = *(int32_t*)((char*)p + PV.handling);
+    if (how != 0 || FirstObjectOf(g_ownWay.challenge) || FirstObjectOf(g_ownWay.lesson)) return;
+    PV.fell = p, PV.wasHandling = how;
+    how = 1;
+    LOG("you died outside a run: you keep what you carry, and you're back at the dispenser in a moment (17)");
+}
 static void PvpBackFrame(double now) {  // on your feet again: the place's own way of dying comes back
     if (now < PV.safeTill && g_localPressed) PV.safeTill = now + kPvSafe;  // counted from when the dispenser lets go of you
     if (!PV.fell) return;
@@ -755,7 +768,7 @@ static void PvpBackFrame(double now) {  // on your feet again: the place's own w
     PV.fell = nullptr;
     *(int32_t*)((char*)p + PV.handling) = PV.wasHandling;
     PV.safeTill = now + kPvSafe;
-    LOG("PvP: you're back; until %.0f s after the dispenser your friend can't hurt you (17)", kPvSafe);
+    LOG("you're back; until %.0f s after the dispenser your friend can't hurt you (17)", kPvSafe);
 }
 static bool PvpMayHurt() { return PvpOn() && UAlive(g_netPlayer) && !PlayerDead(g_netPlayer) && NowSec() >= PV.safeTill; }
 static bool PvpSafe() { return AnyFriend(PvpOn) && NowSec() < PV.safeTill; }  // just back: their blasts don't reach you either, grenades.inc
@@ -891,7 +904,7 @@ static void PvpFrame(double now) {
         else PF.weapons.clear();
     });
     const bool dead = UAlive(g_netPlayer) && PlayerDead(g_netPlayer);
-    if (dead && !PV.wasDead && now - PV.hurtAt < kPvDue) PvpDied();  // in this very frame: the game asks how in half a second
+    if (dead && !PV.wasDead) now - PV.hurtAt < kPvDue ? PvpDied() : KeepThingsDying();  // in this very frame: the game asks how in half a second
     PV.wasDead = dead;
     PvpBackFrame(now);
 }

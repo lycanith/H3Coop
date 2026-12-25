@@ -4,7 +4,7 @@ static const int kWristPage = 40;  // the game's own are 0 to 3
 enum : uint8_t { WP_MAIN, WP_PLAYER, WP_SET, WP_BANNED, WP_WHITE, WP_LEAVE };
 enum : uint8_t { WK_TEXT, WK_ROW, WK_BUTTON, WK_GO, WK_RED };  // a row looks like a button without a frame, and can't be pressed
 enum { WB_NONE, WB_GO, WB_CODE, WB_SET, WB_LEAVE, WB_YES, WB_BACK, WB_NAMES, WB_ALERTS, WB_PVP, WB_PUBLIC, WB_STORE, WB_WHITE, WB_BANNED, WB_PWHITE, WB_KICK, WB_BAN,
-       WB_MORE, WB_LEVELS, WB_MOST, WB_SEAT0 = 100, WB_ITEM0 = 200 };
+       WB_MORE, WB_LEVELS, WB_MOST, WB_MIC, WB_MUTE, WB_SEAT0 = 100, WB_ITEM0 = 200 };
 struct WcLine {
     uint8_t kind = WK_TEXT;
     int id = WB_NONE;
@@ -210,21 +210,14 @@ static bool WcBox() {
     if (UAlive(page) && g_wcp.offShut && g_wcp.offFrom) g_wcp.shut = At<Vec3>(page, g_wcp.offShut), g_wcp.from0 = At<Vec3>(page, g_wcp.offFrom);
     return true;
 }
-static bool WcMake(int i) {
-    WcPiece& p = g_wcp.p[i];
-    const bool button = i < kWcButtons;
-    Il2CppObject* go = CoopClone(button ? (Il2CppObject*)g_wcp.model : (Il2CppObject*)g_wcp.heading, CoopRect(g_nursery));
+static bool WcButton(WcPiece& p, Il2CppObject* on) {  // voicewrist.inc too
+    Il2CppObject* go = CoopClone(g_wcp.model, CoopRect(g_nursery));
     if (!UAlive(go)) return false;
     p.go = go;
     SetActive(go, false);
     p.left = WcText(go);
     if (!UAlive(p.left)) return false;
     int none = 0;
-    bool off = false;
-    if (!button) {
-        Il2CppObject* gr = GetComponent(go, g_wlo.graphicType);
-        return WcHang(go, CoopRect(g_wcp.box)) && (!UAlive(gr) || WcWrite(g_wlo.hit, gr, &off));
-    }
     Il2CppObject* right = CoopClone(CallObj0(H.mCompGameObject, p.left), CoopRect(go));
     p.right = UAlive(right) ? WcText(right) : nullptr;
     Il2CppObject *react = GetComponent(go, g_wcp.reactType), *marker = il2cpp_object_new(CM.Go);
@@ -235,14 +228,32 @@ static bool WcMake(int i) {
     p.frame = WristPart(CoopRect(go), "Border"), p.light = WristPart(CoopRect(go), "Highlight");
     if (WcHovers() && UAlive(p.frame)) SetActive(p.frame, false);
     SetActive(right, true);
-    return WcHang(marker, CoopRect(go)) && CoopRewireEvent(RefAt(react, g_wcp.offClick), marker) && WcHang(go, CoopRect(g_wcp.box)) &&
+    return WcHang(marker, CoopRect(go)) && CoopRewireEvent(RefAt(react, g_wcp.offClick), marker) && WcHang(go, on) &&
            CoopPut(CoopRect(right), true, 0, 0, -6, 0) && CoopPut(CallObj0(H.mCompTransform, p.left), true, 0, 0, -6, 0) &&
            WcWrite(WRC.setWrap, p.left, &none) && WcWrite(WRC.setWrap, p.right, &none);
+}
+static bool WcMake(int i) {
+    WcPiece& p = g_wcp.p[i];
+    if (i < kWcButtons) return WcButton(p, CoopRect(g_wcp.box));
+    Il2CppObject* go = CoopClone(g_wcp.heading, CoopRect(g_nursery));
+    if (!UAlive(go)) return false;
+    p.go = go;
+    SetActive(go, false);
+    p.left = WcText(go);
+    Il2CppObject* gr = GetComponent(go, g_wlo.graphicType);
+    bool off = false;
+    return UAlive(p.left) && WcHang(go, CoopRect(g_wcp.box)) && (!UAlive(gr) || WcWrite(g_wlo.hit, gr, &off));
 }
 
 // ==== what stands on it ====
 static bool WcHost() { return M_.role == MEET_HOST && !M_.stopped; }
 static bool WcSeatIn(int k) { return WcHost() && k > 0 && k < kMaxPlayers && MeetLinkUp(M_.s[k].link); }
+static bool WcSeatThere(int k) {  // somebody else's, whoever hosts
+    if (WcHost()) return WcSeatIn(k);
+    for (auto& r : WristRows())
+        if (r.seat == k && !r.me) return true;
+    return false;
+}
 static std::string WcCut(const std::string& s, float wide) {  // the letters are 4 high, 0.46 of that wide on average
     return CoopPlain(s, (size_t)std::max(4.f, wide / 1.95f));
 }
@@ -293,20 +304,23 @@ static void WcMain(WcPage& p) {
     const bool host = M_.role == MEET_HOST, code = !M_.stopped && M_.code.size() == 6 && (host ? !M_.token.empty() : !g_lm.byList);
     if (code) p.line(WK_BUTTON, WB_CODE, CodeShown() ? TF("Code: {1}", {CoopCode(M_.code)}) : TX("Code: hidden"), CodeShown() ? TX("Hide") : TX("Show"));
     else if (!host && g_lm.byList && !M_.stopped) p.line(WK_ROW, WB_NONE, TX("Public Lobby"));
+    if (!VoiceOff()) p.line(WK_BUTTON, WB_MIC, TX("Microphone"), VoiceSays());
     const std::string how = g_wcp.noteTill > NowSec() ? g_wcp.note : WcState();
     if (!how.empty()) p.small(how);
     const std::vector<WristRow> rows = WristRows();
     p.head(TF("Players {1}/{2}", {std::to_string(rows.size()), std::to_string(std::max(LobbyMost(), (int)rows.size()))}));
     const float high = std::min(9.f, (p.y + 35) / std::max<size_t>(rows.size(), 1) - 1);
     for (auto& r : rows) {
-        const bool open = host && !r.me && WcSeatIn(r.seat);
+        const bool open = !r.me && (host ? WcSeatIn(r.seat) : !VoiceOff()), quiet = !r.me && VoiceMuted(r.seat);
         const std::string place = r.place.empty() && !r.me ? TX("On the way") : WcCut(TextPlace(r.place), 46);
-        p.line(open ? WK_BUTTON : WK_ROW, open ? WB_SEAT0 + r.seat : WB_NONE, r.me ? TF("{1} (you)", {WcCut(r.name, 28)}) : WcCut(r.name, 40), place + (open ? "  >" : ""), high);
+        p.line(open ? WK_BUTTON : WK_ROW, open ? WB_SEAT0 + r.seat : WB_NONE, r.me ? TF("{1} (you)", {WcCut(r.name, 28)}) : quiet ? TF("{1} (muted)", {WcCut(r.name, 24)}) : WcCut(r.name, 40), place + (open ? "  >" : ""), high);
     }
     p.foot(WK_BUTTON, WB_SET, TX("Settings"), -1), p.foot(WK_RED, WB_LEAVE, host ? TX("Close Lobby") : TX("Leave"), 1);
 }
 static void WcPlayer(WcPage& p, double now) {
     p.head(g_wcp.who), p.small(g_wh.theirs[g_wcp.seat].empty() ? TX("On the way") : TextPlace(g_wh.theirs[g_wcp.seat]));
+    if (!VoiceOff()) p.line(WK_BUTTON, WB_MUTE, VoiceMuted(g_wcp.seat) ? TX("Unmute") : TX("Mute"));
+    if (!WcHost()) return p.foot(WK_BUTTON, WB_BACK, TX("Back"));
     if (HostSetThere()) {
         const bool all = HostEveryone(), white = HostWhite(g_wcp.seat);
         p.line(WK_BUTTON, WB_PWHITE, TX("Whitelist"), WcOn(white), 9, 0.5f);
@@ -465,7 +479,7 @@ static void WcPressed(int id, double now) {
         return;
     }
     if (id >= WB_SEAT0) {
-        if (!WcSeatIn(id - WB_SEAT0)) return;
+        if (!WcSeatThere(id - WB_SEAT0)) return;
         g_wcp.seat = id - WB_SEAT0, g_wcp.who = PauseName(g_wcp.seat);
         return WcTo(WP_PLAYER, now);
     }
@@ -474,6 +488,8 @@ static void WcPressed(int id, double now) {
             if (RunBackState() == RB_WAIT) RunBackAsk(!RunBackAsked());
             else if (!RunBackGo()) g_wcp.note = TX("That didn't work. Try again in a moment"), g_wcp.noteTill = now + 5;
             break;
+        case WB_MIC: VoiceMic(!VoiceMicOn()); break;
+        case WB_MUTE: VoiceMute(g_wcp.seat, !VoiceMuted(g_wcp.seat)); break;
         case WB_CODE: g_codeShow = !CodeShown(); break;
         case WB_SET: WcTo(WP_SET, now); break;
         case WB_LEAVE: WcTo(WP_LEAVE, now); break;
@@ -587,7 +603,7 @@ static void WristCoopFrame(uint32_t scene, double now) {  // after WristCodeFram
         SafeCall(U.mSetLocalScale, CoopRect(g_wcp.box), a, kWcWhat);
         g_wcp.stuck = k < 1;
     }
-    if (g_wcp.page == WP_PLAYER && (!WcSeatIn(g_wcp.seat) || PauseName(g_wcp.seat) != g_wcp.who)) WcTo(WP_MAIN, now);  // they left, or somebody else sits there
+    if (g_wcp.page == WP_PLAYER && (!WcSeatThere(g_wcp.seat) || PauseName(g_wcp.seat) != g_wcp.who)) WcTo(WP_MAIN, now);  // they left, or somebody else sits there
     bool did = false;
     for (int i = 0; i < kWcButtons; i++) {
         WcPiece& p = g_wcp.p[i];

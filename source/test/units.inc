@@ -34,7 +34,7 @@ static int Units(bool host) {
         part("sights", [&] { SightsTest(check); }); part("capsules", [&] { CapsulesTest(check); MenuTextTest(check); });
         part("lids", [&] { LidsTest(check); }); part("acts", [&] { SosigActsTest(check); }); part("world48", [&] { World48Test(check); }); part("fuzz", [&] { FuzzTest(check); });
         part("pwounds", [&] { PlayerWoundsTest(check); }); part("world49", [&] { World49Test(check); }); part("world50", [&] { World50Test(check); }); part("morelevel", [&] { MoreLevelTest(check); }); part("level57", [&] { Level57Test(check); }); part("pvp", [&] { PvpTest(check); }); part("fair", [&] { FairPlayTest(check); });
-        part("arms", [&] { NA.offInStorage = 0x70, SosigGunsTest(check); });
+        part("voice", [&] { VoiceTest(check); }); part("arms", [&] { NA.offInStorage = 0x70, SosigGunsTest(check); });
         if (n > was) done();
     }
     double now = NowSec();
@@ -439,6 +439,7 @@ static int Units(bool host) {
     World49Test(check);
     World50Test(check);
     Level57Test(check);  // a vent's bars
+    VoiceTest(check);
     PvpTest(check);
     FairPlayTest(check);  // a guest that floods
     SosigActsTest(check);

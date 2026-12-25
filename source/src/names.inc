@@ -3,6 +3,8 @@
 #ifdef MENU_TEST  // meet_test: what lobby.inc and hostset.inc answer, by hand
 #include "../test/menu_lobby.inc"
 #endif
+static float VoiceTalks();                                                // voice.inc: g_who speaks
+static void VoiceSignFrame(Il2CppObject* name, float alpha);              // voicewrist.inc: the sign above it
 static Il2CppObject* NamesText();                                         // pausemenu.inc: the text that's copied; null: not there now
 static std::string CoopPlain(const std::string& s, size_t most = 24);  // coopmenu.inc
 static struct {
@@ -175,8 +177,10 @@ static void NamesFrame(double now) {
     const bool body = (g_dog.visible && Alive(g_dog.go)) || g_ghostVisible;  // hidden: dead, loading, elsewhere
     const float dt = g_tag.was && now - g_tag.was < 0.25 ? (float)(now - g_tag.was) : 0.25f;
     g_tag.was = now;
-    if (!body || !NamesShown()) {
+    const bool named = NamesShown();
+    if (!body || (!named && VoiceTalks() <= 0)) {  // no names: only the sign, while they speak
         g_tag.seen = 0, g_tag.sees = false, g_tag.castAt = 0;
+        VoiceSignFrame(nullptr, 0);
         return NamesOn(false);
     }
     if (!NamesReady()) return void(g_nm.bad = true);
@@ -214,7 +218,7 @@ static void NamesFrame(double now) {
     g_tag.seen = g_tag.sees ? fminf(1, g_tag.seen + step) : fmaxf(0, g_tag.seen - step);
     const float alpha = roundf(fade * g_tag.seen * 32) / 32;  // only a new step is told to the game
     if (alpha <= 0) return NamesOn(false);
-    std::string name = CoopPlain(PlayerName(NamesSeat()));
+    std::string name = named ? CoopPlain(PlayerName(NamesSeat())) : " ";
     if (name != g_tag.says) {
         g_tag.says = name;
         void* a[1] = {il2cpp_string_new(name.c_str())};
@@ -227,5 +231,6 @@ static void NamesFrame(double now) {
         g_tag.alpha = alpha;
         WorldTint(g_tag.pen, alpha, "a name above a head");
     }
+    VoiceSignFrame(g_tag.tr, alpha);
     if (!g_nm.told) g_nm.told = true, LOG("names above heads: one is shown, %.1f m away", d);
 }
