@@ -4,7 +4,7 @@
 
 Co-op for H3VR2, up to four players. The Hub, the campaign, the ranges, all of it.
 
-Works on PC through Venture, and on Quest 3 and 3S.
+For PC through Venture, and Quest 3 and 3S (barely tested there so far).
 
 > **Work in progress.** A lot of the newest version hasn't had a proper play session yet. Expect bugs, and back up your saves.
 
