@@ -1,0 +1,53 @@
+// The meeting point's settings. No keys here: those go in with "npx wrangler secret put NAME" (README.md).
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "h3coop-meet",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  // Cloudflare's own log would keep every caller's address
+  "observability": { "enabled": false },
+  "send_metrics": false,
+  "durable_objects": {
+    "bindings": [
+      { "name": "ROOMS", "class_name": "Room" },
+      { "name": "GATES", "class_name": "Gate" },
+      { "name": "METER", "class_name": "Meter" },
+      { "name": "LOBBIES", "class_name": "Lobbies" }
+    ]
+  },
+  // (the free plan has only the SQLite kind)
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room", "Gate"] }, { "tag": "v2", "new_sqlite_classes": ["Meter"] },
+    { "tag": "v3", "new_sqlite_classes": ["Lobbies"] }],
+  "ratelimits": [
+    { "name": "FLOOD", "namespace_id": "1001", "simple": { "limit": 300, "period": 60 } },
+    { "name": "LOOKS", "namespace_id": "1002", "simple": { "limit": 30, "period": 60 } }
+  ],
+  "vars": {
+    // one code for as long as somebody hosts. A billion codes, ten wrong ones per home in ten minutes
+    "CODE_SECONDS": "43200",
+    "TOLD_SECONDS": "600",
+    "ROOM_SECONDS": "21600",
+    "TRIES": "10",
+    "TRIES_SECONDS": "600",
+    "TURN_SECONDS": "21600",
+    "TURN_PER_DAY": "40",
+    // the detour for everybody, without a password. Off until USAGE_TOKEN
+    // and ACCOUNT_ID are put in: without them nobody could tell what it uses. OPEN_GB: gigabytes in 31 days, of 1000 free
+    "OPEN_GB": "100",
+    "OPEN_PER_DAY": "200",
+    "OPEN_PER_HOME": "4",
+    "METER_SECONDS": "300",
+    // public lobbies: off the list after so long without a word from the host (said again every BEAT_SECONDS); how many
+    // in it at once, and from one home; how many logins for the detour one home gets a day by joining from the list
+    "LIST_SECONDS": "300",
+    "PUBLIC_WAIT": "12",
+    "BEAT_SECONDS": "120",
+    "LIST_MAX": "50",
+    "LIST_PER_HOME": "3",
+    "LIST_LOGINS_PER_HOME": "12",
+    "LIST_PAGE": "6",
+    "TURN_API": "https://rtc.live.cloudflare.com"
+  }
+}
