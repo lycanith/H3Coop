@@ -203,14 +203,18 @@ namespace H3Coop
         const string Obb = "/sdcard/Android/obb/" + Apk.Pkg, Data = "/sdcard/Android/data/" + Apk.Pkg;
         const string BackObb = "/sdcard/Android/obb/h3coop-backup-" + Apk.Pkg, BackData = "/sdcard/Android/data/h3coop-backup-" + Apk.Pkg;
         const string TmpApk = "/data/local/tmp/h3coop-game.apk", TmpSave = "/data/local/tmp/h3coop-save.tgz";
-        const string Marker = Data + "/files/h3coop-patch.txt", Log = Data + "/files/h3coop.log";
+        const string TmpUid = "/data/local/tmp/h3coop-uid.txt";     // the game's number when its folders were moved aside
+        const string Give = Obb + "/h3coop-save";                   // the save, for the game to take: files/..., id.txt
+        const string OldSave = "/sdcard/Android/data/h3coop-old-" + Apk.Pkg;   // the save as it was, kept
+        const string OldMark = Data + "/files/h3coop-patch.txt";    // written up to 25 Dec 2026: that headset's folders are shut to the game
+        const string Log = Data + "/files/h3coop.log", Start = Data + "/files/h3coop-start.txt";
         const string Unchanged = "Nothing was changed.";
         readonly Adb dev; readonly IUi ui; readonly Mod mod; readonly Key key;
         public readonly string Keep;   // the folder on this PC for saves and logs
 
         public Quest(Adb dev, IUi ui, Mod mod, Key key, string keep) { this.dev = dev; this.ui = ui; this.mod = mod; this.key = key; Keep = keep; }
 
-        public class State { public List<string> Apks = new List<string>(); public int Build; public long Size, Free; public bool Leftover, HasTmp; public bool Installed { get { return Apks.Count > 0; } } }
+        public class State { public List<string> Apks = new List<string>(); public int Build; public long Size, Free; public bool Leftover, HasTmp, Ours, Shut; public bool Installed { get { return Apks.Count > 0; } } }
 
         static string Q(string s) { return "'" + s + "'"; }
         static string Mb(long n) { return Math.Round(n / 1048576.0) + " MB"; }
@@ -229,6 +233,8 @@ namespace H3Coop
                 Match m = Regex.Match(dev.Run("dumpsys package " + Apk.Pkg + " | grep -m1 versionCode=").Out, @"versionCode=(\d+)");
                 if (m.Success) int.TryParse(m.Groups[1].Value, out s.Build);
                 s.Size = Math.Max(0, SizeOf(s.Apks[0]));
+                s.Ours = dev.Run("grep -q libmain_orig.so " + Q(s.Apks[0])).Code == 0;
+                s.Shut = s.Ours && Exists(OldMark);
             }
             string[] df = Regex.Split(dev.Run("df -k /data | tail -1").Out.Trim(), @"\s+");
             long free;
@@ -255,7 +261,7 @@ namespace H3Coop
         // A copy of the save onto this PC. False: there was nothing to copy, or it didn't work.
         bool CopySave()
         {
-            if (!Exists(Data)) { ui.Say("There's no save on the headset yet (the game hasn't been started).", Kind.Warn); return false; }
+            if (!Exists(Data) || Empty(Data)) { ui.Say("There's no save on the headset yet (the game hasn't been started).", Kind.Warn); return false; }
             ui.Say("Copying your save to this PC...", Kind.Step);
             bool ok = dev.Run("tar -czf " + Q(TmpSave) + " -C '/sdcard/Android/data' " + Q(Apk.Pkg)).Code == 0;
             string file = null;
@@ -286,53 +292,96 @@ namespace H3Coop
             return a.Code == 0 && a.Out.Contains("Success");
         }
         bool Uninstall(out string msg) { Answer a = dev.Run("pm uninstall " + Apk.Pkg); msg = a.Out.Trim(); return a.Code == 0 && a.Out.Contains("Success"); }
-        void Aside()
+        void Write(string text, string to)
+        {
+            string tmp = Path.GetTempFileName();
+            try { File.WriteAllText(tmp, text); dev.Push(tmp, to); }
+            finally { File.Delete(tmp); }
+        }
+        long Number(string cmd) { long n; Match m = Regex.Match(dev.Run(cmd).Out, @"^\s*(\d+)"); return m.Success && long.TryParse(m.Groups[1].Value, out n) ? n : 0; }
+        long Files(string p) { return Number("find " + Q(p) + " -type f | wc -l"); }
+        static string Stamp() { return DateTime.UtcNow.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture); }
+        // Android's number for the installed game: another one means it was installed anew
+        string Uid() { Match m = Regex.Match(dev.Run("pm list packages -U " + Apk.Pkg).Out, "package:" + Regex.Escape(Apk.Pkg) + @" .*?uid:(\d+)"); return m.Success ? m.Groups[1].Value : ""; }
+
+        void Aside(bool repair)
         {
             ui.Say("Moving your save and the game data aside on the headset...", Kind.Step);
+            Write(repair ? "none" : Uid(), TmpUid);
+            if (Exists(Give))   // a save the game never took, or did take: then the game's own is the newer
+            {
+                if (!Exists(Data)) Must("mv " + Q(Give) + " " + Q(BackData), "Moving the save aside");
+                else Must("rm -rf " + Q(Give), "Clearing the copy of the save");
+            }
             if (Exists(Obb)) Must("mv " + Q(Obb) + " " + Q(BackObb), "Moving the game data aside");
             if (Exists(Data)) Must("mv " + Q(Data) + " " + Q(BackData), "Moving the save aside");
         }
 
+        // To Android a reinstalled game is a new one, and a folder that belonged to the old one is shut to it: a black screen with
+        // three dots. So nothing is renamed back then, only copied, and the save goes beside the game data, where the game takes it
+        // at its next start (source/src/headset_start.h). The game's save folder is never made here.
         void PutBack()
         {
-            if (Exists(BackData))
-            {
-                if (Exists(Data))
+            bool ours = Look().Ours;
+            string uid = Uid();
+            Answer was = dev.Run("cat " + Q(TmpUid));
+            if (uid.Length > 0 && was.Code == 0 && was.Out.Trim() == uid)   // still the same installed game: its folders are its own
+                foreach (string[] m in new[] { new[] { BackObb, Obb }, new[] { BackData, Data } })
                 {
-                    if (Empty(Data)) Must("rmdir " + Q(Data), "Clearing the empty save folder");
-                    else
-                    {
-                        // the game was started in between and made a new save: kept aside, never deleted
-                        string aside = "/sdcard/Android/data/h3coop-new-" + Apk.Pkg + "-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss");
-                        Must("mv " + Q(Data) + " " + Q(aside), "Moving the new save aside");
-                        ui.Say("The game had made a new save meanwhile. It's kept in " + aside, Kind.Warn);
-                    }
+                    if (!Exists(m[0])) continue;
+                    if (Exists(m[1])) { if (!Empty(m[1])) continue; Must("rmdir " + Q(m[1]), "Clearing an empty folder"); }
+                    Must("mv " + Q(m[0]) + " " + Q(m[1]), "Putting things back");
                 }
-                Must("mv " + Q(BackData) + " " + Q(Data), "Putting your save back");
-            }
             if (Exists(BackObb))
             {
-                if (Exists(Obb) && !Empty(Obb)) ui.Say("The game data is there again (from the store), so that copy is used. The old one stays in " + BackObb + ". You can delete it.", Kind.Warn);
-                else
+                ui.Say("Putting the game data back (a minute or two)...", Kind.Step);
+                Must("mkdir -p " + Q(Obb), "Making the game data folder");
+                bool kept = false;
+                Answer all = dev.Run("ls -A " + Q(BackObb));
+                if (all.Code != 0) throw new Stop("Reading the game data didn't work. Nothing was lost. Press Put back again.");
+                foreach (string l in all.Out.Split('\n'))
                 {
-                    if (Exists(Obb)) Must("rmdir " + Q(Obb), "Clearing the empty game data folder");
-                    Must("mv " + Q(BackObb) + " " + Q(Obb), "Putting the game data back");
+                    string name = l.Trim();
+                    if (name.Length == 0) continue;
+                    string from = BackObb + "/" + name, to = Obb + "/" + name, part = Obb + "/h3coop-part.tmp";
+                    long size = SizeOf(from);
+                    if (Exists(to)) { kept |= SizeOf(to) != size; continue; }   // copied before, or the store brought it again
+                    Must("cp " + Q(from) + " " + Q(part), "Putting the game data back");
+                    if (SizeOf(part) != size) throw new Stop("The game data wasn't copied whole. Nothing was lost. Press Put back again.");
+                    Must("mv " + Q(part) + " " + Q(to), "Putting the game data back");
                 }
+                if (kept) ui.Say("The game data is there again (from the store), so that copy is used. The old one stays in " + BackObb + ". You can delete it.", Kind.Warn);
+                else Must("rm -rf " + Q(BackObb), "Clearing the old game data");
             }
-            if (Exists(BackData)) throw new Stop("Your save is still in the backup folder. Nothing was lost. Press Put back again.");
+            if (Exists(BackData))
+            {
+                string files = BackData + "/files";
+                long n = Exists(files) ? Files(files) : 0;
+                if (n > 0 && ours)
+                {
+                    Must("rm -rf " + Q(Give), "Clearing an older copy of the save");
+                    Must("mkdir -p " + Q(Give), "Making room for the save");
+                    Must("cp -r " + Q(files) + " " + Q(Give + "/files"), "Putting your save back");
+                    if (Files(Give + "/files") != n) throw new Stop("The save wasn't copied whole. Nothing was lost. Press Put back again.");
+                    dev.Run("rm -f " + Q(Give + "/files/h3coop-patch.txt"));
+                    Write(Stamp(), Give + "/id.txt");   // last: without it the game takes nothing
+                }
+                else if (n > 0)
+                {
+                    if (!Exists(Data + "/files")) throw new Stop("Start H3VR2 once in the headset, close it, then press Put back again. The game has to make its save folder itself.");
+                    string keep = "/sdcard/Android/data/h3coop-new-" + Apk.Pkg + "-" + Stamp();
+                    Must("cp -r " + Q(Data) + " " + Q(keep), "Keeping the new save");
+                    Must("cp -r " + Q(files) + "/* " + Q(Data + "/files/"), "Putting your save back");
+                    ui.Say("The game had made a new save meanwhile. It's kept in " + keep, Kind.Warn);
+                }
+                Must("mv " + Q(BackData) + " " + Q(OldSave + "-" + Stamp()), "Keeping the old save");
+            }
+            dev.Run("rm -f " + Q(TmpUid));
             ui.Say("Your save and the game data are back in place.", Kind.Ok);
         }
 
         void Finish()
         {
-            string tmp = Path.GetTempFileName();
-            try
-            {
-                File.WriteAllText(tmp, "version=" + mod.Version + "\nkey=h3coop-headset\nat=" + DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ") + "\n");
-                Must("mkdir -p " + Q(Data + "/files"), "Making the game's folder");
-                dev.Push(tmp, Marker);
-            }
-            finally { File.Delete(tmp); }
             if (!Look().Installed) throw new Stop("The game isn't installed after all. Install H3VR2 from the store, then try again.");
             ui.Say("Done. You can unplug the headset.", Kind.Ok);
         }
@@ -345,7 +394,8 @@ namespace H3Coop
             if (s.Apks.Count > 1) throw new Stop("The game is on this headset in several pieces, which this can't handle yet. Please tell us. Nothing was changed.");
             if (!mod.Builds.Contains(s.Build) && !ui.Ask("This headset has game version " + s.Build + ", but H3Coop " + mod.Version + " was made for " + string.Join(" or ", mod.Builds) + ". Everybody needs the same version, or you can't play together.\n\nGo on anyway?"))
                 throw new Stop(Unchanged);
-            long need = s.Size * 2 + 300L * 1048576;
+            // the new copy twice (sent, installed), and the game data twice for as long as it's copied
+            long need = s.Size * 2 + (s.Ours && !s.Shut || !Exists(Obb) ? 0 : Number("du -sk " + Q(Obb)) * 1024) + 300L * 1048576;
             if (s.Free < need) throw new Stop("The headset needs " + Mb(need) + " free and has " + Mb(s.Free) + ". Make room, then try again. Nothing was changed.");
 
             string dir = Path.Combine(Path.GetTempPath(), "h3coop-" + Guid.NewGuid().ToString("N"));
@@ -375,20 +425,28 @@ namespace H3Coop
                 {
                     // The same key: Android replaces it, save and game data stay where they are
                     if (!ui.Ask("H3Coop " + (before ?? "(an older version)") + " is on the headset. Put " + mod.Version + " in? Your save stays as it is.")) throw new Stop(Unchanged);
+                    dev.Run("am force-stop " + Apk.Pkg);
                     CopySave();
                     PushApk(ours);
                     bool ok = Install(true, out msg);
                     dev.Run("rm -f " + Q(TmpApk));
                     if (!ok) throw new Stop("The headset refused the update. Your game and save are as they were. (" + msg + ")");
+                    if (s.Shut)   // put there before 25 Dec 2026: the game can't open its folders
+                    {
+                        ui.Say("The game couldn't open its own folders after the last install. Repairing that...", Kind.Step);
+                        Aside(true);
+                        PutBack();
+                    }
                     Finish();
                     return;
                 }
 
                 if (!ui.Ask("Put H3Coop into the game on this headset now?\n\nA copy of your save goes to this PC first. Then the game is replaced by the one with H3Coop in it. It takes a few minutes.\n\nDon't unplug the headset until it says Done."))
                     throw new Stop(Unchanged);
+                dev.Run("am force-stop " + Apk.Pkg);
                 if (!CopySave() && Exists(Data) && !ui.Ask("The copy of your save for this PC didn't work. The save on the headset is only moved aside and back. Go on?")) throw new Stop(Unchanged);
                 PushApk(ours);
-                Aside();
+                Aside(false);
                 ui.Say("Taking out the store's copy...", Kind.Step);
                 if (!Uninstall(out msg))
                 {
@@ -412,7 +470,7 @@ namespace H3Coop
             if (!s.Leftover) { ui.Say("There's nothing to put back.", Kind.Ok); return; }
             if (!s.Installed)
             {
-                if (!s.HasTmp) throw new Stop("H3VR2 isn't installed. Install it from the store in the headset, don't start it yet, then press Put back.");
+                if (!s.HasTmp) throw new Stop("H3VR2 isn't installed. Install it from the store in the headset, start it once, close it, then press Put back.");
                 ui.Say("Installing the game with H3Coop that's still on the headset...", Kind.Step);
                 string msg;
                 if (!Install(false, out msg)) throw new Stop("The headset refused it again. Install H3VR2 from the store, then press Put back. Your save is safe. (" + msg + ")");
@@ -426,21 +484,27 @@ namespace H3Coop
             State s = Look();
             if (s.Leftover) throw new Stop("Press Put back first.");
             if (!s.Installed) throw new Stop("H3VR2 isn't installed.");
-            if (!ui.Ask("Take H3Coop out and go back to the store's game?\n\nYour save is moved aside on the headset. Afterwards, install H3VR2 from the store in the headset, then press Put back here.")) throw new Stop(Unchanged);
+            if (!ui.Ask("Take H3Coop out and go back to the store's game?\n\nYour save is moved aside on the headset. Afterwards, install H3VR2 from the store in the headset, start it once, close it, then press Put back here.")) throw new Stop(Unchanged);
+            dev.Run("am force-stop " + Apk.Pkg);
             if (!CopySave() && Exists(Data) && !ui.Ask("The copy of your save for this PC didn't work. The save on the headset is only moved aside. Go on?")) throw new Stop(Unchanged);
-            Aside();
+            Aside(false);
             string msg;
             if (!Uninstall(out msg)) { PutBack(); throw new Stop("The headset didn't let go of the game. Everything is as it was. (" + msg + ")"); }
-            ui.Say("H3Coop is out. Now install H3VR2 from the store in the headset, don't start it, and press Put back here.", Kind.Ok);
+            ui.Say("H3Coop is out. Now install H3VR2 from the store in the headset, start it once, close it, and press Put back here.", Kind.Ok);
         }
 
         public void Save() { if (!CopySave()) throw new Stop("No copy of the save was made."); }
         public void GetLog()
         {
-            if (!Exists(Log)) throw new Stop("There's no H3Coop log on the headset yet.");
-            string file = NewFile("h3coop-headset-" + DateTime.Now.ToString("yyyy-MM-dd"), ".log");
-            dev.Pull(Log, file);
-            ui.Say("The log is on this PC: " + file, Kind.Ok);
+            // the mod's log, what the loader wrote before the game started, and Android's own lines about both
+            string day = DateTime.Now.ToString("yyyy-MM-dd");
+            List<string> got = new List<string>();
+            foreach (string[] f in new[] { new[] { Log, "h3coop-headset-", ".log" }, new[] { Start, "h3coop-start-", ".txt" } })
+                if (Exists(f[0])) { string file = NewFile(f[1] + day, f[2]); dev.Pull(f[0], file); got.Add(file); }
+            string sys = dev.Run("logcat -d -v time H3Coop:V linker:E Unity:E AndroidRuntime:E libc:F DEBUG:F *:S | tail -n 3000").Out;
+            if (Regex.IsMatch(sys, "H3Coop|FATAL|DEBUG")) { string file = NewFile("h3coop-android-" + day, ".log"); File.WriteAllText(file, sys); got.Add(file); }
+            if (got.Count == 0) throw new Stop("There's no H3Coop log on the headset yet. Start the game once, then press this again.");
+            ui.Say("The log is on this PC: " + string.Join(", ", got.ToArray()), Kind.Ok);
         }
     }
 

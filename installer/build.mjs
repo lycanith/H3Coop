@@ -43,7 +43,8 @@ const about = (title, file) => {
     return "out/work/" + file;
 };
 const res = (...names) => names.map((n) => `/res:${join(W, n)},${n}`);
-for (const n of ["libh3coop.so", "libmain.so"]) copyFileSync(join(LIBS, n), join(W, n));
+copyFileSync(join(LIBS, "libh3coop.so"), join(W, "libh3coop.so"));
+copyFileSync(join(LIBS, "libmain-headset.so"), join(W, "libmain.so")); // (the PC one is in the kit)
 const look = ["/win32manifest:" + join(HERE, "app.manifest"), "/win32icon:" + join(W, "h3coop.ico")];
 const PC = res("kit.zip", "version.txt"), QUEST = res("libmain.so", "libh3coop.so", "version.txt", "builds.txt", "key.pk8", "key.cert", "key.spki");
 csc("H3Coop-PC-Setup.exe", ["/target:winexe", ...look, ...PC], ["window.cs", "pc.cs", about("H3Coop for PC", "pc-about.cs")]);
