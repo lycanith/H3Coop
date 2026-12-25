@@ -1,0 +1,41 @@
+name: Bug report
+description: Something doesn't work, or looks different for each player
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Please look at [Troubleshooting](../blob/HEAD/docs/Troubleshooting.md) first. Never post game files, and take IP addresses and names out of logs.
+  - type: input
+    id: version
+    attributes:
+      label: Version of the mod
+      placeholder: 0.55.0
+    validations:
+      required: true
+  - type: dropdown
+    id: players
+    attributes:
+      label: How many of you played?
+      options: ["2", "3", "4", "Alone"]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Who saw it (the host, a guest, everybody), where, and at what time.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should have happened?
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Drag in the h3coop.log of everybody who played.
+  - type: input
+    id: mods
+    attributes:
+      label: Other mods

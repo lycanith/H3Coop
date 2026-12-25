@@ -1,0 +1,146 @@
+// Part of "units": L1, dying in a run: what you carry falls where you are; back in a level: your class's gear
+static struct { int undone = 0, given = 0, asked = 0, seed = 0; FObj* gear = nullptr; FObj* room = nullptr; } g_fall50;
+static decltype(il2cpp_runtime_invoke) g_fallWas = nullptr;
+static void Fall50(const std::function<void(bool, const char*)>& check) {
+    enum { SLOT_ST = 0x20, SLOT_COS = 0x28 };
+    static FClass kWear{"WearableSlot"}, kSpawn{"FacilitySpawnRoom"};
+    auto netWas = g_net; auto outWas = E.outbox; auto invWas = il2cpp_runtime_invoke; auto daWas = DA; auto naWas = NA; auto headWas = U.mPlayerHead; auto rWas = R; auto parentWas = il2cpp_class_get_parent; auto fieldWas = il2cpp_class_get_field_from_name; auto getWas = il2cpp_field_static_get_value;
+    LocalHeld heldWas[2] = {g_held[0], g_held[1]}; auto deadWas = g_dead; const double sinceWas = g_sceneSince; auto cfgWas = g_cfg.mode; auto worldWas = g_world;
+    g_net.clear(); g_net.reserve(64); g_cfg.mode = Config::HOST; g_fallWas = invWas;
+    static FObj* head = New(&kObj); head->pos = {3, 1.6f, 0}; U.mPlayerHead = MI(+[](Il2CppObject*, const MethodInfo*) { return (Il2CppObject*)head; });
+    // a gun in the right hand, one on the sling, a rig with a magazine in its pocket, a hat (looks only: stays on), an empty belt
+    FObj *gun = MakeItem("Item_Fall_A", {3.3f, 1.2f, 0.4f}, 0), *rifle = MakeItem("Item_Fall_B", {0, -50, 0}, 0), *rig = MakeItem("Item_Fall_C", {0, -50, 0}, 0), *mag = MakeItem("Item_Fall_D", {0, -50, 0}, 0), *hat = MakeItem("Item_Fall_E", {0, -50, 0}, 0);
+    auto slot = [&](FObj* st, bool cosmetic) { FObj* s = New(&kWear); FLD(s, SLOT_ST, FObj*) = st; FLD(s, SLOT_COS, bool) = cosmetic; return s; };
+    auto pocket = [&](FObj* st, Vec3 at) { FObj* p = New(&kPocket); FLD(p, 0x38, FObj*) = st; FObj* pr = New(&kGO, "proxy"); pr->pos = at; FLD(p, 0x20, FObj*) = pr; FLD(p, 0x28, bool) = true; return p; };
+    NA.pocketType = (Il2CppObject*)&kPocket; NA.offPocketProxy = 0x20; NA.offPocketShow = 0x28; NA.offPocketStorable = 0x38; NA.offPocketOrigin = 0; NA.mHandDrop = MI(2501);
+    FObj *sling = pocket(rifle, {3.1f, 1.3f, -0.2f}), *rigPocket = pocket(mag, {2.9f, 1.1f, 0.2f}); rigPocket->go = rig->go; rig->go->comps.push_back(rigPocket);
+    FObj *slots = New(&kObj), *pockets = New(&kObj), *me = New(&kObj); FLD(me, 0x40, FObj*) = slots, FLD(me, 0x48, FObj*) = pockets, FLD(pockets, 0x20, FObj*) = sling;
+    FObj *chest = slot(rig, false), *hats = slot(hat, true), *belt = slot(nullptr, false); FLD(slots, 0x20, FObj*) = chest, FLD(slots, 0x28, FObj*) = hats, FLD(slots, 0x30, FObj*) = belt;
+    for (FObj* o : {rifle, rig, mag, hat}) o->inStorage = true, o->go->active = false;
+    DA = DeadApi(); DA.tried = DA.dropOk = DA.gearOk = true; DA.offSlots = 0x40, DA.offPockets = 0x48, DA.offSling = 0x20, DA.slots = {0x20, 0x28, 0x30};
+    DA.mCosmetic = MI(2502), DA.mSlotMain = MI(2503), DA.mSlotOut = MI(2504), DA.mSlotHarness = MI(2505), DA.mPocketMain = MI(2506), DA.mPocketOut = MI(2507), DA.mPocketHarness = MI(2508), DA.mGear = MI(2509), DA.mGive = MI(2510);
+    il2cpp_runtime_invoke = [](const MethodInfo* m, void* s, void** a, Il2CppObject** exc) -> Il2CppObject* {
+        FObj* o = (FObj*)s; *exc = nullptr;
+        if (m == NA.mHandDrop) { for (int h = 0; h < 2; h++) if (o == g_hand[h]) FLD(o, O_HOLD, FObj*) = nullptr, g_held[h] = {}; return nullptr; }
+        if (m == DA.mCosmetic) { static FObj* yes = New(&kObj); FLD(yes, 0x18, bool) = true; *(bool*)((char*)yes + 0x10) = FLD(o, SLOT_COS, bool); return (Il2CppObject*)yes; }
+        if (m == DA.mSlotMain) return (Il2CppObject*)FLD(o, SLOT_ST, FObj*);
+        if (m == DA.mSlotHarness || m == DA.mPocketHarness) { g_fall50.undone++; return nullptr; }
+        if (m == DA.mSlotOut) { FObj*& st = FLD(o, SLOT_ST, FObj*); if (st) st->inStorage = false, st->go->active = true, st->go->pos = {3, 1.2f, 0}; st = nullptr; return nullptr; }
+        if (m == DA.mPocketMain) return (Il2CppObject*)FLD(o, 0x38, FObj*);
+        if (m == DA.mPocketOut) { if ((FObj*)a[0] == FLD(o, 0x38, FObj*)) FLD(o, 0x38, FObj*)->inStorage = false, FLD(o, 0x38, FObj*) = nullptr; return nullptr; }
+        if (m == DA.mGear) { g_fall50.asked++, g_fall50.seed = *(int32_t*)a[1]; return (Il2CppObject*)g_fall50.gear; }
+        if (m == DA.mGive) { g_fall50.given += o == g_fall50.room && FLD(o, 0x70, FObj*) == g_fall50.gear; return nullptr; }
+        return g_fallWas(m, s, a, exc); };
+    g_held[0] = {}; g_held[1] = {}; g_held[1].vrb = (Il2CppObject*)VrbOf(gun); g_held[1].interactable = (Il2CppObject*)InterOf(gun);
+    DropAllYouCarry((Il2CppObject*)me);
+    auto shared = [](FObj* st) { NetItem* n = NetByKey(KeyVrb((Il2CppObject*)VrbOf(st))); return n && n->mine && n->dirty; };
+    auto by = [](FObj* st, Vec3 p) { return st->go->active && Dist2(st->go->pos, p) < 0.0001f; };
+    check(!g_held[1].vrb && !FLD(sling, 0x38, FObj*) && !FLD(rigPocket, 0x38, FObj*) && !FLD(chest, SLOT_ST, FObj*), "2430: you die: hands, sling, the rig and its pockets are empty (L1)");
+    check(by(rifle, {3.1f, 1.3f, -0.2f}) && by(mag, {2.9f, 1.1f, 0.2f}) && by(rig, {3, 1.2f, 0}), "2431: ...each lies where it was on you, and can be seen");
+    check(shared(rifle) && shared(rig) && shared(mag), "2432: ...and is shared and told, so the friend can pick it up");
+    check(FLD(hats, SLOT_ST, FObj*) == hat && !NetByKey(KeyVrb((Il2CppObject*)VrbOf(hat))) && g_fall50.undone >= 3, "2433: ...what's only looks stays on you; harnesses let go first");
+    {   // twice: nothing left to drop, nothing breaks
+        const size_t n = g_net.size(); DropAllYouCarry((Il2CppObject*)me); DropAllYouCarry(nullptr); check(g_net.size() == n, "2434: dying again with nothing on you: nothing more falls");
+    }
+    // the starting gear, once, only when the game gives none itself
+    static FObj *room = New(&kSpawn), *fac = New(&kObj); g_fall50.room = room; g_fall50.gear = New(&kObj); DA.Room = (Il2CppClass*)&kSpawn; DA.offDone = 0x30; DA.offStart = 0x70;
+    il2cpp_class_get_parent = [](Il2CppClass* k) { return k == (Il2CppClass*)&kSpawn ? (Il2CppClass*)&kObj : NonUnity(k) ? (Il2CppClass*)nullptr : (Il2CppClass*)&kUnityObj; };
+    il2cpp_class_get_field_from_name = [](Il2CppClass*, const char* n) { return !strcmp(n, "_instance") ? (FieldInfo*)&kSpawn : nullptr; };
+    il2cpp_field_static_get_value = [](FieldInfo*, void* v) { *(FObj**)v = room; };
+    FLD(room, 0x70, FObj*) = nullptr; Place p; p.fac = (Il2CppObject*)fac, p.run = (Il2CppObject*)me, p.levelSeed = 4711, p.state = 1; g_sceneSince = NowSec() - 5; g_dead.gear = true;
+    DeadGear(p); check(!g_fall50.asked && g_dead.gear, "2435: back in a level, not standing there yet: no gear so far");
+    FLD(fac, 0x30, bool) = true; DeadGear(p); DeadGear(p); check(g_fall50.asked == 1 && g_fall50.given == 1 && g_fall50.seed == 4711, "2436: ...then your class's starting gear, once, the same for the level's seed");
+    g_dead.gear = true; DeadGear(p); check(g_fall50.given == 1 && !g_dead.gear, "2437: the game gave it itself: not twice");
+    FLD(room, 0x70, FObj*) = nullptr; g_fall50.gear = nullptr; g_dead.gear = true; DeadGear(p); DeadGear(p); check(g_fall50.asked == 2 && g_fall50.given == 1, "2438: a class without gear: asked once, nothing comes");
+    il2cpp_class_get_parent = parentWas; il2cpp_class_get_field_from_name = fieldWas; il2cpp_field_static_get_value = getWas; il2cpp_runtime_invoke = invWas; U.mPlayerHead = headWas; DA = daWas; NA = naWas; R = rWas; g_held[0] = heldWas[0], g_held[1] = heldWas[1]; g_dead = deadWas; g_sceneSince = sinceWas; g_cfg.mode = cfgWas; g_world = worldWas; E.outbox = outWas; g_net = netWas;
+}
+// The host waits, the friend finishes the level alone: work orders and the run's line reach the host's save (2439 to 2449)
+static struct { int paid = 0, lines = 0; FObj* last = nullptr; char line[32] = {}; int32_t score = 0; FObj* mode = nullptr; } g_pay50;
+static void Pay50(const std::function<void(bool, const char*)>& check) {
+    auto outWas = E.outbox; auto invWas = il2cpp_runtime_invoke; auto daWas = DA; auto wofWas = WOF; auto rWas = R; auto deadWas = g_dead; auto downWas = g_friendDown; auto hereWas = g_here;
+    auto eaWas = EA; auto womWas = g_womSingle; auto completeWas = orig_CompleteOrder; auto cfgWas = g_cfg.mode; const uint32_t peerWas = E.peerSession; const double sinceWas = g_sceneSince; g_fallWas = invWas;
+    if (!E.peerSession) E.peerSession = 5;
+    enum { O_REF = 0x60, D_REF = 0x18, D_DATA = 0x38 };
+    auto order = [&](const char* ref) { FObj* o = New(&kObj); FLD(o, O_REF, void*) = MkStr(ref); return o; };
+    auto def = [&](const char* ref, FObj* data) { FObj* d = New(&kObj); FLD(d, D_REF, void*) = MkStr(ref); FLD(d, D_DATA, FObj*) = data; return d; };
+    FObj *level = order("order-level"), *quest = order("order-quest"), *madeUp = order(""), *man = New(&kObj);
+    FLD(man, 0x78, char*) = MkList({quest}); FLD(man, 0x88, char*) = MkList({def("order-other", order("order-other")), def("order-level", level)});
+    WOF.looked = true, WOF.offWoRef = O_REF, WOF.offDefs = 0x88, WOF.offDefRef = D_REF, WOF.offDefData = D_DATA;
+    EA.WOM = (Il2CppClass*)&kObj, EA.offRunning = 0x78; g_womSingle = CachedSingleton(); g_womSingle.h = il2cpp_gchandle_new((Il2CppObject*)man, false);
+    orig_CompleteOrder = [](Il2CppObject* m, Il2CppObject* o, const MethodInfo*) { g_pay50.paid++, g_pay50.last = (FObj*)o; if (*(int*)(FLD((FObj*)m, 0x78, char*) + 0x18)) FLD((FObj*)m, 0x78, char*) = MkList({}); };  // like the game: off the list
+    FObj *fac = New(&kObj), *own = New(&kObj), *run = New(&kObj), *cfg = New(&kObj), *lvl = New(&kObj), *res = New(&kObj); g_pay50.mode = New(&kObj);
+    FLD(fac, 0x90, FObj*) = own; FLD(own, 0x20, void*) = MkStr("order-level");
+    R.offConfig = 0x10, R.offMulti = 0x20, R.offSingle = 0x18, R.offResults = 0x60, R.offEndType = 0x10, R.offToHub = 0x14; R.mCfgMode = MI(2601);
+    FLD(run, 0x10, FObj*) = cfg, FLD(run, 0x18, FObj*) = lvl, FLD(lvl, 0x60, FObj*) = res; FLD(res, 0x10, int) = 1; FLD(res, 0x14, bool) = true; FLD(g_pay50.mode, 0x45, bool) = true;
+    DA = DeadApi(); DA.tried = DA.orderOk = DA.lineOk = true; DA.offFacOrder = 0x90, DA.offOwnRef = 0x20, DA.offModeProgress = 0x45; DA.mTotal = MI(2602), DA.mNow = MI(2603), DA.mLine = MI(2604);
+    DA.lnDate = 0x10, DA.lnBiome = 0x18, DA.lnLevel = 0x1c, DA.lnDied = 0x20, DA.lnScore = 0x24;
+    il2cpp_runtime_invoke = [](const MethodInfo* m, void* s, void** a, Il2CppObject** exc) -> Il2CppObject* {
+        *exc = nullptr; static FObj* box = New(&kObj);
+        if (m == R.mCfgMode) return (Il2CppObject*)g_pay50.mode;
+        if (m == DA.mTotal) { *(int32_t*)((char*)box + 0x10) = g_pay50.score; return (Il2CppObject*)box; }
+        if (m == DA.mNow) { *(uint64_t*)((char*)box + 0x10) = 0x1122334455667788ull; return (Il2CppObject*)box; }
+        if (m == DA.mLine) { g_pay50.lines++; memcpy(g_pay50.line, a[0], 24); return nullptr; }
+        return g_fallWas(m, s, a, exc); };
+    const StagePos at = {1, 2}; Place p; p.fac = (Il2CppObject*)fac, p.run = (Il2CppObject*)run, p.seed = 77, p.stage = at, p.state = 1; g_here = p;
+    auto sent = [&](int type) { std::vector<Ev> v; for (auto& e : E.outbox) if (e.type == type) v.push_back(e); return v; };
+    // the friend's game
+    g_cfg.mode = Config::JOIN; E.outbox.clear(); g_friendDown = {};
+    DeadOrder((Il2CppObject*)quest); check(sent(EV_DEADORDER).empty(), "2439: the host is alive: nobody is told of an order (their game pays it itself)");
+    g_friendDown.on = true, g_friendDown.seed = 77, g_friendDown.stage = PackStage(at);
+    for (int i = 0; i < 3; i++) DeadOrder((Il2CppObject*)quest), DeadOrder((Il2CppObject*)level), DeadOrder((Il2CppObject*)madeUp), DeadOrder(nullptr);
+    auto orders = sent(EV_DEADORDER);
+    check(orders.size() == 2 && orders[0].f[0] == 0 && orders[1].f[0] == 1 && orders[1].a == Fnv("order-level"), "2440: the host waits: each order done here is told once, the level's own as such (L1)");
+    g_pay50.score = 4321; TellRunLine(p); auto lines = sent(EV_RUNLINE);
+    check(lines.size() == 1 && lines[0].a == 4321 && lines[0].b == PackStage(at) && lines[0].f[0] == 0, "2441: out to the Hub: the run's score and how far you got are told");
+    FLD(res, 0x14, bool) = false; TellRunLine(p); FLD(res, 0x14, bool) = true; FLD(g_pay50.mode, 0x45, bool) = false; TellRunLine(p);
+    check(sent(EV_RUNLINE).size() == 1, "2442: on to the next level, or a mode without progress: no line");
+    FLD(res, 0x10, int) = 0; TellRunLine(p); auto died = sent(EV_RUNLINE); check(died.size() == 2 && died[1].f[0] == 1, "2443: you die there too: a line that says so, in every mode, as the game does");
+    // the host's game
+    g_cfg.mode = Config::HOST; g_dead = DeadState(); g_deadPay.clear(); g_here = Place(); g_sceneSince = NowSec() - 2;
+    for (auto& e : orders) OnDeadEvent(e); PayDeadOrders(); check(g_deadPay.empty() && !g_pay50.paid, "2444: the host isn't waiting: nothing is paid a second time");
+    g_dead.me.down = true, g_dead.me.seed = 77, g_dead.me.stage = PackStage(at); OwedAnew();
+    for (int i = 0; i < 2; i++) for (auto& e : orders) OnDeadEvent(e);
+    PayDeadOrders(); check(g_deadPay.size() == 2 && !g_pay50.paid, "2445: waiting, just come into the Hub: not while the game makes its list of orders");
+    g_sceneSince = NowSec() - 9; PayDeadOrders(); const bool first = g_pay50.paid == 1 && g_pay50.last == quest; PayDeadOrders(); PayDeadOrders(); for (auto& e : orders) OnDeadEvent(e); PayDeadOrders();
+    check(first && g_pay50.paid == 2 && g_pay50.last == level, "2446: then each is paid once, the level's own from the game's list of all");
+    g_dead.orders.clear(); OnDeadEvent(orders[0]); PayDeadOrders(); check(g_pay50.paid == 2 && g_deadPay.empty(), "2447: an order the host's game has finished itself: not paid again");
+    OnDeadEvent(lines[0]); OnDeadEvent(died[1]);
+    check(g_pay50.lines == 1 && *(uint64_t*)g_pay50.line == 0x1122334455667788ull && *(int*)(g_pay50.line + 8) == 1 && *(int*)(g_pay50.line + 12) == 2 && !g_pay50.line[16] && *(int*)(g_pay50.line + 20) == 4321,
+          "2448: the run is in the host's past runs, once: when, how far, the score");
+    g_dead.lined = false; g_dead.owedSeed = 78; OnDeadEvent(lines[0]); check(g_pay50.lines == 1, "2449: ...and not for another run than the one they died in");
+    {   // the host came into stage 1-2 in its middle
+        const auto cfgAll = g_cfg; g_cfg.waitInHub = g_cfg.followLevels = true, R.moveOk = true, R.mSetRun = MI(2605);
+        auto xpWas = orig_AwardXp; static int got; got = 0; orig_AwardXp = [](int xp, const MethodInfo*) { got += xp; };
+        Ev e = {}; e.type = EV_XP, e.a = 300, e.b = PackStage(at), e.f[0] = SeedBits(77);
+        g_here = p, g_here.fac = nullptr, g_dead = DeadState(), g_dead.owedSeed = 77, g_dead.late = true, g_dead.lateStage = PackStage(at);
+        const int own = HostXp(120); OnDeadEvent(e); OnDeadEvent(e); const bool higher = own == 120 && got == 180;
+        g_dead.xp.clear(), got = 0; OnDeadEvent(e); const int rest = HostXp(120);
+        Ev o = e; o.b = PackStage({0, 0}); OnDeadEvent(o); o = e, o.f[0] = SeedBits(78); OnDeadEvent(o);
+        check(higher && got == 300 && rest == 0 && HostXp(50) == 50, "2569: the host came in the middle of a level: its experience counts once, the higher of both; no other stage, no other run");
+        orig_AwardXp = xpWas, g_cfg = cfgAll; }
+    il2cpp_gchandle_free(g_womSingle.h); il2cpp_runtime_invoke = invWas; DA = daWas; WOF = wofWas; R = rWas; g_dead = deadWas; g_friendDown = downWas; g_here = hereWas; EA = eaWas; g_womSingle = womWas;
+    orig_CompleteOrder = completeWas; g_cfg.mode = cfgWas; g_sceneSince = sinceWas; g_deadPay.clear(); E.outbox = outWas; E.peerSession = peerWas;
+}
+// The Hub's vendos are off for a guest who may not use the host's storage and money
+static void Lock50(const std::function<void(bool, const char*)>& check) {
+    const auto cfgWas = g_cfg.mode; auto vdWas = VD; auto hubWas = R.Hub; auto inWas = g_inHub; auto setWas = g_hostSet; auto sessWas = M.inSession; Vec3 headWas = g_myHeadPos; static auto invWas = il2cpp_runtime_invoke; invWas = il2cpp_runtime_invoke;
+    il2cpp_runtime_invoke = [](const MethodInfo* m, void* s, void** a, Il2CppObject** exc) -> Il2CppObject* {
+        *exc = nullptr; if (m == VD.mSetState) { SensorState((FObj*)s, *(bool*)a[0], (FObj*)a[1]); return nullptr; } if (m == VD.mRunSensor) { SensorCheck((FObj*)s); return nullptr; } return invWas(m, s, a, exc); };
+    FObj *s = New(&kSensorC), *on = New(&kObj, "on"), *off = New(&kObj, "off"); s->go = New(&kGO); s->go->pos = {5, 0, 5}; FObj *onWas = g_evOn, *offWas = g_evOff; g_evOn = on, g_evOff = off; g_menuOn = false; const bool lookWas = g_looking; g_looking = true;
+    FLD(s, 0x28, FObj*) = on; FLD(s, 0x30, FObj*) = off; FLD(s, 0x38, float) = 100; FLD(s, 0x3c, float) = 101;
+    VD.menuOk = VD.askSensor = true; VD.mSetState = MI(2701), VD.mRunSensor = MI(2702); VD.offNearby = 0x20, VD.offEnter = 0x28, VD.offExit = 0x30, VD.offSqrEnter = 0x38, VD.offSqrExit = 0x3c, VD.offUseAngle = 0x40;
+    VD.mActive = MI(+[](Il2CppObject* o, const MethodInfo*) { return ((FObj*)o)->active; });
+    VendoHere v = {}; v.pos = {5, 0, 5}; v.sensorLooked = true; v.sensor = il2cpp_gchandle_new((Il2CppObject*)s, false); v.askedAt = -1e9; g_myHeadPos = {5, 1, 4};
+    R.Hub = (Il2CppClass*)&kObj; g_inHub.of = g_runScene, g_inHub.is = true; g_cfg.mode = Config::JOIN; M.inSession = 5; g_hostSet.from = 5, g_hostSet.theirs = true;
+    auto frame = [&](bool together) { for (int i = 0; i < 3; i++) SensorCheck(s), v.askedAt = -1e9, MenuFrame(v, together); };
+    frame(false); const bool open = g_menuOn; g_hostSet.theirs = false; frame(false); const bool shut = !g_menuOn; frame(false);
+    check(open && shut && !g_menuOn && !v.atIt, "2470: the host keeps storage and money: the Hub's vendo goes off for the guest who stands at it (134)");
+    SensorCheck(s); check(!g_menuOn, "2747: ...and the game's own next look doesn't put it on again while they stand there"); v.theirs[0] = true; frame(true); check(!g_menuOn && !v.held, "2471: the host is at it: still off for the guest");
+    FLD(s, 0x3c, float) = 101; s->active = false; SensorCheck(s); s->active = true; frame(true); check(!g_menuOn, "2472: the machine woke up and worked its distances out again: off again");
+    g_hostSet.theirs = true; frame(true); check(g_menuOn && v.held, "2473: allowed now: on, and shared as before"); v.theirs[0] = false; frame(true); check(g_menuOn && FLD(s, 0x3c, float) == 101, "2474: ...the sensor's own distance is back");
+    v.theirs[0] = true; frame(true); g_hostSet.theirs = false; frame(true); const bool held = v.held; g_hostSet.theirs = true; v.theirs[0] = false; frame(true); check(!held && FLD(s, 0x3c, float) == 101, "2475: forbidden while the host held it on, allowed later: the distance is right too");
+    g_hostSet.theirs = false; g_inHub.is = false; frame(false); check(g_menuOn, "2476: in a level the guest may use a vendo"); g_inHub.is = true;
+    g_cfg.mode = Config::HOST; HG.on = false; frame(false); check(g_menuOn, "2477: the host's own is never off");
+    il2cpp_gchandle_free(v.sensor); il2cpp_runtime_invoke = invWas; g_cfg.mode = cfgWas; VD = vdWas; R.Hub = hubWas; g_inHub = inWas; g_hostSet = setWas; M.inSession = sessWas; g_myHeadPos = headWas; g_evOn = onWas, g_evOff = offWas; g_looking = lookWas; g_menuOn = false; E.outbox.clear();
+}
+static void World50Test(const std::function<void(bool, const char*)>& check) { Fall50(check); Pay50(check); Lock50(check); }
