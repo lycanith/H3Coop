@@ -81,7 +81,16 @@ static std::string Lines() { std::vector<std::pair<float, std::string>> v; if (N
 static void Watch(double secs, bool menu = false) { for (double end = g_nt + secs; g_nt < end;) g_nt += 0.011, NoticeFrame((Il2CppObject*)player, 5, menu, g_nt); }
 static void Clock() { g_nt = NowSec() + 1; g_no.scene = 5, g_no.sceneAt = g_nt - 9; }  // the lines' own clock runs ahead of the real one
 static void Anew() { for (auto& l : g_no.last) l.clear(); }
+static int g_askedCanvas = 0, g_askedComp = 0;
+static Il2CppObject* StrictTr(Il2CppObject* o, const MethodInfo*) { g_askedCanvas += o == (Il2CppObject*)g_pp.canvas; g_askedComp += *(void**)o != (void*)U.GameObject; return o; }
 static void NoticeTest() {
+    // The real game crashes when a Transform is asked as a GameObject; here both are one thing, so it's counted
+    static FM strict{(void*)StrictTr, "get_transform", 0, nullptr, {}}; U.mGoGetTransform = (const MethodInfo*)&strict;
+    { g_mCompGo = H.mCompGameObject; static FM tr{(void*)f_go, "get_transform", 0, nullptr, {}}; g_mCompTr = (const MethodInfo*)&tr; static FM go{(void*)f_go, "get_gameObject", 0, nullptr, {}}; g_mCompGo = (const MethodInfo*)&go;
+      FakeObj *n = Node("thing", nullptr), *c = Comp(n, "Image"); g_askedComp = 0;
+      Check(CallObj0(U.mGoGetTransform, (Il2CppObject*)c) == (Il2CppObject*)n && !g_askedComp, "3110: a component asked as if it were a GameObject: asked the right way, the engine never sees it");
+      Check(CallObj0(g_mCompGo, (Il2CppObject*)n) == (Il2CppObject*)n && CallObj0(U.mGoGetTransform, (Il2CppObject*)n) == (Il2CppObject*)n, "3111: ...the other way round too, and a right question stays as it is");
+      g_mCompGo = g_mCompTr = nullptr; g_askedCanvas = 0; }
     static auto add = [](const char* c, const char* n, int argc, std::function<void*(FakeObj*, void**)> f) { K(c)->m.push_back(new FM{(void*)1, n, argc, f, {"x"}}); };
     add("Transform", "Find", 1, [](FakeObj* o, void** a) { return (void*)AtPath(o, Str(a[0])); });
     g_fl.on = false; ListsTest(); g_noticeSaid.clear(); g_no.wait.clear(), g_no.up.clear();
@@ -90,7 +99,7 @@ static void NoticeTest() {
     const size_t own = g_pmCanvas->kids.size(); Watch(0.5); Check(!Root(), "2619: ...and nothing is made while nothing is said");
     NoticeSay("Mia joined", 4); Watch(1); FakeObj* r = Root(); Vec3 to = r ? VAdd(r->pos, pHead->pos, -1) : Vec3{}; printf("  (%.2f %.2f %.2f)\n", to.x, to.y, to.z);
     Check(Lines() == "Mia joined" && !r->up && g_pmCanvas->kids.size() == own && fabsf(sqrtf(VDot(to, to)) - 1.2f) < 0.01f && to.z > 1 && fabsf(to.y + 0.41f) < 0.02f && fabsf(to.x) < 0.01f, "2620: a line 1.2 m ahead, 20 degrees down");
-    FakeObj* plate = (FakeObj*)(Il2CppObject*)g_no.plate; Check(plate && plate->up == r && r->kids[0] == plate && r->kids.size() == 4 && plate->g[2] > 150 && plate->g[2] < 500 && plate->state > 500, "2621: the pause menu's dark piece behind it, as wide as the words");
+    FakeObj* plate = (FakeObj*)(Il2CppObject*)g_no.plate; Check(plate && plate->up == r && r->kids[0] == plate && r->kids.size() == 4 && plate->g[2] > 150 && plate->g[2] < 500 && plate->state > 500, "2621: the pause menu's dark piece behind it, as wide as the words"); Check(!g_askedCanvas, "3112: the pause menu's canvas, a Transform, is never asked as a GameObject (it crashed everybody who met)");
     pHead->rot = YawQuat(1.2f); Watch(0.05); Vec3 f = VNorm(VAdd(r->pos, pHead->pos, -1)); float soon = atan2f(f.x, f.z); Watch(1.5); f = VNorm(VAdd(r->pos, pHead->pos, -1)); float later = atan2f(f.x, f.z); Vec3 face = QRot(r->rot, {0, 0, 1}), side = QRot(r->rot, {1, 0, 0});
     printf("  (turned 1.2: %.2f after 0.05 s, %.2f after 1.5 s)\n", soon, later); Check(soon > 0.05f && soon < 0.5f && fabsf(later - 1.2f) < 0.03f && VDot(face, f) > 0.999f && fabsf(side.y) < 1e-3f, "2622: it follows the head softly, upright, turned to you");
     Watch(2); Check(!NoticeUpNow() && g_no.up.empty(), "2623: gone after its time");

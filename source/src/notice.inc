@@ -97,7 +97,7 @@ static void NoticePlate() {  // the dark piece behind the pause menu
     Il2CppObject* canvas = g_pp.canvas;
     if (!g_no.graphicType || !g_no.find || !UAlive(canvas)) return;
     void* a[1] = {il2cpp_string_new("shadow")};
-    Il2CppObject* t = SafeInvoke(g_no.find, CoopRect(canvas), a, kNoticeWhat);
+    Il2CppObject* t = SafeInvoke(g_no.find, canvas, a, kNoticeWhat);  // the canvas is its Transform already
     if (!UAlive(t)) return;
     Il2CppObject* go = CoopClone(CallObj0(H.mCompGameObject, t), CoopRect(g_nursery));
     if (!UAlive(go)) return;

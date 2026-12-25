@@ -36,7 +36,7 @@ static bool g_settingsLocked = false;  // the tests switch it
 #define TEST_SWITCH(name) (getenv(name) != nullptr)
 #define H3COOP_KIND "testing version: h3coop.cfg counts"
 #endif
-#define H3COOP_VERSION "0.55.0"
+#define H3COOP_VERSION "0.55.1"
 #define TAG "H3Coop"
 
 // ==== logging ====
@@ -653,7 +653,19 @@ static bool UAlive(Il2CppObject* o) {
     return o && (!U.Object || IsUnityClass(*(Il2CppClass**)o)) && *(void**)((char*)o + U.cachedPtrOffset) != nullptr;
 }
 
+// A GameObject asked as if it were a component, or a component as if it were a GameObject
+static const MethodInfo *g_mCompGo = nullptr, *g_mCompTr = nullptr;  // Component.get_gameObject, get_transform
+static const MethodInfo* RightKind(const MethodInfo* m, Il2CppObject* self) {
+    if (!self || !U.GameObject || !g_mCompGo || !g_mCompTr || (m != U.mGoGetTransform && m != g_mCompGo && m != g_mCompTr)) return m;
+    Il2CppClass* k = *(Il2CppClass**)self;
+    if ((k == U.GameObject) == (m == U.mGoGetTransform)) return m;
+    static const bool off = TEST_SWITCH("RIGHTKIND_OFF");
+    static int logs = 0;
+    if (LogMore(logs, 20)) LOG("wrong kind of thing asked for its place: %s%s", il2cpp_class_get_name ? il2cpp_class_get_name(k) : "?", off ? "" : ", asked the right way");
+    return off ? m : m == U.mGoGetTransform ? g_mCompTr : m == g_mCompTr ? U.mGoGetTransform : nullptr;
+}
 static Il2CppObject* CallObj0(const MethodInfo* m, Il2CppObject* self) {
+    if (!(m = RightKind(m, self))) return self;  // a GameObject's GameObject
     return ((Il2CppObject * (*)(Il2CppObject*, const MethodInfo*)) MethodPtr(m))(self, m);
 }
 static bool CallBool0(const MethodInfo* m, Il2CppObject* self) {  // a getter that can't throw (Behaviour.enabled)
@@ -925,6 +937,7 @@ static bool ResolveHotdog() {
     Il2CppClass* Component = FindClass("UnityEngine", "Component");
     H.mCompGameObject = FindMethod(Component, "get_gameObject", 0);
     H.mCompTransform = FindMethod(Component, "get_transform", 0);
+    g_mCompGo = H.mCompGameObject, g_mCompTr = H.mCompTransform;
     if (Component) {
         H.componentType = il2cpp_type_get_object(il2cpp_class_get_type(Component));
         il2cpp_gchandle_new(H.componentType, false);
@@ -1959,7 +1972,7 @@ struct StatePacket {
     uint32_t at;         // when this was so, by the sender's clock (0.1 ms; 0: not said)
 };
 #pragma pack(pop)
-static const uint8_t kProtocol = 60;  // StatePacket.version: both sides need the same
+static const uint8_t kProtocol = 61;  // StatePacket.version: both sides need the same
 // The most one packet may carry: 1200 bytes on the wire, less the encryption's 32 (net.inc)
 static const size_t kNetMaxPlain = 1168;
 static_assert(sizeof(StatePacket) <= kNetMaxPlain, "too big to send");
