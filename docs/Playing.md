@@ -6,8 +6,8 @@ Press **Co-op** in the main menu, before you pick a save.
 
 - **Host** gives you a code to share. Then load your save.
 - **Join** takes that code. Then load any save: you'll be playing in the host's.
-- **Public lobbies** lists the open ones. Yours only shows up there if you make it public, and then people see your account name.
-- **Back to last lobby** saves you typing the code again.
+- **Public Lobbies** lists the open ones. Yours only shows up there if you make it public, and then people see your account name.
+- **Back to Last Lobby** saves you typing the code again.
 
 The person with the best connection should host. High ping only bothers the player who has it, unless that's the host.
 
