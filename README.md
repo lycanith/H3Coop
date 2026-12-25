@@ -16,6 +16,7 @@ For PC through Venture, and Quest 3 and 3S (barely tested there so far).
 - Everyone plays in the host's save, and yours stays as it is
 - Join mid-run, or come back after you die
 - More enemies and loot for bigger groups, if the host wants
+- Voice chat, and a radio that reaches everyone
 - PvP, if you both turn it on
 - Kick, ban and whitelist
 
