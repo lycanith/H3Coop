@@ -14,17 +14,17 @@ static void ResolveMagMeet() {  // from ResolveNudge
     LOG("your friend's magazines are solid, but not to their gun and what you hold: %s (5)", !MM.mIgnore || !MM.mTrigger ? "missing, they go through everything near your hands" : TEST_SWITCH("MAGMEET_OFF") ? "off" : "on");
 }
 static bool MagMeetOn() { return MM.mIgnore && MM.mTrigger && U.colliderType && !TEST_SWITCH("MAGMEET_OFF"); }
+static std::vector<Il2CppObject*> SolidsOf(Il2CppObject* key, uint32_t most) {  // the shapes of a thing and what's joined to it, without triggers
+    std::vector<Il2CppObject*> out;
+    Il2CppObject *group = CompoundOf(key), *go = KeyGo(group ? group : key);
+    void* arr = UAlive(go) ? GetComponentsDeep(go, U.colliderType) : nullptr;
+    for (uint32_t i = 0, c = arr ? il2cpp_array_length(arr) : 0; i < c && out.size() < most; i++) {
+        Il2CppObject* s = (Il2CppObject*)ArrayAt(arr, i);
+        if (UAlive(s) && !BoxedTrue(SafeInvoke(MM.mTrigger, s, nullptr, "looking at a collider"))) out.push_back(s);
+    }
+    return out;
+}
 static int MagMeetSet(MagMeet& m, Il2CppObject* mag, Il2CppObject* with, bool pass) {  // how many pairs
-    auto solids = [](Il2CppObject* key, uint32_t most) {
-        std::vector<Il2CppObject*> out;
-        Il2CppObject *group = CompoundOf(key), *go = KeyGo(group ? group : key);
-        void* arr = UAlive(go) ? GetComponentsDeep(go, U.colliderType) : nullptr;
-        for (uint32_t i = 0, c = arr ? il2cpp_array_length(arr) : 0; i < c && out.size() < most; i++) {
-            Il2CppObject* s = (Il2CppObject*)ArrayAt(arr, i);
-            if (UAlive(s) && !BoxedTrue(SafeInvoke(MM.mTrigger, s, nullptr, "looking at a collider"))) out.push_back(s);
-        }
-        return out;
-    };
     // Undone is exactly what was done: a magazine that has dropped out of the gun meanwhile would else go through this one for good
     auto note = [](std::vector<GcHandle>& l, const std::vector<Il2CppObject*>& now) {
         for (Il2CppObject* o : now) {
@@ -33,7 +33,7 @@ static int MagMeetSet(MagMeet& m, Il2CppObject* mag, Il2CppObject* with, bool pa
             if (!in && l.size() < 80) l.push_back(il2cpp_gchandle_new(o, false));
         }
     };
-    if (pass) note(m.a, solids(mag, 6)), note(m.b, solids(with, 40));
+    if (pass) note(m.a, SolidsOf(mag, 6)), note(m.b, SolidsOf(with, 40));
     int n = 0;
     for (GcHandle x : m.a)
         for (GcHandle y : m.b) {

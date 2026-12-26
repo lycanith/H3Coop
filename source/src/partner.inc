@@ -12,6 +12,7 @@ struct PartSpot {
     Vec3 where = {};                                             // the spot (world)
     uint32_t which = 0;
     float behind = 0;                                            // m: anything else this much further away goes first
+    bool reached = false;                                        // the game would take it from here, however far off the spot is (GripReach)
     Il2CppObject* look = nullptr;                                // no gp: your fingers are only shown on this one
 };
 struct PartHold {
@@ -304,7 +305,8 @@ static void PartnerHand(int h, double now) {
                     if (s.gp && PuppetRefuses(s.gp) && e.kind == PH_FOREGRIP) continue;
                     if (s.gp && UnderTheirHand(g_net[i], s.gp)) continue;  // whatever it is: only what their hands aren't on
                     float d = sqrtf(Dist2(s.where, at));
-                    if (d >= e.within) continue;
+                    if (d >= e.within && !s.reached) continue;
+                    d = fminf(d, e.within);
                     if (e.kind == PH_FOREGRIP) d += 0.04f;  // what does something goes before only holding on
                     d += s.behind;
                     if (d < bd) bd = d, best = s, gid = g_net[i].id, entry = (int)k;
@@ -313,6 +315,8 @@ static void PartnerHand(int h, double now) {
             NetItem* g = NetById(gid);
             if (!g) return;
             BeginHold(h, entry, *g, best, false, !pressed, now);
+            static int logs = 0;
+            if (best.reached && LogMore(logs, 40)) NLOG("...%.0f mm from its middle, as the game takes one's own (120)", sqrtf(Dist2(best.where, at)) * 1000);
         } else {
             NetItem* g = NetById(p.gun);
             Vec3 to, from;

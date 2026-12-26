@@ -76,6 +76,7 @@ static void hk_HandFixed(Il2CppObject* self, const MethodInfo* mi) {
     PalmThrough(self);
     if (h >= 0) p = RbVec(H.mRbGetPos, g_touch[h].rb), q = ((Quat(*)(Il2CppObject*, const MethodInfo*))MethodPtr(H.mRbGetRot))(g_touch[h].rb, H.mRbGetRot);
     if (orig_HandFixed) orig_HandFixed(self, mi);
+    for (int k = 0; k < 2; k++) if (g_handPass[k].id && UAlive(g_netPlayer) && HandOf(g_netPlayer, k) == self) HandPassStep(k);
     if (h < 0) return;
     Il2CppObject* hc = RefAt(self, NU.offHandCol);
     if (UAlive(hc)) TouchStep(g_touch[h], hc, p, q, CallF(g_time.mFixed));

@@ -490,7 +490,7 @@ static Il2CppObject* GpFind(const GpId& g, Il2CppObject** in) {  // only at a gr
     if (!it || !UAlive(it->key)) return nullptr;
     Il2CppObject* best = nullptr;
     float bd = 0.1f * 0.1f;  // parts move, a bolt's grab point with it
-    for (Il2CppObject* b : BodiesOf(it->key)) {
+    for (Il2CppObject* b : GripBodies(*it)) {
         Il2CppObject* go = KeyGo(b);
         void* arr = UAlive(go) ? GetComponentsDeep(go, GG.type) : nullptr;
         for (uint32_t i = 0, c = arr ? il2cpp_array_length(arr) : 0; i < c && i < 96; i++) {
@@ -640,7 +640,7 @@ static void PupSetGp(int h, NetItem& gun, Il2CppObject* gp) {
     p.grip = p.aim = false;
     p.place = GripPlace(gun, gp), p.sure = PullWatch(), p.sure.deaf = gun.id == g_pupDeaf;  // seen before: not tried out again
     PupNoGrips(p);
-    for (Il2CppObject* b : BodiesOf(gun.key)) {
+    for (Il2CppObject* b : GripBodies(gun)) {
         void* arr = PU.gripType ? GetComponentsDeep(KeyGo(b), PU.gripType) : nullptr;
         for (uint32_t i = 0, n = arr ? il2cpp_array_length(arr) : 0; i < n && i < 32; i++) {
             Il2CppObject* g = (Il2CppObject*)ArrayAt(arr, i);
@@ -999,7 +999,7 @@ static bool PuppetWas(int hand, double t, Vec3 main, Pose* was, Pose* is, bool f
 }
 static bool PupOfGrip(NetItem& gun, Il2CppObject* gp) {  // only at a grab
     if (!PU.gripType || !PU.gripGp) return true;
-    for (Il2CppObject* b : BodiesOf(gun.key)) {
+    for (Il2CppObject* b : GripBodies(gun)) {
         void* arr = GetComponentsDeep(KeyGo(b), PU.gripType);
         for (uint32_t i = 0, n = arr ? il2cpp_array_length(arr) : 0; i < n && i < 32; i++) {
             Il2CppObject* g = (Il2CppObject*)ArrayAt(arr, i);
@@ -1274,16 +1274,19 @@ static void PupGifts(int h, double now) {  // what came off in your hand there: 
 // ==== both ====
 
 // Your palm and the copy let each other through while your hand is on it
+static uint32_t PupPassGun(int h) {
+    return PuppetOn() && !PartnerHolding(h) && PartnerHolding(1 - h) && PieceOn("FREEPALM_OFF") ? g_partHold[1 - h].gun : 0;
+}
+static uint32_t PuppetGunOf(int h) { return g_pup[h].on ? g_pup[h].gun : 0; }
 static bool PupPalmOff(int h) {
     if (!PuppetOn() || !PU.wrist || !NU.offHandCol) return false;
     if (PartnerHolding(h)) return !g_partHold[h].byGame;
-    if (!PartnerHolding(1 - h) || !PieceOn("FREEPALM_OFF")) return false;
-    NetItem* gun = NetById(g_partHold[1 - h].gun);
+    NetItem* gun = HandPassOn() ? nullptr : NetById(PupPassGun(h));
     return gun && UAlive(gun->key) && UAlive(g_netPlayer) && UAlive(HandOf(g_netPlayer, h)) && Dist2(PosOf(PartnerHandPose(h)), GetPos(KeyTransform(gun->key))) < 0.45f * 0.45f;
 }
 static std::string PalmsSay(const NetItem& gun) {  // heldforce.inc, for the log: what of you could have turned it
     char s[160];
-    auto one = [&](int h) { return PartnerHolding(h) && g_partHold[h].gun == gun.id ? g_partnerParts[g_partHold[h].entry].name : g_held[h].vrb ? "something in it" : "empty"; };
+    auto one = [&](int h) { return PartnerHolding(h) && g_partHold[h].gun == gun.id ? g_partnerParts[g_partHold[h].entry].name : g_held[h].vrb ? "something in it" : g_handPass[h].id == gun.id ? "empty, passes" : "empty"; };
     snprintf(s, sizeof(s), "your left hand: %s%s, right: %s%s", one(0), PupPalmOff(0) ? ", passes" : "", one(1), PupPalmOff(1) ? ", passes" : "");
     return s;
 }

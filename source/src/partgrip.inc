@@ -6,15 +6,20 @@ static struct {
     bool ok = false;
     Il2CppObject* type = nullptr;
     const MethodInfo *mNearest = nullptr, *mRoot = nullptr, *mGrab = nullptr;
+    const MethodInfo* mInside = nullptr;                                   // Volume.ContainsPoint
+    size_t offOwnArea = 0, offArea = 0, offOutside = 0, offTwo = 0;        // GrabPoint.useGrabVolume, grabVolume, grabVolumeFilter, twoHandGrabAllowed
 } GG;
 static const float kSameGrip = 0.015f;
 static void ResolvePartGrips() {  // with ResolvePartner
     Il2CppClass *P = FindClass("Footlong", "GrabPoint"), *I = FindClass("Footlong", "Interactable"), *IH = FindClass("Footlong", "InteractionHand");
     if (P) GG.type = TypeObj(P), GG.mNearest = FindMethod(P, "GetNearestPointOnShape", 1);  // may be missing: its middle
+    if (P) GG.offOwnArea = FieldOff(P, "useGrabVolume"), GG.offArea = FieldOff(P, "grabVolume"), GG.offOutside = FieldOff(P, "grabVolumeFilter"), GG.offTwo = FieldOff(P, "twoHandGrabAllowed");
+    if (Il2CppClass* V = FindClass("Footlong", "Volume")) GG.mInside = FindMethod(V, "ContainsPoint", 1);
     if (I) GG.mRoot = FindMethod(I, "get_Root", 0);
     if (IH) GG.mGrab = FindMethod(IH, "ForceGrab", 3);
     GG.ok = GG.type && GG.mRoot && GG.mGrab && NA.offGrabPoint && NA.offGpParents && NA.offInteractableVrb;
     LOG("holding on to the friend's gun: %s (120)", !GG.ok ? "missing" : PieceOn("GRIPS_OFF") ? "available" : "switched off");
+    if (GG.ok) LOG("...from as far as on one's own: %s (120)", GG.mInside && GG.offArea && GG.offOwnArea && GG.offOutside && GG.offTwo && BL.mClosest && MM.mTrigger ? "available" : "missing, only close to a grip's middle");
 }
 static bool GripsOn() {
     return GG.ok && PartnerOn() && PieceOn("GRIPS_OFF");
@@ -99,13 +104,46 @@ static bool GripOfBody(Il2CppObject* gp, Il2CppObject* body, Il2CppObject** in) 
     }
     return false;
 }
+// A break action's barrel is a body of its own, and the front grip is on it (coach guns, Cortari, Throwback, Contender: 9 guns)
+static std::vector<Il2CppObject*> GripBodies(NetItem& gun) {
+    std::vector<Il2CppObject*> l = BodiesOf(gun.key);
+    Il2CppObject* v = PieceOn("BARRELGRIP_OFF") ? OpenBarrelOf(gun.id) : nullptr;
+    if (v && std::find(l.begin(), l.end(), v) == l.end() && !NetByKey(v)) l.push_back(v);
+    return l;
+}
+// How the game picks a grip of one's own gun
+static const float kHoverRadius = 0.08f;  // InteractionHand.hoverRadius, in the prefab
+static bool GripReachOn() { return GG.mInside && GG.offArea && GG.offOwnArea && GG.offOutside && GG.offTwo && BL.mClosest && MM.mTrigger && U.colliderType && PieceOn("GRIPREACH_OFF"); }
+static float GripWeight(Il2CppObject* gp, Vec3 hand, float d) {  // how far it counts as; < 0: not from here
+    if (!*(bool*)((char*)gp + GG.offOwnArea)) return d;
+    Il2CppObject* area = RefAt(gp, GG.offArea);
+    void* a[1] = {&hand};
+    if (!UAlive(area) || BoxedBool(SafeInvoke(GG.mInside, area, a, "is a hand in a grip's area"))) return d;
+    return *(int*)((char*)gp + GG.offOutside) == 1 ? 3 * d : -1.f;  // Soft; Hard, and Contextual while it's held: only inside
+}
+static bool HandTouches(const std::vector<Il2CppObject*>& bodies, Vec3 hand) {
+    for (Il2CppObject* b : bodies) {
+        void* arr = UAlive(KeyGo(b)) ? GetComponentsDeep(KeyGo(b), U.colliderType) : nullptr;
+        for (uint32_t i = 0, c = arr ? il2cpp_array_length(arr) : 0; i < c && i < 60; i++) {
+            Il2CppObject* s = (Il2CppObject*)ArrayAt(arr, i);
+            if (!UAlive(s) || BoxedTrue(SafeInvoke(MM.mTrigger, s, nullptr, "looking at a collider"))) continue;
+            void* a[1] = {&hand};
+            Il2CppObject* r = SafeInvoke(BL.mClosest, s, a, "does a hand touch a gun");
+            if (r && Dist2(*(Vec3*)((char*)r + 0x10), hand) < kHoverRadius * kHoverRadius) return true;
+        }
+    }
+    return false;
+}
 static bool GripReach(NetItem& gun, Vec3 hand, PartSpot& s) {
     if (!GripsOn()) return false;
-    float bd = 1e9f;
+    float bd = 1e9f, wd = 1e9f, held = 1e9f;  // the nearest; the game's choice; the held one that would be its choice
+    PartSpot far;
+    const bool wide = GripReachOn();
+    const std::vector<Il2CppObject*> bodies = GripBodies(gun);
     bool worked = false;  // their hand works its lever: the main grip is that hand's too (actions.inc)
     LeverPlace(gun.id, nullptr, &worked);
     Il2CppObject* main = worked ? MainGrip(gun) : nullptr;
-    for (Il2CppObject* b : BodiesOf(gun.key)) {
+    for (Il2CppObject* b : bodies) {
         if (AttachNoGrip(gun, b)) continue;  // partattach.inc: a hand there takes that, not hold of the gun
         Il2CppObject* go = KeyGo(b);
         void* arr = UAlive(go) ? GetComponentsDeep(go, GG.type) : nullptr;
@@ -116,13 +154,21 @@ static bool GripReach(NetItem& gun, Vec3 hand, PartSpot& s) {
             void* arg[1] = {&hand};
             if (Il2CppObject* x = GG.mNearest ? SafeInvoke(GG.mNearest, gp, arg, "looking for a grip") : nullptr) memcpy(&p, (char*)x + 0x10, sizeof(float) * 3);
             const float d = Dist2(p, hand);
-            if (d >= bd || PuppetRefuses(gp) || UnderTheirHand(gun, gp) || (main && gp == main) || LeverPlace(gun.id, gp, &worked)) continue;
-            bool yours = false;  // your other hand's
-            for (auto& o : g_partHold) yours |= o.entry >= 0 && o.gp && il2cpp_gchandle_get_target(o.gp) == gp;
-            if (yours) continue;
+            const float w = wide ? GripWeight(gp, hand, sqrtf(d)) : -1.f;
+            if (d >= bd && (w < 0 || w >= wd)) continue;
+            if (PuppetRefuses(gp) || LeverPlace(gun.id, gp, &worked)) continue;
+            bool taken = UnderTheirHand(gun, gp) || (main && gp == main);
+            for (auto& o : g_partHold) taken |= o.entry >= 0 && o.gp && il2cpp_gchandle_get_target(o.gp) == gp;  // your other hand's
+            if (taken) {
+                if (w >= 0) held = fminf(held, *(bool*)((char*)gp + GG.offTwo) ? w : 2 * w);
+                continue;
+            }
+            if (w >= 0 && w < wd) wd = w, far.part = in, far.at = at, far.gp = gp, far.where = p;
+            if (d >= bd) continue;
             bd = d, s.part = in, s.at = at, s.gp = gp, s.where = p;
         }
     }
+    if (far.part && bd >= 0.10f * 0.10f && wd < held && HandTouches(bodies, hand)) s = far, s.reached = true;
     return s.part != nullptr;
 }
 static bool GripGiveOn() { return PieceOn("GRIPGIVE_OFF"); }

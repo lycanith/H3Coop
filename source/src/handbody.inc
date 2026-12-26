@@ -47,7 +47,7 @@ static const struct { const char *space, *cls, *field[3]; } kMasks[] = {
 static const int kMaskKinds = sizeof(kMasks) / sizeof(kMasks[0]);
 static struct {
     bool tried = false, ok = false, bodies = false, noHands = false;
-    const MethodInfo *mAdd = nullptr, *mSize = nullptr, *mCenter = nullptr, *mSoft = nullptr, *mHard = nullptr, *mScale = nullptr, *mFreeze = nullptr;
+    const MethodInfo *mAdd = nullptr, *mSize = nullptr, *mCenter = nullptr, *mSoft = nullptr, *mHard = nullptr, *mScale = nullptr, *mFreeze = nullptr, *mShapeOn = nullptr;
     void (*meets)(void*, uint32_t*) = nullptr, (*meetsAsk)(void*, uint32_t*) = nullptr;  // Collider.includeLayers, the engine's own (its C# side was left out of the game)
     bool meetsTried = false;
     Il2CppObject *rbType = nullptr, *laserType = nullptr;
@@ -75,6 +75,7 @@ static void ResolveHandBody() {
         HB.offHolding = FieldOff(C, "isHoldingObject"), HB.offClear = FieldOff(C, "waitingForClear"), HB.offWrist = FieldOff(C, "isUsingWristMenu");
     }
     if (Il2CppClass* B = FindClass("UnityEngine", "BoxCollider")) HB.mSize = FindMethod(B, "get_size", 0), HB.mCenter = FindMethod(B, "get_center", 0);
+    if (Il2CppClass* C = FindClass("UnityEngine", "Collider")) HB.mShapeOn = FindMethod(C, "get_enabled", 0);
     if (U.GameObject) HB.mAdd = FindMethod(U.GameObject, "Internal_AddComponentWithType", 1);
     if (H.Rigidbody) {
         HB.rbType = TypeObj(H.Rigidbody), HB.mSoft = FindMethod(H.Rigidbody, "set_maxDepenetrationVelocity", 1), HB.mHard = FindMethod(H.Rigidbody, "set_collisionDetectionMode", 1);
@@ -164,6 +165,10 @@ static bool MyPuppet(int hand, uint32_t* gun);  // puppet.inc: this hand of your
 #if !__has_include("puppet.inc")
 static bool MyPuppet(int, uint32_t*) { return false; }
 #endif
+struct HandPass { uint32_t id = 0; double at = -1e9; bool finger = false; std::vector<GcHandle> mine, its; };
+static HandPass g_handPass[2];  // yours (what for: HandPassFrame)
+static PerFriend<HandPass[2]> g_theirPassOf;
+#define g_theirPass g_theirPassOf[g_who]
 // Yours, told to the friend: bit 0 the left one, bit 1 the right one
 static int MyHandsSolid(Il2CppObject* player) {
     if (!HB.tried || !NU.offHandCol || !UAlive(player)) return 0;
@@ -173,7 +178,7 @@ static int MyHandsSolid(Il2CppObject* player) {
         if (!UAlive(hc) || PartnerHolding(h) || MyPuppet(h, nullptr) || UAlive(g_held[h].vrb)) continue;
         bool no = false;
         for (size_t off : {HB.offHolding, HB.offClear, HB.offWrist}) no |= off && *(bool*)((char*)hc + off);
-        if (!no) bits |= 1 << h;
+        if (!no) bits |= (g_handPass[h].id ? 5 : 1) << h;
     }
     return bits;
 }
@@ -213,8 +218,8 @@ static void HeldMeetsEnd(HeldMeet& m) {
     for (GcHandle g : m.shapes) MeetsBits(il2cpp_gchandle_get_target(g), 1u << kDogHands, false), il2cpp_gchandle_free(g);
     m = HeldMeet();
 }
-static bool InWhatYouHold(Vec3 p, float by) {
-    for (auto& m : g_heldMeets) for (GcHandle g : m.shapes) {
+static bool InShapes(const std::vector<GcHandle>& shapes, Vec3 p, float by) {
+    for (GcHandle g : shapes) {
         Il2CppObject* s = il2cpp_gchandle_get_target(g);
         if (!UAlive(s) || !BL.mClosest) continue;
         void* a[1] = {&p};
@@ -222,6 +227,69 @@ static bool InWhatYouHold(Vec3 p, float by) {
         if (r && Dist2(*(Vec3*)((char*)r + 0x10), p) < by * by) return true;
     }
     return false;
+}
+static bool InWhatYouHold(Vec3 p, float by) { return InShapes(g_heldMeets[0].shapes, p, by) || InShapes(g_heldMeets[1].shapes, p, by); }
+
+// ==== one hand on their gun, the other open beside it ====
+static bool PieceOn(const char* off);     // partner.inc
+static uint32_t PupPassGun(int h);        // puppet.inc: the gun your other hand is on
+static uint32_t PuppetGunOf(int h);       // puppet.inc: what the friend's hand is a real one on
+static bool HandPassOn() { return HB.ok && HB.offPalm && MM.mIgnore && MM.mTrigger && U.colliderType && BL.mClosest && PieceOn("HANDPASS_OFF"); }
+static void HandPassSay(const std::vector<GcHandle>& a, const std::vector<GcHandle>& b, bool pass) {
+    for (GcHandle x : a) for (GcHandle y : b) {
+        Il2CppObject *p = il2cpp_gchandle_get_target(x), *q = il2cpp_gchandle_get_target(y);
+        if (p == q || !UAlive(p) || !UAlive(q)) continue;
+        void* v[3] = {p, q, &pass};
+        SafeInvoke(MM.mIgnore, nullptr, v, "an open hand and the gun it goes through");
+    }
+}
+static void HandPassEnd(HandPass& m) {
+    if (!m.id) return;
+    HandPassSay(m.mine, m.its, false);
+    for (auto* l : {&m.mine, &m.its}) for (GcHandle& g : *l) FreeHandle(g);
+    m = HandPass();
+}
+static bool ShapeIsOn(Il2CppObject* col) { return UAlive(col) && HB.mShapeOn && BoxedTrue(SafeInvoke(HB.mShapeOn, col, nullptr, "is the finger solid")); }
+// id: what it's to go through now (0: nothing). a, b: the hand's shapes (b may be nullptr)
+static void HandPassFrame(HandPass& m, uint32_t id, Il2CppObject* a, Il2CppObject* b, double now, const char* whose) {
+    if (m.id && m.id != id) {
+        NetItem* was = NetById(m.id);
+        if (!id && was && UAlive(was->key) && UAlive(a) && InShapes(m.its, GetPos(CallObj0(H.mCompTransform, a)), 0.08f)) id = m.id;
+        else HandPassEnd(m);
+    }
+    NetItem* n = id ? NetById(id) : nullptr;
+    if (!n || !UAlive(n->key) || !UAlive(a)) return HandPassEnd(m);
+    const bool fresh = !m.id, finger = ShapeIsOn(b);
+    if (!fresh && now - m.at < 0.5 && !(finger && !m.finger)) return void(m.finger = finger);
+    m.at = now, m.id = id, m.finger = finger;
+    std::vector<GcHandle> mine, its, gone;  // made anew now and then: magazines and scopes come and go, and Unity forgets a pair when one of them was switched off
+    for (Il2CppObject* c : {a, b}) if (UAlive(c)) mine.push_back(il2cpp_gchandle_new(c, false));
+    for (Il2CppObject* s : SolidsOf(n->key, 60)) its.push_back(il2cpp_gchandle_new(s, false));
+    for (GcHandle g : m.its) {  // a magazine that dropped out of it is solid to the hand again
+        bool in = false;
+        for (GcHandle x : its) in |= il2cpp_gchandle_get_target(x) == il2cpp_gchandle_get_target(g);
+        if (!in) gone.push_back(g);
+    }
+    HandPassSay(m.mine, gone, false);
+    HandPassSay(mine, its, true);
+    for (auto* l : {&m.mine, &m.its}) for (GcHandle& g : *l) FreeHandle(g);
+    m.mine.swap(mine), m.its.swap(its);
+    static int logs = 0;
+    if (fresh && LogMore(logs, 30)) NLOG("%s open hand goes through %s, where the other hand is, and through nothing else: %d shape(s) (120)", whose, NN(*n), (int)m.its.size());
+}
+static void MyHandPasses(double now) {
+    for (int h = 0; h < 2; h++) {
+        const uint32_t id = HandPassOn() && UAlive(g_netPlayer) ? PupPassGun(h) : 0;
+        if (!id && !g_handPass[h].id) continue;
+        Il2CppObject *ih = UAlive(g_netPlayer) ? HandOf(g_netPlayer, h) : nullptr, *hc = UAlive(ih) && NU.offHandCol ? RefAt(ih, NU.offHandCol) : nullptr;
+        HandPassFrame(g_handPass[h], id, UAlive(hc) ? RefAt(hc, HB.offPalm) : nullptr, UAlive(hc) && HB.offFinger ? RefAt(hc, HB.offFinger) : nullptr, now, "your");
+    }
+}
+static void HandPassStep(int h) {  // the game has just switched the finger's shape on, in this step: the pair is forgotten
+    HandPass& m = g_handPass[h];
+    if (!m.id || m.finger || m.mine.size() < 2 || !ShapeIsOn(il2cpp_gchandle_get_target(m.mine[1]))) return;
+    m.finger = true;
+    HandPassSay(m.mine, m.its, true);
 }
 static void HeldMeets(double now) {
     static double at = 0;
@@ -450,12 +518,14 @@ static void HandBodyFrame(double now) {  // after HeldFrame
     if (!HB.ok) return;
     MoverPasses(now);
     HeldMeets(now);
+    MyHandPasses(now);
     SolidFrame(now, dt);
     EachFriend([&] { TheirHandsFrame(now); });
 }
 static void TheirHandsFrame(double now) {
     if (!HandBodyOn() || now - g_handsSeen > 0.2 || g_track.pace < 0 || !PeerLive()) {
         for (auto& b : g_handBody) HandStop(b, true);
+        for (auto& m : g_theirPass) HandPassEnd(m);
         return;
     }
     if (!UAlive(g_handBody[0].rb) || !UAlive(g_handBody[1].rb)) {
@@ -465,10 +535,17 @@ static void TheirHandsFrame(double now) {
     }
     for (int h = 0; h < 2; h++) {
         HandBody& b = g_handBody[h];
+        const bool goes = HandPassOn() && g_remote.flags >> (6 + h) & 1;  // through what you hold, where their other hand is
+        if (goes || g_theirPass[h].id) {
+            uint32_t id = 0;
+            const uint32_t on = goes ? PuppetGunOf(1 - h) : 0;
+            for (auto& m : g_heldMeets) if (goes && m.id && (!id || m.id == on)) id = m.id;
+            HandPassFrame(g_theirPass[h], id, b.col, nullptr, now, "your friend's");
+        }
         if (HandBusy(h) || PartHandOn(h) || b.hop || !(g_remote.flags >> (4 + h) & 1)) b.busyAt = now, b.hop = false;
         // Solid again while it's still in the gun it let go of, it would throw the gun out of your grip (4 of 0.56)
         if (PartHandOn(h) || HandBusy(h)) b.leftAt = now;  // or on a magazine it just let go of there
-        else if (b.leftAt > 0 && now - b.busyAt <= 0.3 && now - b.leftAt < 4 && !TEST_SWITCH("HANDCLEAR_OFF")) {
+        else if (b.leftAt > 0 && now - b.busyAt <= 0.3 && now - b.leftAt < 4 && !g_theirPass[h].id && !TEST_SWITCH("HANDCLEAR_OFF")) {
             const Pose hp = PoseMul(g_smooth[1 + h], HB.rel[h]);
             static int logs = 0;
             if (now - b.busyAt > 0.2 && InWhatYouHold({hp.px, hp.py + GhostLift(), hp.pz}, 0.06f)) b.busyAt = now - 0.1, b.waited = true;
@@ -483,6 +560,7 @@ static void TheirHandsFrame(double now) {
         if (b.away) SetActive(b.go, true), b.away = false;
         SetPosRot(b.tr, {at.px, at.py, at.pz}, {at.qx, at.qy, at.qz, at.qw});
         RbSetVec(H.mRbLinVel, b.rb, {0, 0, 0}), RbSetVec(H.mRbAngVel, b.rb, {0, 0, 0});
+        if (g_theirPass[h].id) HandPassSay(g_theirPass[h].mine, g_theirPass[h].its, true);  // its shape was away
         SetOn(H.mRbDetect, b.rb, true);
     }
 }

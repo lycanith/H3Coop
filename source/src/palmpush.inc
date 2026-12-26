@@ -72,7 +72,7 @@ static void PalmPushFrame(double now) {
         const float deep = HrLen(way);
         if (!there || busy || deep < 0.012f || deep > kPalmDeep) continue;  // nothing stops it, or it's caught somewhere
         for (auto& n : g_net) {
-            if (n.mine || n.lookalike || !UAlive(n.key) || (n.kind != NK_LEFT && n.kind != NK_RIGHT) || !HeldIsFree(n)) continue;
+            if (n.mine || n.lookalike || n.id == g_handPass[h].id || !UAlive(n.key) || (n.kind != NK_LEFT && n.kind != NK_RIGHT) || !HeldIsFree(n)) continue;
             Vec3 at;
             if (Dist2(GetPos(KeyTransform(n.key)), is) > 1.2f * 1.2f || !PushMeets(n, is, 0.07f, &at)) continue;
             const Vec3 to = VAdd(at, is, -1.f);
