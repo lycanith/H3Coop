@@ -630,6 +630,11 @@ static MyRack g_myRack[2];
 static uint32_t g_holdNo = 0;
 static void KickSlide(MyRack& r, int hand, NetItem& n, Il2CppObject* h, Il2CppObject* b, const SlideHits& s);  // rackkick.inc
 static bool KickOn();
+static void LeadAt(int hand, NetItem& n, Il2CppObject* bolt, Il2CppObject* firearm, bool action, float p, Vec3 axis, bool stuck, double now);  // rackrounds.inc
+static void RackRounds(int hand, NetItem& n, Il2CppObject* h, Il2CppObject* b, float p, bool stuck, double now) {  // the rounds on it go along
+    Il2CppObject* f = RefAt(h, RK.hGun);
+    if (UAlive(f)) LeadAt(hand, n, b, f, false, p, QRot(GetRot(CallObj0(H.mCompTransform, f)), {0, 0, -FloatAt(b, RK.bLen)}), stuck, now);
+}
 static Pose LeverRef(NetItem& n, Il2CppObject* ref);  // partstate.inc
 
 // Where an AnimationTransform is on its way, from its place `lp`
@@ -777,6 +782,7 @@ static void SlideHeld(NetItem& gun, PartHold& p, int hand, double now) {
         }
     } else r.slowSince = 0, r.stuck = false;
     ShowRack(h, b, r.stuck ? theirs : r.pull, false);
+    RackRounds(hand, gun, h, b, r.pull, r.stuck, now);
     if (now - r.sentAt < 1.0 / 30 && !reached) return;
     r.sentAt = now;
     HandEntry s = {};
@@ -825,6 +831,7 @@ static void SlideLeft(MyRack& r, int hand, double now) {  // a frame
         shown += (is - shown) * f;
     }
     ShowRack(h, b, fminf(fmaxf(shown, 0.f), 1.f), true);
+    if (r.fades < 0) RackRounds(hand, *n, h, b, fminf(r.pull, 1.f), false, now);
 }
 static void SlideLetGo(NetItem* gun, PartHold&, int hand, int, double now) {
     MyRack& r = g_myRack[hand];

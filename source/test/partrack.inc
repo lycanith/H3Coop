@@ -42,6 +42,7 @@ static FObj* MakeSlideGun(FObj** bolt, FObj** handle, FObj** slide) {
     FLD(h, RH_DIR, Vec3) = FLD(h, RH_ADIR, Vec3) = {0, 0, -1}; FLD(h, RH_SCALE, float) = 1; gp->go = t; FLD(p, 0x20, FObj*) = gp; FLD(h, RH_POINTS, void*) = MkArray({p}); FLD(h, RH_ANIM, FObj*) = none;
     *bolt = b; *handle = h; *slide = t; return st;
 }
+static void RrSetup(); static void RrBreech(FObj* b);  // rackrounds.inc
 static void PartRackTest(const std::function<void(bool, const char*)>& check) {
     auto ptWas = PT; auto acWas = AC; auto rkWas = RK; auto wasInvoke = il2cpp_runtime_invoke; g_rackWas = wasInvoke; auto selfWas = NA.SelfLoading; Il2CppObject* playerWas = g_netPlayer; size_t holdIn = IT.offHoldInteractable;
     FObj *hand = g_hand[1], *hp = New(&kTr), *an = New(&kObj), *goWas = hand->go; Vec3 handWas = hand->pos, htWas = g_handT[1]->pos; uint32_t levelWas = g_netLevel; auto held0 = g_held[0], held1 = g_held[1];
@@ -117,6 +118,11 @@ static void PartRackTest(const std::function<void(bool, const char*)>& check) {
         lag = -1; way.clear(); wayBack.clear(); late.clear(); g_rs.mag = 5; g_rs.chamber = 1; g_rs.breech = 0; FLD(b2, RB_POS, float) = 0; g_rackGrip = false; run(0.5, 0, 0);
         check(once, "2965: you rack your friend's slide and let go: you see it go back once, not a second time when word of theirs comes"); check(quick, "2966: ...it runs forward at once, however far away they are"); check(caught, "2967: ...theirs is caught at the back: yours goes there too, evenly"); }
       RK.feel = false; }
+    {   // 3439: a real pull at it feeds the rounds seen on it (RACKROUNDS_OFF)
+        auto naWas = NA; auto rdWas = RD; auto boWas = BO; auto uWas = U.rendererType; auto castWas = g_mSphereCast; RrSetup(); RD.mLength = nullptr; RrBreech(b1); NetItem& n = g_net[0]; auto mirWas = n.mirror; n.mirror.assign(2, NetItem::Mirror{});
+        auto& m = n.mirror[0]; m.on = true; m.def = DefHashCached((Il2CppObject*)g_roundDef); m.at = NowSec(); m.rel = {0, 0, 0.1f, 0, 0, 0, 1}; g_rs.mag = 5; g_rs.chamber = 1; g_rs.breech = 0; FLD(b2, RB_POS, float) = 0; RoundsForget(); g_rackGrip = false; run(0.2, 0, 0); g_rackGrip = true; frame(0);
+        run(0.15, 0, 0.025f); const bool rides = g_lead[1].on && g_lead[1].r.st == RR_ON; run(0.15, 0.025f, 0.055f); const bool flies = g_fly.size() == 1; run(0.2, 0.055f, 0); g_rackGrip = false; run(0.4, 0, 0);
+        check(rides && flies && g_fly.size() == 1, "3439: your hand on their slide: the round on it goes along, and is thrown once at the back (120, RACKROUNDS_OFF)"); RoundsForget(); n.mirror = mirWas; NA = naWas; RD = rdWas; BO = boWas; U.rendererType = uWas; g_mSphereCast = castWas; }
     // ==== one racks at a time: their gun gets a second handle (a charging handle, 0.3 m further back) on the same bolt ====
     { auto second = [](FObj* st, FObj* h1) { FObj *h = New(&kRackH), *gp = New(&kObj), *p = New(&kObj), *t = New(&kGO), *none = New(&kObj); memcpy((char*)h + RH_GUN, (char*)h1 + RH_GUN, RH_POS - RH_GUN); h->go = st->go; st->go->comps.push_back(h);
           t->pos = {0, 1, -0.3f}; gp->go = t; FLD(p, 0x20, FObj*) = gp; FLD(h, RH_POINTS, void*) = MkArray({p}); FLD(h, RH_ANIM, FObj*) = none; return gp; };

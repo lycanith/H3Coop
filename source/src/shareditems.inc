@@ -2141,6 +2141,11 @@ static bool RateDue(double* next, double now, double step) {
     *next = *next + step > now - step ? *next + step : now + step;
     return true;
 }
+static bool RoundLed(const NetItem& n, size_t i);  // rackrounds.inc: your hand has the slide, the rounds on it are drawn there
+static void LeadsLate();
+static bool LoadHandHides(const NetItem& n, size_t i);  // loadhand.inc: this one is on its way in with your hand
+static void LoadHandLate();
+static void LeadsFrame(double now, float dt);
 static void MoveMirror(NetItem& n, double now, float dt) {
     if (!NA.mirrorOk || n.mirror.empty() || !UAlive(n.key)) return;
     Pose base = GoPose(KeyGo(n.key)), inMag = base;
@@ -2153,7 +2158,7 @@ static void MoveMirror(NetItem& n, double now, float dt) {
     for (auto& m : n.mirror) {
         Il2CppObject* disp = m.disp ? il2cpp_gchandle_get_target(m.disp) : nullptr;
         Il2CppObject* go = disp ? DisplayGo0(disp) : nullptr;
-        if (!live || !m.on || !m.def || (m.onMag && !mag) || now - m.at > (RateOn() ? kPartsHold : 0.6)) {
+        if (!live || !m.on || !m.def || RoundLed(n, (size_t)(&m - n.mirror.data())) || LoadHandHides(n, (size_t)(&m - n.mirror.data())) || (m.onMag && !mag) || now - m.at > (RateOn() ? kPartsHold : 0.6)) {
             if (go && m.shown) SetActive(go, false);
             m.shown = m.curInit = false;
             continue;
@@ -2203,6 +2208,8 @@ static void MirrorLate() {  // at the end of a picture: the gun or its magazine 
             SetPosRot(CallObj0(U.mGoGetTransform, go), {w.px, w.py, w.pz}, {w.qx, w.qy, w.qz, w.qw});
         }
     }
+    LeadsLate();
+    LoadHandLate();
 }
 
 // Owner: how many rounds came off the top of its magazine
@@ -5080,6 +5087,7 @@ static void FriendItems(double now, float dt) {
         }
         MoveMirror(n, now, dt);
     }
+    LeadsFrame(now, dt);
 }
 
 // Something lying around by itself: not in a pocket or a gun, not an enemy's, not shared yet

@@ -1212,12 +1212,14 @@ static void SendCasings() {
     }
 }
 
+static void FlyBecomes(uint32_t gun, uint32_t def, Pose* at, Vec3* v, Vec3* turn);  // rackrounds.inc
 static void DropFriendCasing(Rd& r) {
-    r.u32();
+    const uint32_t gun = r.u32();
     uint32_t def = r.u32();
     Pose p = r.pose();
     Vec3 lin, ang;
     if (!GetV(r, &lin) || !GetV(r, &ang) || !FX.casingOk) return;
+    FlyBecomes(gun, def, &p, &lin, &ang);  // your own hand racked it out: it flies here already
     Il2CppObject* rd = MakeRound(def, true);
     if (!rd) return;
     Vec3 at = {p.px, p.py, p.pz};

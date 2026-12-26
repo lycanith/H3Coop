@@ -375,6 +375,7 @@ static void BoltHeld(NetItem& gun, PartHold& p, int hand, double now) {
         }
     } else r.slowSince = 0, r.stuck = false;
     ShowBolt(b, r.stuck ? theirs : r.x);
+    LeadAt(hand, gun, b, g, true, fmaxf(0.f, r.x - 1), QRot(GetRot(local), {0, 0, FloatAt(b, BO.len)}), r.stuck, now);  // rackrounds.inc: the rounds on it
     if (now - r.sentAt >= 1.0 / 30 || reached) SayBolt(r, gun, at, hand, now);
 }
 static void BoltLetGo(NetItem* gun, PartHold&, int hand, int, double now) {

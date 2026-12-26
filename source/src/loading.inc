@@ -168,6 +168,10 @@ static bool TakeOutForFriend(NetItem& n, uint32_t k, uint32_t def, bool fired) {
 }
 static uint32_t TriggerName(Il2CppObject* t) { return ObjNameHash(CallObj0(H.mCompGameObject, t)); }
 
+static void LoadHandAsk(NetItem& n, Il2CppObject* trigger, Il2CppObject* round, uint32_t def, uint32_t no);  // loadhand.inc
+static void LoadHandAnswer(uint32_t no, bool yes);
+static void LoadHandDropped(uint32_t no);
+static void LoadHandFrame(double now);
 static bool AskToLoad(NetItem& to, Il2CppObject* trigger, Il2CppObject* round) {
     Il2CppObject* rd = *(Il2CppObject**)((char*)round + LD.offData);
     uint32_t def = rd ? DefHashCached(*(Il2CppObject**)((char*)rd + NA.offRoundDef)) : 0;
@@ -196,6 +200,7 @@ static bool AskToLoad(NetItem& to, Il2CppObject* trigger, Il2CppObject* round) {
     NetItem* shared = NetByKey(GetComponent(CallObj0(H.mCompGameObject, round), NA.vrbType));  // 68: which one, so that it's gone from your hand there at once
     w.u32(shared && shared->mine ? shared->id : 0);
     MsgSend(w.s);
+    LoadHandAsk(to, trigger, round, def, no);
     return true;
 }
 
@@ -459,11 +464,13 @@ static void OnLoadMsg(Rd& r, NetItem* n, uint32_t id) {
             NLOG("you put a round (%s) into your friend's %s%s%s", RoundName(rd ? DefHashCached(RefAt(rd, NA.offRoundDef)) : 0, nm, sizeof(nm)), n ? NN(*n) : "item",
                  what == LOAD_YES ? "" : ": it doesn't go in, ", what == LOAD_YES ? "" : LoadWhy(why));
         }
+        if (!ask.take) LoadHandAnswer(ask.no, what == LOAD_YES && UAlive(round));
         if (what != LOAD_YES || !UAlive(round)) return;
         Il2CppObject* go = CallObj0(H.mCompGameObject, round);
         Il2CppObject* v = UAlive(go) ? GetComponent(go, NA.vrbType) : nullptr;
         *(bool*)((char*)round + NA.offRoundLoaded) = true;
         if (UAlive(v) && !InBundle(v)) ForceDropKey(v);
+        LoadHandDropped(ask.no);
         DestroyLater(go);
         return;
     }
@@ -471,6 +478,7 @@ static void OnLoadMsg(Rd& r, NetItem* n, uint32_t id) {
 
 static void LoadingFrame(double now) {  // no answer: the friend is gone
     LoadWaitsFrame(now);
+    LoadHandFrame(now);
     for (size_t i = 0; i < g_freshRounds.size();) {
         if (now - g_freshRounds[i].at < 1.0 && UAlive(il2cpp_gchandle_get_target(g_freshRounds[i].h))) { i++; continue; }
         il2cpp_gchandle_free(g_freshRounds[i].h);

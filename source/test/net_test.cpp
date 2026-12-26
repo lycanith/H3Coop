@@ -447,6 +447,7 @@ static void f_gcfree(GcHandle) {}
 #include "pvp.inc"  // 17: players hurting each other
 #include "voice.inc"  // 157: voice chat
 #include "handpass.inc"
+#include "rackrounds.inc"
 #include "morelevel.inc"  // 22: more enemies and loot with more players
 #include "world50.inc"  // L1: dropping everything, the starting gear
 #include "level57.inc"  // 0.57: a vent's bars
@@ -484,6 +485,7 @@ int main(int argc, char** argv) {
     TU.tried = true;  // partturn.inc: its own test sets it up
     CY.tried = SF.tried = TD.tried = true;  // partmore.inc: the same
     PST.tried = PL.tried = true;  // partstate.inc: the same
+    RD.tried = HLD.tried = true;  // rackrounds.inc, loadhand.inc: the same
     H.mFindByType = MI(f_findByType); H.mRbKinematic = MI(f_rbKin);
     H.transformType = (Il2CppObject*)&kTr; H.mGetComponentsInternal = MI(f_compsDeep);
     H.mGetLocalPos = MI(f_getLP); H.mSetLocalPos = MI(f_setLP); H.mGetLocalRot = MI(f_getLR); H.mSetLocalRot = MI(f_setLR);

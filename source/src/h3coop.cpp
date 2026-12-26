@@ -36,7 +36,7 @@ static bool g_settingsLocked = false;  // the tests switch it
 #define TEST_SWITCH(name) (getenv(name) != nullptr)
 #define H3COOP_KIND "testing version: h3coop.cfg counts"
 #endif
-#define H3COOP_VERSION "0.58.1"
+#define H3COOP_VERSION "0.58.2"
 #define TAG "H3Coop"
 
 // ==== logging ====
@@ -1976,7 +1976,7 @@ struct StatePacket {
     uint32_t at;         // when this was so, by the sender's clock (0.1 ms; 0: not said)
 };
 #pragma pack(pop)
-static const uint8_t kProtocol = 67;  // StatePacket.version: both sides need the same
+static const uint8_t kProtocol = 68;  // StatePacket.version: both sides need the same
 // The most one packet may carry: 1200 bytes on the wire, less the encryption's 32 (net.inc)
 static const size_t kNetMaxPlain = 1168;
 static_assert(sizeof(StatePacket) <= kNetMaxPlain, "too big to send");
@@ -2973,6 +2973,8 @@ static bool SlotHere(int slot) {
 #include "partrack.inc"  // 120: the friend's break action pushed shut, their slide racked
 #include "rackkick.inc"  // 120: the shove of a racked slide, seen at once
 #include "partbolt.inc"  // 120: the bolt of the friend's bolt action
+#include "rackrounds.inc"  // 120: the rounds on their slide or bolt, moved and thrown out at once
+#include "loadhand.inc"  // 120: your hand goes along with your last round into their gun
 #include "partturn.inc"  // 120: a suppressor on the friend's gun, turned by your hand
 #include "partmore.inc"  // 120: the cylinder of the friend's revolver
 #include "shareforce.inc"  // 120: both players' hands pull at one thing
