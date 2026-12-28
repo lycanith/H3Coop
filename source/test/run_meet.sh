@@ -15,7 +15,7 @@ one() {  # one NAME: both sides follow it, each in its own folder
   esac
   [ "$n" = online ] || kill $mp $tp 2>/dev/null
 }
-if [ "$2" = online ]; then list=online; else list=${ONLY:-play title crash crash2 wrong rules menu wrist wcoop pause public lobby pages names ban}; fi
+if [ "$2" = online ]; then list=online; else list=${ONLY:-play title quit crash crash2 crash3 load wrong rules menu wrist wcoop pause public lobby pages names ban}; fi
 case " $list " in *" public "*) t=..; [ -d ../third_party/libjuice/src ] || t=${WORKDIR:-$HOME/h3coop-t}; bash $t/test/run_relay.sh "$PWD/relay_test" || echo "  2128: the TURN server for the test wasn't built FAIL";; esac  # (the TURN server for the detour, on this PC)
 i=0; for n in $list; do one $n $((P+i)) & pids+=($!); i=$((i+1)); done; wait "${pids[@]}"
 for n in $list; do for s in h j; do [ -s meet-$n/$s.txt ] && { echo "== $n, $([ $s = h ] && echo host || echo joiner)"; sed 's/\x1b\[[0-9]*[AK]//g' meet-$n/$s.txt; }; done; done

@@ -8,7 +8,7 @@ struct DeadApi {
     const MethodInfo *mCosmetic = nullptr, *mSlotMain = nullptr, *mSlotOut = nullptr, *mSlotHarness = nullptr, *mPocketMain = nullptr,
                      *mPocketOut = nullptr, *mPocketHarness = nullptr, *mGear = nullptr, *mGive = nullptr;
     Il2CppClass* Room = nullptr;
-    bool orderOk = false, lineOk = false;
+    bool lineOk = false;
     size_t offFacOrder = 0, offOwnRef = 0, offModeProgress = 0, lnDate = 0, lnBiome = 0, lnLevel = 0, lnDied = 0, lnScore = 0;
     const MethodInfo *mTotal = nullptr, *mLine = nullptr, *mNow = nullptr;
 };
@@ -47,9 +47,8 @@ static void DeadFind() {
         DA.lnDied = FieldOff(Ln, "died"), DA.lnScore = FieldOff(Ln, "score");
     }
     LookUpFastOrders();
-    DA.orderOk = EA.WOM && EA.offRunning && orig_CompleteOrder;
     DA.lineOk = DA.mLine && DA.mTotal && DA.mNow && DA.lnDate && DA.lnBiome && DA.lnLevel && DA.lnDied && DA.lnScore;
-    LOG("the host waits: work orders done by the friend: %s; the run's line in their past runs: %s (L1)", DA.orderOk ? "available" : "missing",
+    LOG("the host waits: the run's line in their past runs: %s (L1)",
         DA.lineOk ? "available" : "missing");
     LOG("whoever dies waits in the Hub: %s; dropping what you carry: %s; starting gear when you're back: %s (L1)", DeadwaitOn() ? "on" : "off",
         DA.dropOk ? "available" : "missing", DA.gearOk ? "available" : "missing");
@@ -213,6 +212,7 @@ static void DeadOrder(Il2CppObject* order) {
     told.push_back(ref);
     LOG("the host waits in the Hub: a work order done here goes to them%s (L1)", level ? ", the level's own" : "");
 }
+static bool DeadOrderOk() { return EA.WOM && EA.offRunning && orig_CompleteOrder; }
 // Host: pay what the friend finished
 struct DeadPay { uint32_t ref; bool level; double since; };
 static std::vector<DeadPay> g_deadPay;
@@ -220,7 +220,7 @@ static void PayDeadOrders() {
     if (g_deadPay.empty() || !IsHost()) return;
     const double now = NowSec();
     if (g_here.loading || now - g_sceneSince < 5.0) return;
-    Il2CppObject* m = DA.orderOk ? WorkOrderMgr() : nullptr;
+    Il2CppObject* m = DeadOrderOk() ? WorkOrderMgr() : nullptr;
     if (!UAlive(m)) {
         if (now - g_deadPay.front().since > 60) { LOG("%d work order(s) of your friend's can't be paid here (L1)", (int)g_deadPay.size()); g_deadPay.clear(); }
         return;

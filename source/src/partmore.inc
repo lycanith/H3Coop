@@ -117,8 +117,90 @@ static float CylShownOpen(Il2CppObject* c) {
     return !SaneF(deg) || deg < 0 ? 0 : deg > 1 ? 1 : deg;
 }
 static bool CylPoseHeld(Il2CppObject* gun);
+static int CylHandAt(Il2CppObject* gun, Il2CppObject* gp);
+// A finger on the ejector or the latch is RevolverCylinder/ComponentGrabPoint.Update
+static struct {
+    bool tried = false, ok = false;
+    size_t arr[2] = {}, tr[2] = {};                                                                                       // [0]: the ejector, [1]: the latch
+    size_t gp = 0, keys = 0, all = 0, grips = 0, lock = 0, pressId = 0, pressTime = 0, reach = 0, reachId = 0, reachR = 0, reachL = 0, mid = 0, midId = 0, midAt = 0;  // ComponentGrabPoint
+    const MethodInfo* mSet = nullptr;                                                                                     // AnimationTransform.SetPos
+} CYR;
+static bool CylPressOn() {
+    if (CYR.tried) return CYR.ok && PieceOn("CYLPRESS_OFF");
+    CYR.tried = true;
+    Il2CppClass *G = FindClass("Footlong", "Revolver"), *C = G ? FieldClass(G, "cylinder") : nullptr;
+    if (!C) return false;
+    CYR.arr[0] = FieldOff(C, "ejectorGrabPoints"), CYR.arr[1] = FieldOff(C, "releaseLatchGrabPoints"), CYR.tr[0] = FieldOff(C, "ejectorTransforms"), CYR.tr[1] = FieldOff(C, "releaseLatchTransforms");
+    if (Il2CppClass* K = CYR.arr[0] ? ElementClass(FieldClass(C, "ejectorGrabPoints")) : nullptr) {
+        CYR.gp = FieldOff(K, "grabPoint"), CYR.keys = FieldOff(K, "inputKeys"), CYR.all = FieldOff(K, "requireAllInputs"), CYR.grips = FieldOff(K, "useBothGripsAsInput"), CYR.lock = FieldOff(K, "disableInputOnGrab");
+        CYR.pressId = FieldOff(K, "pressPoseName"), CYR.pressTime = FieldOff(K, "pressTime"), CYR.reach = FieldOff(K, "useReachAnimation"), CYR.reachId = FieldOff(K, "reachPoseName"), CYR.reachR = FieldOff(K, "reachTimeRight"), CYR.reachL = FieldOff(K, "reachTimeLeft");
+        CYR.mid = FieldOff(K, "useReachMiddlePose"), CYR.midId = FieldOff(K, "reachMiddlePoseName"), CYR.midAt = FieldOff(K, "reachMiddlePosePosition");
+    }
+    if (Il2CppClass* A = CYR.tr[0] ? ElementClass(FieldClass(C, "ejectorTransforms")) : nullptr) CYR.mSet = FindMethod(A, "SetPos", 1);
+    CYR.ok = CYR.arr[1] && CYR.gp && CYR.keys && CYR.all && CYR.grips && CYR.lock && CYR.pressId && CYR.pressTime && CYR.reach && CYR.reachId && CYR.reachR && CYR.reachL && CYR.mid && CYR.midId && CYR.midAt;
+    LOG("your finger on the ejector of a friend's revolver: %s (120)", CYR.ok ? CYR.mSet ? "seen at once, the rod too" : "seen at once" : "not found, it lies still");
+    return CYR.ok && PieceOn("CYLPRESS_OFF");
+}
+struct CylFinger { Il2CppObject* of = nullptr; float reach = 0, press = 0; bool lock = false; double at = 0, rod = -1e9; };  // of: only compared
+static CylFinger g_cylFinger[2];
+static void CylPress(Il2CppObject* gun, Il2CppObject* c) {
+    if (!CylPressOn()) return;
+    const double now = NowSec();
+    for (int a = 0; a < 2; a++) {
+        Il2CppObject* arr = RefAt(c, CYR.arr[a]);
+        for (uint32_t i = 0, n = arr ? il2cpp_array_length(arr) : 0; i < n && i < 8; i++) {
+            Il2CppObject *o = (Il2CppObject*)ArrayAt(arr, i), *gp = o ? RefAt(o, CYR.gp) : nullptr;
+            const int h = UAlive(gp) ? CylHandAt(gun, gp) : -1;
+            if (h < 0) continue;
+            CylFinger& f = g_cylFinger[h];
+            if (f.of != o || now - f.at > 0.3) f = CylFinger(), f.of = o, f.at = now, f.lock = BoolAt(o, CYR.lock);
+            Il2CppObject* keys = RefAt(o, CYR.keys);
+            bool down;
+            if (BoolAt(o, CYR.grips)) down = HandButton(h, 5, now) && HandButton(h, 4, now);
+            else {
+                const bool every = BoolAt(o, CYR.all);
+                down = every;
+                for (uint32_t k = 0, m = keys ? il2cpp_array_length(keys) : 0; k < m && k < 8; k++) {
+                    const bool d = HandButton(h, ((int*)((char*)keys + 0x20))[k], now);
+                    down = every ? down && d : down || d;
+                }
+            }
+            if (!down) f.lock = false;  // what was held as the hand closed counts only when it's pressed anew
+            else if (f.lock) down = false;
+            const float dt = (float)fmin(now - f.at, 0.05), time = FloatAt(o, CYR.pressTime);
+            f.at = now;
+            const bool reach = BoolAt(o, CYR.reach);
+            if (reach) {
+                f.reach = Toward(f.reach, down || f.press > 0 ? 1.f : 0.f, FloatAt(o, h ? CYR.reachR : CYR.reachL), dt);
+                float r = f.reach;
+                if (BoolAt(o, CYR.mid)) {
+                    const float mid = FloatAt(o, CYR.midAt);
+                    float first = mid > 0 ? fminf(1.f, r / mid) : 0;
+                    void* ma[2] = {RefAt(o, CYR.midId), &first};
+                    if (ma[0]) SafeInvoke(CY.mBlend, gp, ma, "your finger on an ejector");
+                    r = mid < 1 ? fmaxf(0.f, (r - mid) / (1 - mid)) : 0;
+                }
+                void* ra[2] = {RefAt(o, CYR.reachId), &r};
+                if (ra[0]) SafeInvoke(CY.mBlend, gp, ra, "your finger on an ejector");
+            }
+            const float was = f.press;
+            f.press = Toward(f.press, down && (!reach || f.reach >= 1) ? 1.f : 0.f, time, dt);
+            void* pa[2] = {RefAt(o, CYR.pressId), &f.press};
+            if (pa[0]) SafeInvoke(CY.mBlend, gp, pa, "your finger on an ejector");
+            if (f.press > 0) f.rod = now;
+            Il2CppObject* trs = CYR.mSet && now - f.rod < 0.4 ? RefAt(c, CYR.tr[a]) : nullptr;  // theirs is a moment behind: without the 0.4 s it would jump in once more after you let go
+            for (uint32_t k = 0, m = trs ? il2cpp_array_length(trs) : 0; k < m && k < 8; k++) {
+                void* sa[1] = {&f.press};
+                if (Il2CppObject* t = (Il2CppObject*)ArrayAt(trs, k)) SafeInvoke(CYR.mSet, t, sa, "an ejector under your finger");
+            }
+            static int logs = 0;
+            if (was < 1 && f.press >= 1 && LogMore(logs, 20)) NLOG("your finger on the %s of your friend's revolver: seen pressed at once (120)", a ? "latch" : "ejector");
+        }
+    }
+}
 static void hk_RevolverLate(Il2CppObject* self, const MethodInfo* mi) {
     CY.origLate(self, mi);
+    if (Il2CppObject* any = PartnerHolding(0) || PartnerHolding(1) ? RefAt(self, CY.gCyl) : nullptr) CylPress(self, any);
     if (!CylPoseHeld(self)) return;
     Il2CppObject *c = CylOf(self), *gp = c ? RefAt(c, CY.gp) : nullptr;
     if (!UAlive(gp)) return;
@@ -189,6 +271,14 @@ static bool CylPoseHeld(Il2CppObject* gun) {  // a copy of theirs, your hand on 
         if (n && !n->mine && UAlive(n->key) && RevolverOf(*n) == gun) return true;
     }
     return false;
+}
+static int CylHandAt(Il2CppObject* gun, Il2CppObject* gp) {  // which hand of yours is on this place of a friend's revolver, or -1
+    for (int h = 0; h < 2; h++) {
+        if (!PartnerHolding(h) || !g_partHold[h].gp || il2cpp_gchandle_get_target(g_partHold[h].gp) != gp) continue;
+        NetItem* n = NetById(g_partHold[h].gun);
+        if (n && !n->mine && UAlive(n->key) && RevolverOf(*n) == gun) return h;
+    }
+    return -1;
 }
 static void CylAnswer(uint32_t no, uint32_t gun, int result, uint8_t why, Rd&) {
     for (auto& m : g_myCyl) {
@@ -335,6 +425,12 @@ static bool SafetyReach(NetItem& gun, Vec3 hand, PartSpot& s) {
     if (!SafetyOf(gun, hand, -1, o)) return false;
     const bool first = PieceOn("SAFETYLEVER_OFF");
     s.part = s.at = o.moves, s.where = o.at, s.which = (uint32_t)o.index, s.behind = first ? 0.f : 0.03f, s.gp = o.gp;
+    // In 60 grabs nobody was nearer than 7 cm to a thumb's safety
+    if (first && PieceOn("SAFETYNEAR_OFF")) {
+        if (!o.gp && o.d > 0.04f) return false;
+        // 0.65: a hand that took the gun got the lever from 9 cm off and turned it
+        s.behind = o.gp ? (o.d < 0.05f || !PieceOn("SAFETYCLOSE_OFF") ? -0.03f : 0.f) : 0.04f;
+    }
     if (first && o.d < 0.2f) NLOG("your hand closes %.0f cm from the safety of your friend's %s (%s) (120)", o.d * 100, NN(gun), o.gp ? "a lever for the hand" : "the thumb's");
     return true;
 }
@@ -389,6 +485,115 @@ static void SafetyOff(NetItem*, PartHold& p, int hand, int, double now) {
 }
 static const int kSafetyPart = PartnerAddPart({PH_TURN + 2, "safety", "SAFETYHAND_OFF", SafetyReach, nullptr, SafetyHeld, SafetyOff, 0.09f, 0.3f});
 static const int kSafetyDo = PartnerAddWhat({kSafetyWhat, "safety", "SAFETYHAND_OFF", SafetyDo, SafetyAnswer});
+
+// ==== the bolt catch of the friend's gun, by your hand ====
+static struct { bool tried = false, ok = false; Il2CppObject* gun = nullptr; size_t all = 0, anims = 0, tr = 0, pos = 0, rot = 0, done = 0; const MethodInfo* mFree = nullptr; } BC;
+static bool CatchOn() {
+    if (BC.tried) return BC.ok;
+    BC.tried = true;
+    Il2CppClass *G = FindClass("Footlong", "SelfLoadingFirearm"), *C = G ? ElementClass(FieldClass(G, "boltCatches")) : nullptr, *A = C ? ElementClass(FieldClass(C, "animationTransforms")) : nullptr;
+    if (A) {
+        BC.gun = TypeObj(G), BC.all = FieldOff(G, "boltCatches"), BC.anims = FieldOff(C, "animationTransforms"), BC.done = FieldOff(C, "disengagedByExternalEvent");
+        BC.tr = FieldOff(A, "transform"), BC.pos = FieldOff(A, "startPos"), BC.rot = FieldOff(A, "startRot"), BC.mFree = FindMethod(C, "DisengageExternally", 0);
+        BC.ok = BC.gun && BC.all && BC.anims && BC.done && BC.tr && BC.pos && BC.rot && BC.mFree && H.mGetLocalPos && H.mGetLocalRot;
+    }
+    LOG("the bolt catch of the friend's gun: %s (120)", BC.ok ? "you can press it" : "only they can");
+    return BC.ok;
+}
+static Il2CppObject* CatchAt(NetItem& n, int k) {
+    Il2CppObject* g = CatchOn() ? FirstIn(n, BC.gun) : nullptr;
+    void* all = g ? RefAt(g, BC.all) : nullptr;
+    return all && k >= 0 && k < (int)il2cpp_array_length(all) ? (Il2CppObject*)ArrayAt(all, k) : nullptr;
+}
+static bool CatchSlapOn();  // below
+static bool CatchReach(NetItem& gun, Vec3 hand, PartSpot& s) {
+    if (CatchSlapOn()) return false;  // nobody closes a hand on it in the game
+    float best = 0.04f;
+    for (int k = 0; k < 4; k++) {
+        Il2CppObject* c = CatchAt(gun, k);
+        if (!c) break;
+        void* an = RefAt(c, BC.anims);
+        for (uint32_t i = 0, m = an ? il2cpp_array_length(an) : 0; i < m && i < 8; i++) {
+            Il2CppObject *a = (Il2CppObject*)ArrayAt(an, i), *t = a ? RefAt(a, BC.tr) : nullptr;
+            if (!UAlive(t)) continue;
+            const Quat q = LocalRot(t), r = *(Quat*)((char*)a + BC.rot);
+            const bool up = Dist2(LocalPos(t), *(Vec3*)((char*)a + BC.pos)) > 0.0003f * 0.0003f || fabsf(q.x * r.x + q.y * r.y + q.z * r.z + q.w * r.w) < 0.9999f;
+            const float d = sqrtf(Dist2(GetPos(t), hand));
+            if (up && d < best) best = d, s.part = s.at = t, s.where = GetPos(t), s.which = (uint32_t)k, s.behind = 0.04f;  // a grip that's nearer goes first
+        }
+    }
+    return s.part != nullptr;
+}
+enum { PH_CATCH = PH_TURN + 7, kCatchWhat = 24 };
+static bool CatchDo(NetItem& gun, Rd& in, int, Wr&, uint8_t& why) {  // owner
+    const int k = in.u8();
+    Il2CppObject* c = in.bad ? nullptr : CatchAt(gun, k);
+    if (!c) return why = PW_PIECE, false;
+    SafeInvoke(BC.mFree, c, nullptr, "letting a bolt go");
+    if (!BoolAt(c, BC.done)) return why = PW_PIECE, false;  // it holds nothing
+    NLOG("%s: your friend pressed its bolt catch: the bolt goes (120)", NN(gun));
+    return true;
+}
+static void CatchAnswer(uint32_t, uint32_t gun, int result, uint8_t, Rd&) {
+    NetItem* n = NetById(gun);
+    NLOG("the bolt catch of your friend's %s: %s (120)", n ? NN(*n) : "gun", result == PA_YES ? "pressed, the bolt goes" : "it holds nothing in their game");
+}
+static void CatchHeld(NetItem& gun, PartHold& p, int hand, double) {  // once for every grab
+    if (p.user) return;
+    p.user = 1;
+    Wr w;
+    w.u8((uint8_t)p.which);
+    if (!PartnerAsk(kCatchWhat, gun, w.s)) PartnerLetGo(hand);
+}
+static const int kCatchPart = PartnerAddPart({PH_CATCH, "bolt catch", "CATCHHAND_OFF", CatchReach, nullptr, CatchHeld, nullptr, 0.05f, 0.3f});
+static const int kCatchDo = PartnerAddWhat({kCatchWhat, "bolt catch", "CATCHHAND_OFF", CatchDo, CatchAnswer});
+
+// A hand closing on it, as above, is nothing the game has
+typedef void (*CatchSlapFn)(Il2CppObject*, Il2CppObject*, const MethodInfo*);
+static CatchSlapFn orig_CatchSlap = nullptr;
+static struct { bool ok = false; size_t gun = 0, index = 0, hold = 0, hangs = 0; } CS;
+static bool CatchSlapOn() { return CS.ok && orig_CatchSlap && CatchOn() && PieceOn("CATCHSLAP_OFF"); }
+static void hk_CatchSlap(Il2CppObject* self, Il2CppObject* other, const MethodInfo* m) {
+    Il2CppObject* g = CatchSlapOn() ? RefAt(self, CS.gun) : nullptr;
+    NetItem* n = nullptr;
+    if (UAlive(g) && NetOn()) for (auto& i : g_net) if (!i.mine && !i.lookalike && UAlive(i.key) && GunInTheirHand(i) && FirstIn(i, BC.gun) == g) n = &i;
+    const int k = g ? *(int*)((char*)self + CS.index) : -1;
+    void* all = g ? RefAt(g, BC.all) : nullptr;
+    Il2CppObject *c = all && k >= 0 && k < (int)il2cpp_array_length(all) ? (Il2CppObject*)ArrayAt(all, k) : nullptr, *h = c ? RefAt(c, CS.hold) : nullptr;
+    if (!h) return orig_CatchSlap(self, other, m);
+    bool &hangs = *(bool*)((char*)h + CS.hangs), &done = *(bool*)((char*)c + BC.done);
+    if (!n) {
+        const bool was = done;
+        orig_CatchSlap(self, other, m);
+        static int logs = 0;
+        if (hangs && LogMore(logs, 20)) NLOG("your own gun's bolt catch was touched, its bolt hanging on it: %s (120)", done && !was ? "slapped, the bolt goes" : "too slow or the wrong way");
+        return;
+    }
+    const bool hung = hangs, was = done;
+    hangs = true, done = false;
+    orig_CatchSlap(self, other, m);
+    const bool slap = done;
+    hangs = hung, done = was;
+    static int logs = 0;
+    if (LogMore(logs, 40)) NLOG("the bolt catch of your friend's %s was touched: %s (120)", NN(*n), slap ? "slapped, their game is asked" : "too slow or the wrong way for the game");
+    static double at = -1e9;
+    if (!slap || NowSec() - at < 0.15) return;
+    at = NowSec();
+    Who who(n->who);
+    Wr w;
+    w.u8((uint8_t)k);
+    if (!PartnerAsk(kCatchWhat, *n, w.s)) NLOG("...but their game cannot be asked now (120)");
+}
+static void InstallCatchSlap() {
+    Il2CppClass *T = FindClass("Footlong", "BoltCatchReleaseTrigger"), *G = FindClass("Footlong", "SelfLoadingFirearm"), *C = G ? ElementClass(FieldClass(G, "boltCatches")) : nullptr, *O = C ? FieldClass(C, "boltHoldOpen") : nullptr;
+    const MethodInfo* enter = T ? FindMethod(T, "OnTriggerEnter", 1) : nullptr;
+    if (O && enter && MethodPtr(enter)) {
+        CS.gun = FieldOff(T, "firearm"), CS.index = FieldOff(T, "boltCatchIndex"), CS.hold = FieldOff(C, "boltHoldOpen"), CS.hangs = FieldOff(O, "_isBlocking");
+        CS.ok = CS.gun && CS.index && CS.hold && CS.hangs;
+        if (CS.ok) SwapMethodPtr(enter, (void*)hk_CatchSlap, (void**)&orig_CatchSlap);
+    }
+    LOG("slapping the bolt catch of your friend's gun, by the game's own rule: %s (120)", !CS.ok ? "missing" : PieceOn("CATCHSLAP_OFF") ? "on" : "switched off");
+}
 
 // ==== the trapdoor of the friend's rifle, by your hand ====
 enum { kDoorWhat = 12 };

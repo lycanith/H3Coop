@@ -698,6 +698,63 @@ static bool RackCfg(Il2CppObject* h, Il2CppObject* b, int point, SlideCfg& c) {
     return SlideCfgOk(c);
 }
 
+// That's a thing of the game's own: BoltHandleGrabPoint.UpdatePressCheck
+static struct {
+    bool tried = false, ok = false;
+    size_t can = 0, mm = 0, reach = 0, press = 0, hasMid = 0, midAt = 0, midId = 0, touchId = 0, pressId = 0;  // BoltHandleGrabPoint
+    const MethodInfo* mBlend = nullptr;                                                                        // GrabPoint.SetPoseBlending
+} PC2;
+struct PressCheck { bool shown = false; float reach = 0, press = 0, back = 0; double at = 0; };  // back: how far the finger has the slide, 0 to 1 of its way
+static PressCheck g_pressCheck[2];
+static bool PressCheckOn() {
+    if (!PC2.tried) {
+        PC2.tried = true;
+        Il2CppClass *P = FindClass("Footlong.FirearmModules", "CyclicBoltHandle/BoltHandleGrabPoint"), *G = FindClass("Footlong", "GrabPoint");
+        if (P && G) {
+            PC2.can = FieldOff(P, "canPressCheck"), PC2.mm = FieldOff(P, "pressCheckBoltPos"), PC2.reach = FieldOff(P, "pressCheckReachTime"), PC2.press = FieldOff(P, "pressCheckPressTime"), PC2.hasMid = FieldOff(P, "pressCheckHasReachPose");
+            PC2.midAt = FieldOff(P, "pressCheckReachPosePosition"), PC2.midId = FieldOff(P, "pressCheckReachPoseName"), PC2.touchId = FieldOff(P, "pressCheckTouchPoseName"), PC2.pressId = FieldOff(P, "pressCheckPressPoseName"), PC2.mBlend = FindMethod(G, "SetPoseBlending", 2);
+            PC2.ok = PC2.can && PC2.mm && PC2.reach && PC2.press && PC2.hasMid && PC2.midAt && PC2.midId && PC2.touchId && PC2.pressId && PC2.mBlend;
+        }
+        LOG("looking into the chamber of a friend's pistol (B or Y behind the slide): %s (120)", PC2.ok ? "seen by both" : "not found, only they see it");
+    }
+    return PC2.ok && PieceOn("PRESSCHECK_OFF");
+}
+static float Toward(float v, float to, float time, float dt) { return time <= 0 ? to : v < to ? fminf(to, v + dt / time) : fmaxf(to, v - dt / time); }
+static float Unit01(float v) { return v > 0 ? v < 1 ? v : 1 : 0; }  // nothing sane: 0
+static void PressPose(Il2CppObject* gp, Il2CppObject* id, float v) {
+    void* a[2] = {id, &v};
+    if (id && UAlive(gp)) SafeInvoke(PC2.mBlend, gp, a, "your finger behind a slide");
+}
+static float PressCheckStep(Il2CppObject* h, Il2CppObject* b, int point, int hand, float at, double now, bool over) {  // at: where the slide is drawn
+    PressCheck& c = g_pressCheck[hand];
+    void* arr = RefAt(h, RK.hPoints);
+    Il2CppObject *p = PressCheckOn() && arr && point < (int)il2cpp_array_length(arr) ? (Il2CppObject*)ArrayAt(arr, point) : nullptr, *gp = p && BoolAt(p, PC2.can) ? RefAt(p, RK.gpGrab) : nullptr;
+    if (!UAlive(gp)) return c = PressCheck(), 0.f;
+    const float len = FloatAt(b, RK.bLen), full = FloatAt(p, PC2.mm) * 0.001f;
+    const bool down = !over && HandButton(hand, 1, now);
+    if (over) c.reach = c.press = 0;
+    else {
+        const float dt = c.at ? (float)fmin(fmax(now - c.at, 0.0), 0.05) : 0.f;
+        c.at = now;
+        c.reach = Toward(c.reach, down || c.press > 0 ? 1.f : 0.f, FloatAt(p, PC2.reach), dt);
+        c.press = Toward(c.press, down && c.reach >= 1 ? 1.f : 0.f, FloatAt(p, PC2.press), dt);
+    }
+    const float even = c.press * c.press * (3 - 2 * c.press);
+    c.back = len > 0.001f && SaneF(full) ? Unit01(full / len) * even : 0;
+    if (c.reach > 0 || c.shown) {
+        const float mid = FloatAt(p, PC2.midAt), gone = full > 0 ? Unit01(fmaxf(at, c.back) * len / full) : 0;
+        PressPose(gp, RefAt(p, PC2.pressId), gone * even);
+        if (BoolAt(p, PC2.hasMid)) {
+            PressPose(gp, RefAt(p, PC2.midId), mid > 0 ? Unit01(c.reach / mid) : 0);
+            PressPose(gp, RefAt(p, PC2.touchId), mid < 1 ? Unit01((c.reach - mid) / (1 - mid)) : 0);
+        } else PressPose(gp, RefAt(p, PC2.touchId), c.reach);
+        static int logs = 0;
+        if (!c.shown && LogMore(logs, 20)) NLOG("your finger behind the slide of a friend's gun: it goes %.0f mm back here too (120)", full * 1000);
+        c.shown = c.reach > 0;
+    }
+    return c.back;
+}
+
 static bool SlideReach(NetItem& gun, Vec3 hand, PartSpot& s) {
     if (!RK.ok) return false;
     if (RackOne()) {  // your other hand has it, or theirs
@@ -762,6 +819,7 @@ static void SlideHeld(NetItem& gun, PartHold& p, int hand, double now) {
         pull = r.cfg.pullsOnly && pull < r.mv.pos ? pull : r.mv.pos;  // a charging handle comes back with the hand, the bolt by itself
     }
     r.pull = !SaneF(pull) || pull < 0 ? 0 : pull > end ? end : pull;
+    r.pull = fmaxf(r.pull, fminf(PressCheckStep(h, b, (int)(p.which >> 4), hand, r.pull, now, false), end));  // looking into the chamber
     r.most = fmaxf(r.most, r.pull), r.theirMost = fmaxf(r.theirMost, theirs);
     bool reached = !r.back && r.pull > 0.95f * end;
     if (reached) {
@@ -833,10 +891,12 @@ static void SlideLeft(MyRack& r, int hand, double now) {  // a frame
     ShowRack(h, b, fminf(fmaxf(shown, 0.f), 1.f), true);
     if (r.fades < 0) RackRounds(hand, *n, h, b, fminf(r.pull, 1.f), false, now);
 }
-static void SlideLetGo(NetItem* gun, PartHold&, int hand, int, double now) {
+static void SlideLetGo(NetItem* gun, PartHold& p, int hand, int, double now) {
     MyRack& r = g_myRack[hand];
     Il2CppObject *h = r.handle ? il2cpp_gchandle_get_target(r.handle) : nullptr, *b = UAlive(h) ? BoltOfHandle(h) : nullptr;
     const bool leads = SlideLeftOn() && gun && !gun->mine && b && r.known && r.partAt > 0 && !r.stuck && r.most > 0.1f && !OwnerRacking(*gun);
+    if (b) PressCheckStep(h, b, (int)(p.which >> 4), hand, 0, now, true);  // your finger is off it
+    g_pressCheck[hand] = PressCheck();
     if (gun && !gun->mine && b) ShowRack(h, b, leads ? r.pull : TheirPull(*gun, r, h, b, now), true);  // this picture too
     if (r.seq) r.ends = 3;
     if (r.feel && r.times) NLOG("the slide pulled back at your hand: the hand was %.0f mm ahead of it at most; it weighs %.0f g (120)", r.ahead * 1000, r.cfg.kg * 1000);

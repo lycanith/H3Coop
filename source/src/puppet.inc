@@ -969,6 +969,7 @@ struct MyPup {
     bool known = false;
     std::vector<NetItem::RoundList> rounds;
     double giftTill = 0;
+    int waitNo = -1;      // the hold that waited for it: said once
 };
 static MyPup g_myPup[2];
 static PerFriend<uint32_t> g_peerPuppetsOf;
@@ -1051,9 +1052,14 @@ static void PuppetEnd(int h, double now) {
     if (m.moved || m.pulls) ShareLeave(h);  // its piece may know nothing of that pull
     m.pulls = false;
 }
+// A hand on the AK's lever was a real one in the owner's game
+static bool StateOn();    // partstate.inc
+static bool LeverHand();
+static bool SafetyTold(int kind) { return kind == PH_TURN + 2 && StateOn() && LeverHand() && PieceOn("SAFETYTELL_OFF"); }
 static bool PuppetBegin(int h, NetItem& gun, int kind, const PartSpot& s, double now) {  // BeginHold
     MyPup& m = g_myPup[h];
     if (m.want) PuppetEnd(h, now);
+    if (SafetyTold(kind)) return false;
     if (!PuppetsThere() || kind == PH_CLIP || (kind > PH_TURN + 3 && kind != PH_ROLL) || !UAlive(s.gp) || m.tries >= 3 || PuppetRefuses(s.gp)) return false;
     const int tries = m.tries;
     const uint8_t no = (uint8_t)(m.no + 1);
@@ -1091,9 +1097,37 @@ static void PuppetSend(int h, double now) {
     if (g_mySession) NetSend(&m.last, sizeof(m.last));
 }
 static void PartLookHeld(NetItem& gun, PartHold& p, int h, double now);  // partlook.inc
+// The same as with those
+static bool OffAwaits(const PartHold& p, int h, bool gone) {
+    static struct { uint32_t no = 0; double at = 0; } since[2];
+    MyPup& m = g_myPup[h];
+    auto& s = since[h];
+    if (!gone || !p.puppet || !m.want || !m.on || (g_partnerParts[p.entry].kind != PH_ATTACH && p.entry != kTurnPart) || !PieceOn("ATTACHGIVE_OFF")) return false;
+    const double now = NowSec();
+    if (s.no != m.no) {
+        s.no = m.no, s.at = now;
+        NLOG("what your hand took off their gun is gone from its copy: your hand waits for it (120)");
+    }
+    return now - s.at < 0.8;
+}
 static void PuppetHeld(NetItem& gun, PartHold& p, int h, double now) {  // every frame of such a hold
     MyPup& m = g_myPup[h];
     Il2CppObject *gp = p.gp ? il2cpp_gchandle_get_target(p.gp) : nullptr, *in = MG.input ? il2cpp_gchandle_get_target(MG.input) : nullptr;
+    // The magazine is out in your hand, its copy is made anew
+    if (!UAlive(gp) && m.want && (MagAwaits(p, h) || MagComing(p)) && PieceOn("MAGGIVE_OFF")) {
+        static int logs = 0;
+        if (m.waitNo != m.no && LogMore(logs, 30)) NLOG("the magazine from %s is out in your hand and its copy is made anew: your hand waits for it (121)", NN(gun));
+        m.waitNo = m.no;
+        const Pose w = PartnerHandPose(h), g = PoseRel(HeldSeat(gun), w);  // their game's hand goes on with yours meanwhile
+        PupPacket& k = m.last;
+        k.clock = (uint32_t)(int64_t)(g_time.frames * 1e4), k.flags &= (uint8_t)~PF1_MAIN;
+        k.world[0] = w.px, k.world[1] = w.py, k.world[2] = w.pz, k.onGun[0] = g.px, k.onGun[1] = g.py, k.onGun[2] = g.pz;
+        k.worldQ[0] = Q16(w.qx), k.worldQ[1] = Q16(w.qy), k.worldQ[2] = Q16(w.qz), k.worldQ[3] = Q16(w.qw);
+        k.onGunQ[0] = Q16(g.qx), k.onGunQ[1] = Q16(g.qy), k.onGunQ[2] = Q16(g.qz), k.onGunQ[3] = Q16(g.qw);
+        if (m.on && now - m.sentAt > 0.0085) PuppetSend(h, now);
+        return;
+    }
+    if (!UAlive(gp) && m.want && OffAwaits(p, h, true)) return;  // their game's hand has it, and gives it to yours in a moment
     if (!UAlive(gp) || !m.want) return PartnerLetGo(h);
     if (!m.on && now - m.since > 0.7) {  // they said they can
         NLOG("no answer from their game about your hand on %s: the old way (120)", NN(gun));
@@ -1275,6 +1309,9 @@ static void PupGifts(int h, double now) {  // what came off in your hand there: 
 
 // Your palm and the copy let each other through while your hand is on it
 static uint32_t PupPassGun(int h) {
+    if (const uint32_t g = PartnerHolding(h) ? 0 : ClipPalmGun(h)) return g;  // your palm on a clip in it
+    // 0.64 The hand that has just put a magazine in opened beside the gun and pushed it 44 mm out of their hand
+    if (!PartnerHolding(h) && g_magNatWas[h].gun && NowSec() - g_magNatWas[h].at < 1.0 && PieceOn("MAGNEAR_OFF")) return g_magNatWas[h].gun;
     return PuppetOn() && !PartnerHolding(h) && PartnerHolding(1 - h) && PieceOn("FREEPALM_OFF") ? g_partHold[1 - h].gun : 0;
 }
 static uint32_t PuppetGunOf(int h) { return g_pup[h].on ? g_pup[h].gun : 0; }

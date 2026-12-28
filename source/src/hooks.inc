@@ -40,6 +40,12 @@ static void InstallInlineHooks() {
         {"Footlong", "Player", "Damage", 5, 0, "Footlong.Damage.DamageSummary", 800, (void*)hk_PlayerDamage, (void**)&orig_PlayerDamage},
         // which bullets hit whom: yours on your friend (pvp.inc)
         {"Footlong.Ballistics", "ProjectileCbHitSend", "Distribute", 1, 0, nullptr, 2500, (void*)hk_Distribute, (void**)&orig_Distribute},
+        // a blade against a friend's armour (pvparmor.inc)
+        {"Footlong", "MeleeBlade", "TryStartCut", 5, 1, "UnityEngine.Vector3", 800, (void*)hk_TryCut, (void**)&orig_TryCut},
+        // palming a magazine out of the gun your friend holds (magpalm.inc, 121)
+        {"Footlong", "MagazinePalming", "IsFirearmHeld", 1, 0, "Footlong.FirearmBase", 700, (void*)hk_GunHeld, (void**)&orig_GunHeld},
+        // the beam at a magazine in a gun that lies there (partgrip.inc, 120)
+        {"Footlong", "InteractionHand", "DistanceGrab", 3, 0, "Footlong.Throwable", 1500, (void*)hk_DistanceGrab, (void**)&orig_DistanceGrab},
         // Sosig wounds (wounds.inc)
         {"Footlong", "SosigDamageRenderer", "AddDamage", 5, 0, "UnityEngine.Vector3", 450, (void*)hk_AddDamage,
          (void**)&orig_AddDamage},

@@ -4,7 +4,7 @@ static struct {
     bool tried = false;
     const MethodInfo *mIgnore = nullptr, *mTrigger = nullptr;  // Physics.IgnoreCollision(a, b, ignore), Collider.get_isTrigger
 } MM;
-struct MagMeet { uint32_t id = 0; GcHandle mag = 0, with = 0; double at = -1e9, wanted = 0; bool seated = false; std::vector<GcHandle> a, b; };  // a, b: the colliders that were let through each other
+struct MagMeet { uint32_t id = 0; GcHandle mag = 0, with = 0; double at = -1e9, wanted = 0, hot = -1e9; bool seated = false; std::vector<GcHandle> a, b; };  // a, b: the colliders that were let through each other
 static std::vector<MagMeet> g_magMeet;
 static void ResolveMagMeet() {  // from ResolveNudge
     MM.tried = true;
@@ -33,7 +33,7 @@ static int MagMeetSet(MagMeet& m, Il2CppObject* mag, Il2CppObject* with, bool pa
             if (!in && l.size() < 80) l.push_back(il2cpp_gchandle_new(o, false));
         }
     };
-    if (pass) note(m.a, SolidsOf(mag, 6)), note(m.b, SolidsOf(with, 40));
+    if (pass) note(m.a, SolidsOf(mag, 12)), note(m.b, SolidsOf(with, 40));
     int n = 0;
     for (GcHandle x : m.a)
         for (GcHandle y : m.b) {
@@ -45,6 +45,8 @@ static int MagMeetSet(MagMeet& m, Il2CppObject* mag, Il2CppObject* with, bool pa
         }
     return n;
 }
+// When their game had said yes, the mod took your magazine out of the well of the copy that way, to go on as theirs
+static bool MagSolidOn() { return PieceOn("MAGSOLID_OFF"); }
 static void MagMeetWant(NetItem& n, Il2CppObject* with, bool seated, double now) {
     if (!UAlive(with) || KeyVrb(with) == KeyVrb(n.key)) return;
     MagMeet* m = nullptr;
@@ -56,11 +58,20 @@ static void MagMeetWant(NetItem& n, Il2CppObject* with, bool seated, double now)
         m->id = n.id, m->mag = il2cpp_gchandle_new(n.key, false), m->with = il2cpp_gchandle_new(with, false);
     }
     m->wanted = now, m->seated = seated;
-    if (now - m->at < 1.0) return;  // said again: Unity forgets a pair when one of them was switched off
+    if (now - m->at < 1.0 && now >= m->hot) return;  // said again: Unity forgets a pair when one of them was switched off
     m->at = now;
     const int pairs = MagMeetSet(*m, n.key, with, true);
     static int logs = 0;
-    if (fresh && LogMore(logs, 40)) NLOG("your friend's %s is solid here, only not to %s: %d pairs (5)", NN(n), seated ? "the gun it's in" : "what you hold", pairs);
+    if (fresh && LogMore(logs, 40)) NLOG("%s %s is solid here, only not to %s: %d pairs (5)", n.mine ? "your" : "your friend's", NN(n), n.mine ? "their gun" : seated ? "the gun it's in" : "what you hold", pairs);
+}
+static void MagMeetAgain(uint32_t id, uint32_t gun) {  // just taken out of that gun's well by the game's own code: the two are let through each other all the same
+    NetItem *n = MagMeetOn() && MagSolidOn() ? NetById(id) : nullptr, *g = n ? NetById(gun) : nullptr;
+    if (!g || !UAlive(n->key) || !UAlive(g->key) || KeyVrb(n->key) == KeyVrb(g->key)) return;
+    const double now = NowSec();
+    MagMeetWant(*n, KeyVrb(g->key), true, now);
+    for (auto& m : g_magMeet) if (m.id == id && il2cpp_gchandle_get_target(m.with) == KeyVrb(g->key)) m.hot = now + 0.15, m.at = -1e9;
+    static int logs = 0;
+    if (LogMore(logs, 20)) NLOG("%s is out of the well of %s by the game's own code: they stay let through each other (121)", NN(*n), NN(*g));
 }
 // NudgeKids: this one would have gone through everything
 static bool MagMeets(NetItem& n, double now) {
@@ -79,9 +90,29 @@ static bool MagMeets(NetItem& n, double now) {
     }
     return true;
 }
+// The game finds a rail by triggers alone, so it needn't touch: the two go through each other for as long as they're near
+static Il2CppObject* AttachmentOf(Il2CppObject* body);  // partattach.inc
+static void AttachMeets(double now) {
+    static const bool off = TEST_SWITCH("ATTACHMEET_OFF");
+    if (!MagMeetOn() || off) return;
+    auto held = [](const NetItem& n) { return !n.lookalike && UAlive(n.key) && (n.mine ? n.heldLocal : (n.kind == NK_LEFT || n.kind == NK_RIGHT) && HeldIsFree(n)); };
+    for (auto& a : g_net) {
+        if (!held(a) || KeyVrb(a.key) != a.key) continue;
+        const Vec3 at = GetPos(KeyTransform(a.key));
+        for (auto& g : g_net) {
+            if (g.mine == a.mine || !held(g) || Dist2(GetPos(KeyTransform(g.key)), at) > 0.8f * 0.8f) continue;
+            if (!UAlive(AttachmentOf(a.key)) || UAlive(AttachmentOf(g.key))) break;
+            MagMeetWant(a, KeyVrb(g.key), false, now);
+        }
+    }
+}
 static void MagMeetFrame(double now) {  // the ones that are over
     for (size_t i = g_magMeet.size(); i-- > 0;) {
         MagMeet& m = g_magMeet[i];
+        if (now < m.hot) {
+            Il2CppObject *a = il2cpp_gchandle_get_target(m.mag), *b = il2cpp_gchandle_get_target(m.with);
+            if (UAlive(a) && UAlive(b) && KeyVrb(a) != KeyVrb(b)) { MagMeetSet(m, a, b, true); continue; }
+        }
         if (m.wanted == now) continue;
         Il2CppObject *a = il2cpp_gchandle_get_target(m.mag), *b = il2cpp_gchandle_get_target(m.with);
         if (UAlive(a) && UAlive(b)) {

@@ -16,7 +16,10 @@ struct LoadApi {
     size_t offClipSlide = 0;                          // StripperClip._insertAnimator
 } LD;
 // (68/99) The other way round: a hand takes a round out of the copy of the friend's gun
-enum { LOAD_ASK = 0, LOAD_YES = 1, LOAD_NO = 2, LOAD_TAKE = 3 };
+enum { LOAD_ASK = 0, LOAD_YES = 1, LOAD_NO = 2, LOAD_TAKE = 3, LOAD_PUT = 4 };  // PUT, 0.59: a round of your speedloader is in chamber k, speedload.inc
+static bool SpeedAnswer(uint32_t no, bool yes);
+static bool SpeedPutDo(NetItem& n, uint32_t k, uint32_t def, bool fired);
+static void SpeedFrame(double now);
 struct LoadAsk { uint32_t no; GcHandle round; double at; bool take = false; uint32_t gun = 0, chamber = 0; };
 enum { LW_IN = 0, LW_GONE, LW_TRIGGER, LW_KIND, LW_BLOCKED, LW_REFUSED, LW_GUN, LW_COUNT };
 static const char* LoadWhy(uint8_t w) {
@@ -35,8 +38,10 @@ static const char* RoundName(uint32_t def, char* buf, size_t cap) {
 static std::vector<LoadAsk> g_loadAsks;  // mine, not answered yet
 
 // 66/67: rounds put in one after another
-struct LoadWait { uint32_t id, no, name, def; uint8_t idx; Pose rel; double at; uint32_t round = 0; };  // round: which shared item, or 0
+struct LoadWait { uint32_t id, no, name, def; uint8_t idx; Pose rel; double at; uint32_t round = 0; int who = 0; };  // round: which shared item, or 0
 static std::vector<LoadWait> g_loadWaits;
+// With three players the question went to everybody
+static int LoadTo(int who) { static const bool off = TEST_SWITCH("LOADTO_OFF"); return off ? 0 : who; }
 static constexpr double kLoadWait = 2.0;  // a slide is about half a second
 static bool RoundWait() {
     static const bool on = !TEST_SWITCH("ROUNDWAIT_OFF");
@@ -145,7 +150,7 @@ static bool RoundTakenOut(NetItem& n, uint32_t k, double now, bool force) {
         w.u8((uint8_t)k);
         w.u32(want.defHash);
         w.u8(want.fired);
-        MsgSend(w.s);
+        { To to(LoadTo(n.who)); MsgSend(w.s); }
         n.chambers[k].has = false;  // also what the gun has should you take it this moment
         t = NetItem::Take{};
         t.until = now + 5.0;
@@ -199,7 +204,7 @@ static bool AskToLoad(NetItem& to, Il2CppObject* trigger, Il2CppObject* round) {
     w.pose(LoadFix() ? at : kNoPose);
     NetItem* shared = NetByKey(GetComponent(CallObj0(H.mCompGameObject, round), NA.vrbType));  // 68: which one, so that it's gone from your hand there at once
     w.u32(shared && shared->mine ? shared->id : 0);
-    MsgSend(w.s);
+    { To owner(LoadTo(to.who)); MsgSend(w.s); }
     LoadHandAsk(to, trigger, round, def, no);
     return true;
 }
@@ -385,6 +390,7 @@ static void AnswerLoad(NetItem* n, const LoadWait& a, double waited) {
     w.u8(in ? LOAD_YES : LOAD_NO);
     w.u32(a.no);
     w.u8(why);
+    To to(LoadTo(a.who));
     MsgSend(w.s);
 }
 static void LoadWaitsFrame(double now) {
@@ -416,7 +422,7 @@ static void OnLoadMsg(Rd& r, NetItem* n, uint32_t id) {
         Pose rel = r.pose();
         uint32_t round = r.u32();
         if (r.bad) return;
-        LoadWait a{id, no, name, def, idx, rel, NowSec(), round};
+        LoadWait a{id, no, name, def, idx, rel, NowSec(), round, g_who};
         bool wait = false;
         if (RoundWait() && LD.ok && n && n->mine && UAlive(n->key) && g_loadWaits.size() < 32) {
             for (auto& b : g_loadWaits) wait |= b.id == id;
@@ -424,6 +430,19 @@ static void OnLoadMsg(Rd& r, NetItem* n, uint32_t id) {
         }
         if (wait) g_loadWaits.push_back(a);
         else AnswerLoad(n, a, 0);
+        return;
+    }
+    if (what == LOAD_PUT) {
+        const uint32_t k = r.u8(), def = r.u32();
+        const bool fired = r.u8();
+        if (r.bad || k >= (uint32_t)kMaxChambers) return;
+        const bool in = n && n->mine && UAlive(n->key) && SpeedPutDo(*n, k, def, fired);
+        if (n) NLOG("your friend's speedloader, chamber %u of your %s: %s (120)", k, NN(*n), in ? "it's in" : "it doesn't go in");
+        if (in) n->fed = NowSec(), n->lastChamberRead = n->lastChamberSent = -1e9, n->dirty |= !n->heldLocal;
+        Wr w;
+        w.u8(NM_LOAD), w.u32(id), w.u32(0), w.u32(g_netLevel), w.u8(in ? LOAD_YES : LOAD_NO), w.u32(no), w.u8(in ? LW_IN : LW_GUN);
+        To to(LoadTo(g_who));
+        MsgSend(w.s);
         return;
     }
     if (what == LOAD_TAKE) {
@@ -442,11 +461,12 @@ static void OnLoadMsg(Rd& r, NetItem* n, uint32_t id) {
         w.u8(out ? LOAD_YES : LOAD_NO);
         w.u32(no);
         w.u8(LW_IN);  // every answer says why: read below
+        To to(LoadTo(g_who));
         MsgSend(w.s);
         return;
     }
     const uint8_t why = r.u8();
-    if (r.bad) return;
+    if (r.bad || SpeedAnswer(no, what == LOAD_YES)) return;
     for (size_t i = 0; i < g_loadAsks.size(); i++) {
         if (g_loadAsks[i].no != no) continue;
         Il2CppObject* round = il2cpp_gchandle_get_target(g_loadAsks[i].round);
@@ -479,6 +499,7 @@ static void OnLoadMsg(Rd& r, NetItem* n, uint32_t id) {
 static void LoadingFrame(double now) {  // no answer: the friend is gone
     LoadWaitsFrame(now);
     LoadHandFrame(now);
+    SpeedFrame(now);
     for (size_t i = 0; i < g_freshRounds.size();) {
         if (now - g_freshRounds[i].at < 1.0 && UAlive(il2cpp_gchandle_get_target(g_freshRounds[i].h))) { i++; continue; }
         il2cpp_gchandle_free(g_freshRounds[i].h);

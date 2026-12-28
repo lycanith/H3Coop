@@ -28,11 +28,13 @@ static struct {
     StateKind k[SK_MAX];
     size_t gHammers = 0, hMany = 0, hFrom = 0;       // BreachLoadingFirearm.hammers, HammerCollection._multiHammers, Hammer._droppedFromPosNrm
     size_t gDoor = 0, gRolling = 0, gLinear = 0;
+    const MethodInfo *mBarrelIs = nullptr, *mBarrelOff = nullptr;  // DerringerLinearBarrel: are the barrels a body of their own
     Il2CppObject* selfType = nullptr;                // SelfLoadingFirearm (it has the selectors)
     struct { Il2CppObject* type = nullptr; size_t gun = 0, index = 0; } drives[2];  // scripts that work a selector by themselves (SelectorDriven)
     const MethodInfo *mDirect = nullptr, *mTarget = nullptr, *mClick = nullptr;                         // FCGSelector
     const MethodInfo *mAngle = nullptr, *mPos = nullptr, *mNotch = nullptr;                             // FCGLeverSelectorInteraction
-    size_t lRef = 0, lAxis = 0, lRange = 0, lEnd = 0, lTr = 0;
+    size_t lRef = 0, lAxis = 0, lRange = 0, lEnd = 0, lTr = 0, lScale = 0, lTip = 0;  // lTip: which point of the hand, left; right is the next one
+    const MethodInfo* mTip = nullptr;  // InteractionHand.ControllerRefTransform
     bool lever = false;
     size_t dAxis = 0, dRange = 0, dEject = 0, dLatch = 0;                                               // Trapdoor
     size_t rCocked = 0;                              // Revolver.singleActionHammerPosition
@@ -69,7 +71,9 @@ static void StateResolve() {
         if (Il2CppClass* D = FindClass("Footlong", "SPASActionLock")) drive(0, D, field(D, "_firearm"), field(D, "_selectorIndex"));
         if (Il2CppClass* D = FindClass("Footlong", "FCGGripSafety")) drive(1, D, field(D, "firearm"), field(D, "selectorIndex"));
         if (Il2CppClass* L = FindClass("Footlong", "FCGLeverSelectorInteraction")) {
-            PST.lRef = field(L, "_referenceSpaceTransform"), PST.lAxis = field(L, "_selectorAxis"), PST.lRange = field(L, "_selectorPositionRange"), PST.lEnd = field(L, "_selectorPoint"), PST.lTr = field(L, "_selectorTransform");
+            PST.lRef = field(L, "_referenceSpaceTransform"), PST.lAxis = field(L, "_selectorAxis"), PST.lRange = field(L, "_selectorPositionRange"), PST.lEnd = field(L, "_selectorPoint"), PST.lTr = field(L, "_selectorTransform"), PST.lScale = field(L, "_movementScale"), PST.lTip = field(L, "_referencePointLeft");
+            if (Il2CppClass* H = FindClass("Footlong", "InteractionHand")) PST.mTip = FindMethod(H, "ControllerRefTransform", 1);
+            LOG("a safety lever for the hand (AK): how far it goes with your hand %s, which point of the hand %s (120)", PST.lScale ? "by the game's own number" : "MISSING", PST.lTip && PST.mTip ? "by the game's own" : "MISSING");
             PST.mAngle = FindMethod(L, "PositionFromIndex", 1), PST.mPos = FindMethod(L, "PosNrmFromAngle", 1), PST.mNotch = FindMethod(L, "ProcessPosNrm", 1);
             PST.lever = SF.lever && k.ok && PST.lRef && PST.lAxis && PST.lRange && PST.lEnd && PST.lTr && PST.mAngle && PST.mPos && PST.mNotch && PST.mDirect && PST.mTarget;
         }
@@ -98,6 +102,7 @@ static void StateResolve() {
         StateKind& k = PST.k[SK_LINEAR];
         k.name = "sliding barrels", k.off[0] = field(L, "<ReleaseLeverPosition>k__BackingField"), k.open = field(L, "<Locked>k__BackingField"), k.shut = true, k.full = FindMethod(L, "IsFullyOpen", 0);
         PST.gLinear = field(G, "derringerLinearBarrel");
+        PST.mBarrelIs = FindMethod(L, "get_BarrelPhysicsEnabled", 0), PST.mBarrelOff = FindMethod(L, "BarrelDisablePhysics", 0);
         k.ok = PieceOn("LINEAROPEN_OFF") && PST.gLinear && k.off[0] && k.open && k.full;
     }
     if (Il2CppClass* H1 = mod("Hammer")) {
@@ -363,6 +368,7 @@ static void StateTell(NetItem& n, StateItem& s, double now) {  // owner
     memcpy(buf, &h, sizeof(h)), memcpy(buf + sizeof(h), &r, sizeof(r)), memcpy(buf + sizeof(h) + sizeof(r), e, sizeof(RPart) * (size_t)c);
     StateSend(buf, sizeof(h) + sizeof(r) + sizeof(RPart) * (size_t)c);
 }
+static bool StateKeep() { return PieceOn("STATEKEEP_OFF"); }
 static void StateHear(NetItem& n, const RState& r, const RPart* e) {
     if (n.mine || !StateOn()) return;
     StateItem& s = g_state[n.id];
@@ -380,6 +386,9 @@ static void StateHear(NetItem& n, const RState& r, const RPart* e) {
             if (p.n == StatePart::kKept) memmove(p.at, p.at + 1, sizeof(StateAt) * (size_t)--p.n);
             p.at[p.n++] = x;
         };
+        //  0.65: from where it stands on the copy NOW
+        if (Il2CppObject* o = !p.n && e[i].kind == SK_SELECTOR && StateKeep() ? StateObj(p) : nullptr; o && std::isfinite(FloatAt(o, PST.k[SK_SELECTOR].off[0]))) p.base = FloatAt(o, PST.k[SK_SELECTOR].off[0]);
+        if (!p.n && e[i].kind == SK_SELECTOR && std::isfinite(p.base)) put({t - 0.034, {p.base, p.base, 0}, 0});
         // nothing is said while nothing moves: it stood where it was until just before
         if (p.n && t - p.at[p.n - 1].t > 0.12) { StateAt b = p.at[p.n - 1]; b.t = t - 0.034; put(b); }
         put(a);
@@ -560,6 +569,7 @@ static void StateTaken(NetItem& n, StateItem& s) {  // it's yours now, as theirs
             if (a.flags || fabsf(a.v[0]) > 0.01f) snprintf(b, sizeof(b), "%s%s %.2f", l.empty() ? "" : ", ", k.name, a.v[0]), l += b;
         }
         p.n = 0, p.said = StateAt(), p.shownAt = -1e9, p.led = false;
+        if (p.kind == SK_SELECTOR && StateKeep()) p.said.v[0] = -999;  // nothing told yet by you: a gun that stands on 0 and is made on 1 was never told
     }
     s.changedAt = s.sentAt = -1e9;
     static int logs = 0;
@@ -568,6 +578,23 @@ static void StateTaken(NetItem& n, StateItem& s) {  // it's yours now, as theirs
 static bool StateOpen(Il2CppObject* gun, bool* full) {
     for (auto& g : g_stateOpen) if (il2cpp_gchandle_get_target(g.first) == gun) return *full = g.second, true;
     return false;
+}
+// The Sharps Pepperbox (120, "glitched around a bunch")
+static bool LinearHeld(Il2CppObject* gun, bool* full) {
+    if (!PST.gLinear || !PST.mBarrelIs || !PST.mBarrelOff || !AC.offType || *(int*)((char*)gun + AC.offType) != BT_LINEAR || !PieceOn("LINEARBODY_OFF")) return false;
+    Il2CppObject* l = RefAt(gun, PST.gLinear);
+    NetItem* n = l ? NetItemAt(CallObj0(H.mCompTransform, gun)) : nullptr;
+    if (!n || n->mine) return false;
+    if (BoxedTrue(SafeInvoke(PST.mBarrelIs, l, nullptr, "looking at a gun's barrels"))) {
+        SafeCall(PST.mBarrelOff, l, nullptr, "joining a copy's barrels to it");
+        HeldSwap(*n);
+        static int logs = 0;
+        if (LogMore(logs, 20)) NLOG("your friend's %s: its barrels were a body of their own here, joined to it again (120)", NN(*n));
+    }
+    const StateKind& k = PST.k[SK_LINEAR];
+    if (*(bool*)((char*)l + k.open)) return false;  // locked
+    *full = BoxedBool(SafeInvoke(k.full, l, nullptr, "is your friend's gun open"));
+    return true;
 }
 static bool StateOpens(Il2CppObject* gun) {
     if (!StateOn() || !AC.offType || !UAlive(gun)) return false;
@@ -649,7 +676,7 @@ static void HandOut(int hand, double now) {
 }
 static void HandSendFrame(double now) {
     for (auto& m : g_myHand) {
-        if (!m.gun || m.say.empty() || now - m.sentAt < 1.0 / 31) continue;
+        if (!m.gun || m.say.empty() || now - m.sentAt < (m.h.kind == SK_SELECTOR ? 1.0 / 62 : 1.0 / 31)) continue;  // a flick of a safety is over in a tenth of a second
         m.sentAt = now;
         m.h.count = (uint8_t)m.say.size();
         char buf[sizeof(RHead) + sizeof(RHand) + 4 * sizeof(RSay)];
@@ -905,6 +932,16 @@ static float AngleSigned(Vec3 a, Vec3 b, Vec3 axis) {  // Vector3.SignedAngle, d
 }
 // from where their gun belongs, not from the copy as something shoves it: a lever never moves by what the copy does
 static Pose LeverRef(NetItem& n, Il2CppObject* ref) { return PoseMul(HeldSeat(n), PoseRel(GoPose(KeyGo(n.key)), ReadPose(ref))); }
+// 0.65 FCGLeverSelectorInteraction.Awake takes _selectorPoint TIMES _movementScale as the point the hand moves
+static bool LeverScaled() { return PieceOn("LEVERSCALE_OFF"); }
+static Vec3 LeverTip(int hand, Il2CppObject* l, Vec3 to) {
+    Il2CppObject* ih = LeverScaled() && PST.lTip && PST.mTip && g_netPlayer ? HandOf(g_netPlayer, hand) : nullptr;
+    if (!UAlive(ih)) return to;
+    int which = *(int*)((char*)l + PST.lTip + (hand ? 4 : 0));
+    void* a[1] = {&which};
+    Il2CppObject* t = SafeInvoke(PST.mTip, ih, a, "the tip of your hand");
+    return UAlive(t) ? GetPos(t) : to;
+}
 static bool LeverGrab(int hand, NetItem& n, PartHold& p, Vec3 to) {  // the first frame
     MyLever& m = g_myLever[hand];
     FreeHandle(m.script);
@@ -925,7 +962,11 @@ static bool LeverGrab(int hand, NetItem& n, PartHold& p, Vec3 to) {  // the firs
     void* places = RefAt(sel, SF.places);
     if (!got) return false;
     m.angle = BoxedFloat(got), m.lo = fminf(range[0], range[1]), m.hi = fmaxf(range[0], range[1]), m.top = places ? (float)(il2cpp_array_length(places) - 1) : 1;
-    m.axis = *(Vec3*)((char*)l + PST.lAxis), m.end = InPose(r, OutOfPose(w, *(Vec3*)((char*)l + PST.lEnd))), m.spot = InPose(LeverRef(n, ref), to);
+    m.axis = *(Vec3*)((char*)l + PST.lAxis), m.spot = InPose(LeverRef(n, ref), LeverTip(hand, l, to));
+    Vec3 end = *(Vec3*)((char*)l + PST.lEnd);
+    const float scale = LeverScaled() && PST.lScale ? FloatAt(l, PST.lScale) : 1;
+    if (SaneF(scale) && scale > 0.01f) end = {end.x * scale, end.y * scale, end.z * scale};
+    m.end = InPose(r, OutOfPose(w, end));
     if (!SaneF(m.angle) || !(m.hi > m.lo) || VDot(m.axis, m.axis) < 0.01f) return false;
     m.script = il2cpp_gchandle_new(l, false), m.ok = true, m.clicked = roundf(v);
     return true;
@@ -935,7 +976,7 @@ static bool LeverLead(int hand, NetItem& n, PartHold& p, Vec3 to, double now) {
     Il2CppObject *l = m.ok && m.script ? il2cpp_gchandle_get_target(m.script) : nullptr, *ref = UAlive(l) ? RefAt(l, PST.lRef) : nullptr;
     if (!UAlive(ref)) return false;
     // as the game does it [V
-    Vec3 way = VAdd(InPose(LeverRef(n, ref), to), m.spot, -1.f);
+    Vec3 way = VAdd(InPose(LeverRef(n, ref), LeverTip(hand, l, to)), m.spot, -1.f);
     way = VAdd(way, m.axis, -VDot(way, m.axis));
     float by = AngleSigned(m.end, VAdd(m.end, way), m.axis);
     if (TurnsOn()) by = m.last = TurnOn(by, m.last);

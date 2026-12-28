@@ -28,6 +28,19 @@ static void MagMeetTest(const std::function<void(bool, const char*)>& check) {
         mine->go->comps.pop_back(); for (int i = 0; i < 60; i++) step(); mag->go->pos = {602, 1, 0}; for (int i = 0; i < 10; i++) step();
         check(let && !g_meetLets.count({magC, oldC}) && !g_meetLets.count({magC, mineC}), "2940: ...the old magazine that has dropped out of your gun meanwhile is solid to theirs again too");
     }
+    {   // 3826: MAGSOLID_OFF
+        m.mine = false; m.kind = m.curKind = NK_LEFT; mag->go->pos = {600.1f, 1, 0}; step(); int solid = 0;
+        for (int phase = 0; phase < 5; phase++) { for (int i = 0; i < 12 * phase + 5; i++) step(); MagMeetAgain(1402, 1401); step(); step(); g_meetLets.erase({magC, mineC}); for (int i = 0; i < 40; i++) step(), solid += !g_meetLets.count({magC, mineC}); }
+        printf("  (after the game made them solid again: %d of 200 pictures)\n", solid); check(!solid, "3826: a magazine that has just gone into a friend's gun doesn't shove it, though the game makes both solid again a moment later (121)");
+        mag->go->pos = {602, 1, 0}; for (int i = 0; i < 150; i++) step(); check(!g_meetLets.count({magC, mineC}), "3827: ...and away from the gun it's solid to it again");
+    }
+    {   // 5433: ATTACHMEET_OFF
+        static FClass kAtt{"Attachment"}; auto aaWas = AA; AA.ok = true; AA.att = (Il2CppObject*)&kAtt; auto addAtt = [&](FObj* o) { FObj* a = New(&kAtt); a->go = o->go; o->go->comps.push_back(a); };
+        for (auto& x : g_magMeet) FreeHandle(x.mag), FreeHandle(x.with); g_magMeet.clear(); g_meetLets.clear(); FObj *laser = MakeItem("Item_Knife", {600.1f, 1, 0}, 0), *sight = MakeItem("Item_Knife", {610.1f, 1, 0}, 0); addAtt(laser), addAtt(sight); FObj *laserC = col(laser, false), *zone = col(laser, true), *sightC = col(sight, false);
+        g_net.clear(); add(1401, mine, true, NK_WORLD, 0); add(1403, theirs, false, NK_RIGHT, 0); add(1405, laser, false, NK_LEFT, 0); add(1406, sight, true, NK_WORLD, 0); NetById(1401)->heldLocal = NetById(1406)->heldLocal = true; g_heldIn[0].id = 1405; g_heldIn[0].free = true;
+        step(); const bool a = g_meetLets.count({laserC, mineC}) && !g_meetLets.count({zone, mineC}), b = g_meetLets.count({sightC, theirsC}), guns = g_meetLets.count({theirsC, mineC}); laser->go->pos = {603, 1, 0}; sight->go->pos = {613, 1, 0}; for (int i = 0; i < 10; i++) step();
+        check(a && b && !guns && g_meetLets.empty(), "5433: an attachment in one's hand goes through the gun in the other's on its way to the rail, feels the rail all the same, and is solid again further off (120, ATTACHMEET_OFF)"); AA = aaWas;
+    }
     g_heldIn[0] = inWas[0], g_heldIn[1] = inWas[1]; g_net.clear(); for (auto& x : g_magMeet) FreeHandle(x.mag), FreeHandle(x.with); g_magMeet.clear();
     for (FObj* o : {mine, mag, theirs, seated}) Kill(o->go); il2cpp_runtime_invoke = was; MM = mmWas; U.colliderType = colWas; g_held[0] = h0; g_held[1] = h1; g_skew = skewWas; NudgeKids();
 }

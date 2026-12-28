@@ -49,7 +49,7 @@ static void GripReachTest(const std::function<void(bool, const char*)>& check) {
         static struct { void* k; void* mon; union { bool v; Vec3 p; }; } box = {}; FObj* o = (FObj*)self;
         if (m == MM.mTrigger) { *exc = nullptr; box.v = false; return (Il2CppObject*)&box; }
         if (m == GG.mInside) { *exc = nullptr; box.v = Dist2(o->pos, *(Vec3*)a[0]) < 0.15f * 0.15f; return (Il2CppObject*)&box; }
-        if (m == BL.mClosest) { *exc = nullptr; const Vec3 h = *(Vec3*)a[0], c = o->pos; box.p = {fmaxf(c.x - 0.3f, fminf(c.x + 0.3f, h.x)), c.y, c.z}; return (Il2CppObject*)&box; }  // a rod of 60 cm, along the gun
+        if (m == BL.mClosest) { *exc = nullptr; const Vec3 h = *(Vec3*)a[0], c = o->pos; if (g_shapeOnTest && !o->active) return box.p = h, (Il2CppObject*)&box; box.p = {fmaxf(c.x - 0.3f, fminf(c.x + 0.3f, h.x)), c.y, c.z}; return (Il2CppObject*)&box; }  // a rod of 60 cm, along the gun
         return was(m, self, a, exc); };
     FObj *it = MakeItem("Item_Shotgun", {800, 1, 0}, 0), *body = VrbOf(it), *bgo = New(&kGO, "_Barrel"), *barrel = New(&kVrb), *hinge = New(&kObj), *arm = New(&kObj); barrel->go = bgo; bgo->pos = {800.4f, 1, 0}; bgo->comps.push_back(barrel);
     auto grip = [&](FObj* go, FObj* of, Vec3 p, bool own) { FObj *g = New(&kGpR), *in = New(&kInter), *at = New(&kGO, "_Grip"); FLD(in, 0x28, FObj*) = of; at->pos = p; at->active = true; g->go = at; go->comps.push_back(g); FLD(g, G_PAR, char*) = MkList({in}); FLD(g, G_OWN, bool) = own; FObj* v = New(&kObj); v->pos = p; FLD(g, G_AREA, FObj*) = v; return g; };
@@ -63,6 +63,11 @@ static void GripReachTest(const std::function<void(bool, const char*)>& check) {
     check(off == fore && f2, "3417: 13 cm from its middle, on the gun: yours too, as the game takes one's own (GRIPREACH_OFF)");
     check(!f3 && !f4 && !f5, "3418: ...not out of the grip's own area, nor when your hand doesn't touch the gun, nor where their own hand is nearer");
     FLD(fore, G_OWN, bool) = false; bool f6, f7; FObj* along = at(0.55f, 0, &f6); at(0.08f, 0, &f7); check(along == fore && f6 && !f7, "3419: a grip without an area: from anywhere on the gun it's the nearest one of (GRIPREACH_OFF), their main grip counts twice as far");
+    {   // a round in their hand: its shape is off, and Unity gives back the hand's own place for it
+        g_shapeOnTest = MI(+[](Il2CppObject* c, const MethodInfo*) { return ((FObj*)c)->active; }); rod->active = false; bool f9, fA; at(0.55f, 0, &f9); Vec3 on; const bool push = PushMeets(n, {800.5f, 1.4f, 0}, 0.07f, &on);
+        rod->active = true; at(0.55f, 0, &fA); const bool push2 = PushMeets(n, {800.5f, 1.05f, 0}, 0.07f, &on); g_shapeOnTest = nullptr;
+        check(!f9 && !push && fA && push2, "3620: a shape that's switched off is touched by no hand, neither to hold on nor to push; switched on it is (120, 133)");
+    }
     it->go->comps.erase(std::find(it->go->comps.begin(), it->go->comps.end(), fore)); FObj* front = grip(bgo, barrel, {800.4f, 1, 0}, true); AC.hingeOk = true; AC.offHinge = 0x20; AC.offBarrel = 0x20; FLD(arm, 0x20, FObj*) = hinge; FLD(hinge, 0x20, FObj*) = barrel; auto& act = g_actItems[1601]; act.gun = il2cpp_gchandle_new((Il2CppObject*)arm, false);
     bool f8; check(at(0.42f, 0, &f8) == front, "3420: a break action's front grip is on its barrel, a body of its own: your hand finds it, open or shut (BARRELGRIP_OFF)");
     (void)mainG; il2cpp_runtime_invoke = was; GG = ggWas; MM = mmWas; AC = acWas; U.colliderType = colWas; BL.mClosest = blWas; NA.offGpParents = parWas; NA.offInteractableVrb = vrbWas; g_partHold[0] = part0, g_partHold[1] = part1; g_theirGrip[0] = say0, g_theirGrip[1] = say1; g_actItems = actsWas; g_net.clear(); Kill(it->go);

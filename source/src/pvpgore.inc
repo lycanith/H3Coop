@@ -21,19 +21,47 @@ static GoreSize GoreOfShot(float mass, float speed, float energy, float damage, 
     return g;
 }
 
+// Most were 58 mm wide, some 115: by the game's own sum for a Sosig
+static GoreSize GoreOnPlayer(GoreSize g) {
+    static const bool off = TEST_SWITCH("HOLESMALL_OFF");
+    if (!off) g.r = fmaxf(0.02f, g.r * 0.66f), g.out *= 0.66f;
+    return g;
+}
+
 // ==== sounds ====
-static uint32_t g_goreSound[6][4] = {};  // cutStart, cut, blunt: large, middle, small, a fist
+static uint32_t g_goreSound[7][4] = {};  // cutStart, cut, blunt: large, middle, small, a fist; a bullet
+static struct { bool tried = false; size_t material = 0, def = 0, sound = 0; } g_goreBullet;  // where a part's own sound of a hit stands
+static double g_goreAt = -1e9;     // when it was last looked for
 static bool g_goreHeard = false;  // the setting is called Intensity: speed / 20 for a blow
 static void GoreSounds(double now) {  // what a Sosig sounds like: from any that's about, or that's loaded
-    static double at = -1e9;
-    if (g_goreHeard || !FX.soundOk || now - at < 10) return;
+    // It was only looked for while PvP was on: in a sandbox without a Sosig there was none, and all stayed silent
+    const bool early = PieceOn("GOREEARLY_OFF");
+    double& at = g_goreAt;
+    static uint32_t level = 0;
+    static int looks = 0;
+    if (g_goreHeard || !FX.soundOk || now - at < 10 || !(early || PvpOn())) return;
     at = now;
-    auto take = [](Il2CppObject* body) {
+    if (level != g_netLevel) level = g_netLevel, looks = 0;
+    auto take = [&](Il2CppObject* body) {
         for (int i = 0; i < 6; i++) if (ME.body[i]) memcpy(g_goreSound[i], (char*)body + ME.body[i], 16), g_goreHeard |= g_goreSound[i][0] != 0;
-        if (g_goreHeard) LOG("the sounds of cuts and blows on a friend: found (138)");
+        // a bullet's comes from what the part is made of (SosigLink.surfaceMaterial, its def)
+        auto& gb = g_goreBullet;
+        if (!gb.tried) {
+            gb.tried = true;
+            Il2CppClass *L = FindClass("Footlong.AI", "SosigLink"), *Mt = FindClass("Footlong", "SurfaceMaterial"), *D = FindClass("Footlong.Content", "SurfaceMaterialDef");
+            gb.material = L ? FieldOff(L, "surfaceMaterial") : 0, gb.def = Mt ? FieldOff(Mt, "_defUnref") : 0, gb.sound = D ? FieldOff(D, "_projectileImpactAudio") : 0;
+        }
+        void* links = early && gb.material && gb.def && gb.sound && S.offBodyLinks ? *(void**)((char*)body + S.offBodyLinks) : nullptr;
+        for (uint32_t i = 0, n = links ? il2cpp_array_length(links) : 0; i < n && i < 8 && !g_goreSound[6][0]; i++) {
+            Il2CppObject *l = (Il2CppObject*)ArrayAt(links, i), *m = UAlive(l) ? RefAt(l, gb.material) : nullptr, *d = UAlive(m) ? RefAt(m, gb.def) : nullptr;
+            if (UAlive(d)) memcpy(g_goreSound[6], (char*)d + gb.sound, 16);
+        }
+        if (g_goreHeard) LOG("the sounds of cuts and blows on a friend: found (138); of bullets: %s", g_goreSound[6][0] ? "found" : "a blow's instead");
     };
     for (auto& e : g_enemies) if (Il2CppObject* body = Alive(e.sosig) ? SosigBodyOf(e.sosig) : nullptr; Alive(body) && !g_goreHeard) take(body);
+    if (g_goreHeard) return;
     BurstFind();
+    if (!PvpOn() && looks++ >= 3) return;  // it goes through all that's loaded
     if (g_goreHeard || !H.mFindAll || !MethodPtr(H.mFindAll) || !g_burst.bodyType) return;
     void* arr = ((void* (*)(Il2CppObject*, const MethodInfo*))MethodPtr(H.mFindAll))(g_burst.bodyType, H.mFindAll);
     for (uint32_t i = 0, c = arr ? il2cpp_array_length(arr) : 0; i < c && i < 40 && !g_goreHeard; i++)
@@ -83,7 +111,6 @@ static bool GoreMeant(uint8_t kind) {
     return true;
 }
 static void GoreFrame(double now) {  // g_who's: what nobody confirmed goes
-    if (GoreOn() && PvpOn()) GoreSounds(now);  // looks once every 10 s until it has them
     if (PG.guess.empty() || now - PG.guess.front().at < kGoreWait) return;
     if (now - PG.cutMeant < kGoreWait && PG.guess.front().kind == PWK_BLADE) return void(GoreMeant(PWK_BLADE));  // the last bits of a cut that counted
     size_t n = 0;
@@ -115,6 +142,7 @@ static void GoreShot(int part, Vec3 at, Vec3 v, const GoreSize& g) {
         w.line = true, w.rb = g.out, w.b = PwSurface(part, PwInto(g_dog.skelBones[part], through));
     }
     GoreGuess(w);
+    if (PieceOn("GORESHOT_OFF")) GoreSound(g_goreSound[6][0] ? 6 : g.strong > 1.2f ? 2 : 3, at, fmaxf(0.35f, fminf(1.f, g.strong / 2)));  // 138: a shot had none at all
     static int logs = 0;
     if (LogMore(logs, 40)) LOG("your shot's mark on your friend, part %d: %.0f mm wide, strength %.1f%s (138)", part, w.r * 1000, w.dmg, w.line ? ", through and out" : "");
 }

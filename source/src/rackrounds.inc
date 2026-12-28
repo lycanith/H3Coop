@@ -37,7 +37,7 @@ struct Fly {
     GcHandle disp = 0;
     Pose at = {};
     Vec3 v = {}, turn = {};
-    double since = 0, met = 0;
+    double since = 0, met = 0, over = -1;  // over: since when it goes over to theirs
 };
 static std::vector<Fly> g_fly;
 static const double kFlyWaits = 1.6;
@@ -356,9 +356,12 @@ static void FlyFrame(double now, float dt) {
         Pose at = f.at;
         if (f.item) {
             NetItem* n = NetById(f.item);
-            const float k = (float)((now - f.met) / 0.2);
+            // 0.59, "stutter for a slight second when launched out of their gun". theirs came 0.1 s after yours
+            const bool on = PieceOn("FLYON_OFF"), theirs = n && UAlive(n->key);
+            if (f.over < 0 && (!on || f.lies || !theirs || now - f.met > 0.9)) f.over = on ? now : f.met;
+            const float far = theirs ? sqrtf(Dist2(PosOf(f.at), PosOf(GoPose(KeyGo(n->key))))) : 0, k = f.over < 0 ? 0 : (float)((now - f.over) / (on ? 0.3 + fminf(far, 1.f) * 0.3 : 0.2));
             over = !n || n->mine || n->kind != NK_WORLD || !UAlive(n->key) || k >= 1 || !f.disp;
-            if (!over) at = Lerp(f.at, GoPose(KeyGo(n->key)), k);
+            if (!over && k > 0) at = Lerp(f.at, GoPose(KeyGo(n->key)), on ? k * k * (3 - 2 * k) : k);
         }
         if (over) {
             FlyEnd(i);

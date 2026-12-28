@@ -118,7 +118,7 @@ static void VoiceWristFrame(double now) {  // after WristCoopFrame, which knows 
     if (!g_wrc.open) return;
     const bool open = VoiceMicOn();
     VoiceButtonShow(0, !open ? WK_RED : g_vo.talks && !g_vo.out.radio ? WK_GO : WK_BUTTON, open ? kVwMic : kVwMuted, open ? TX("Mic") : TX("Muted"));
-    VoiceButtonShow(1, g_vo.radio ? WK_GO : WK_BUTTON, kVwRadio, TX("Radio"));
+    VoiceButtonShow(1, g_vo.radio || g_vo.head ? WK_GO : WK_BUTTON, kVwRadio, TX("Radio"));
     if (WcHovers())
         for (auto& p : g_vw.b) WcLight(p, UAlive(p.react) && ((bool (*)(Il2CppObject*, const MethodInfo*))MethodPtr(g_wcp.over))(p.react, g_wcp.over));
 }

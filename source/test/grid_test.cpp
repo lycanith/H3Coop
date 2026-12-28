@@ -116,6 +116,7 @@ static void FakeGame() {
 static int Total() { return (int)(A.hand.size() + B.hand.size()); }
 
 int main(int argc, char** argv) {
+    setvbuf(stdout, nullptr, _IOLBF, 1 << 16);  // whole lines: a log line came down in the middle of a check's text, and ran.py missed it
     int rounds = argc > 1 ? atoi(argv[1]) : 300, bad = 0;
     il2cpp_gchandle_free = [](GcHandle h) { if (h) g_taken[(size_t)h - 1] = nullptr; };
     g_gridOps.ready = [](SharedGrid&) { return true; };

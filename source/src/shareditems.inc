@@ -28,6 +28,7 @@ enum { NM_SPAWN = 1, NM_STATE = 2, NM_CLAIM = 3, NM_GONE = 4, NM_STATE_NOW = 5, 
 enum { NK_WORLD = 0, NK_LEFT = 1, NK_RIGHT = 2, NK_ITEM = 3, NK_BODY = 4, NK_HIDDEN = 5, NK_COUNT };
 enum { NF_RIDES = 2 };   // lying in the world: on that thing in its owner's hand, its place is ON it: 122
 enum { NF_LOCKED = 1 };  // (in an item) seated: the gun feeds from it
+enum { NF_TAKE = 4 };    // (in a pocket on its owner) the others may take it: belts.inc
 
 #include <algorithm>
 #include "nudge_rules.h"
@@ -156,6 +157,8 @@ struct NetItem {
     // a round leaves the top of the magazine: what was the second one is the first from then on
     uint8_t magShift = 0;                  // owner: counted so far; follower: as last received
     int magHad = -1;                       // owner: rounds at the last look
+    uint32_t tookPrint = 0;
+    bool printed = false;  // what was in it when you took it (LastRounds)
     double roundsAt = 0, roundsFirst = 0;  // follower: when the contents last changed; since when they wait
     bool ownHidden = false;
     // switches on it and on what's attached to it (NA.sw), in the same order in both games
@@ -321,6 +324,7 @@ static std::vector<Il2CppObject*> MagScripts(Il2CppObject* key) {  // all of the
     return out;
 }
 // A clip comes and goes like a magazine, so it stays an item of its own while it's in a rifle
+static bool ClipNatHeld(NetItem& n);  // clipnat.inc
 static bool IsClipItem(Il2CppObject* v);  // clips.inc (these three)
 static bool PutClipIn(Il2CppObject* gun, Il2CppObject* clip);
 static bool TakeClipOut(Il2CppObject* clip);
@@ -374,6 +378,12 @@ static Il2CppObject* CompoundOf(Il2CppObject* key) {
         comp = UAlive(go) ? GetComponent(go, IT.compoundType) : nullptr;
     }
     return UAlive(comp) ? comp : nullptr;
+}
+// The MeleeWeapons of a thing and of all it's joined to
+static void* MeleeOf(Il2CppObject* key, Il2CppObject* type) {
+    static const bool off = TEST_SWITCH("BAYONETGROUP_OFF");
+    Il2CppObject* group = off ? nullptr : CompoundOf(key);
+    return GetComponentsDeep(KeyGo(group ? group : key), type);
 }
 
 // How many bodies the item's group has (a gun with its magazine in: 2)
@@ -973,6 +983,7 @@ static bool ReplayPose(NetItem& n, uint8_t kind, const Pose& live, double now, P
 
 static bool BeingUsedUp(Il2CppObject* v);
 static bool IsSpentRound(Il2CppObject* storable);
+static uint16_t CasingNoOf(Il2CppObject* storable, int* thrower);  // fx.inc
 // 99: does an item's snapshot hold just itself?
 static bool BunchAlone() {
     static const bool on = !TEST_SWITCH("BUNCHALONE_OFF");
@@ -1048,6 +1059,11 @@ static void SendSpawnOrState(NetItem& n, uint8_t type, const Pose* origin) {
     w.u8((uint8_t)kids.size());
     for (auto& k : kids) w.u32(k.first), w.u32(k.second);
     w.str(json);
+    if (IsSpentRound(KeyStorable(n.key))) {  // 0.65: which one of the casings lying about it is
+        int thrower = 0;
+        const uint16_t no = CasingNoOf(KeyStorable(n.key), &thrower);
+        w.u8((uint8_t)thrower), w.u16(no);
+    }
     MsgSend(w.s);
 }
 
@@ -1883,6 +1899,7 @@ static NetItem::ChamberState ReadChamber(Il2CppObject* holder) {
 // Follower: make the copy's chambers hold what the friend's do
 static bool RoundTakenOut(NetItem& n, uint32_t k, double now, bool force);  // loading.inc (68/99)
 static bool RoundComingToHand(Il2CppObject* vrb);                            // loading.inc
+static bool RoundPutIn(NetItem& n, uint32_t k, Il2CppObject* holder, double now);  // speedload.inc
 static void ApplyChambers(NetItem& n, double now, bool force = false) {
     if (!NA.chambersOk || n.chambers.empty() || (!force && now - n.lastChamberApply < 0.1)) return;
     n.lastChamberApply = now;
@@ -1898,6 +1915,7 @@ static void ApplyChambers(NetItem& n, double now, bool force = false) {
         if (want.has && want.slides && !force && now - want.at < 1.5) continue;  // 68: still sliding in: filled when it's there
         if (n.takes[k].full && ReadHolder(holder).empty()) n.gaveAt = now;  // 66: the copy lost it by itself: ThrownOutByCopy
         if (want.has && n.takes[k].full && ReadHolder(holder).empty() && RoundTakenOut(n, k, now, force)) continue;
+        if (!want.has && !n.takes[k].full && !ReadHolder(holder).empty() && RoundPutIn(n, k, holder, now)) continue;
         NetItem::RoundList l;
         if (want.has) l.push_back({want.defHash, want.fired});
         n.takes[k].full = want.has, n.takes[k].emptyAt = 0;
@@ -1960,6 +1978,28 @@ static void WatchRounds(NetItem& n, double now) {  // owner
     if (h == n.roundsHash) return;
     n.roundsHash = h;
     MsgSend(w.s);
+}
+// 0.65: the last word on what's in it
+static uint32_t RoundsPrint(NetItem& n) {
+    uint32_t h = 2166136261u;
+    void* mags = MagsOf(n);
+    for (uint32_t i = 0, c = mags ? il2cpp_array_length(mags) : 0; i < c && i < 16; i++) {
+        Il2CppObject* m = (Il2CppObject*)ArrayAt(mags, i);
+        h = (h ^ 0x51) * 16777619u;
+        if (UAlive(m)) for (auto& r : ReadHolder(*(Il2CppObject**)((char*)m + NA.offMagHolder))) h = ((h ^ r.first) * 16777619u ^ (r.second ? 7 : 3)) * 16777619u;
+    }
+    return h;
+}
+static bool PieceOn(const char* off);
+static bool LastRoundsOn() { return NA.offMagHolder && NA.chambersOk && PieceOn("LASTROUNDS_OFF"); }
+static void LastRounds(NetItem& n, uint32_t epoch) {
+    void* mags = LastRoundsOn() && UAlive(n.key) ? MagsOf(n) : nullptr;
+    if (!mags || !il2cpp_array_length(mags)) return;
+    const uint32_t was = n.epoch;
+    n.epoch = epoch, n.lastRoundsLook = -1, n.roundsHash = 0;
+    To to(g_who);
+    WatchRounds(n, NowSec());
+    n.epoch = was;
 }
 static void OnRounds(Rd& r, NetItem& n) {
     std::vector<NetItem::RoundList> lists[2];  // its magazines', then a clip's or speedloader's
@@ -2283,13 +2323,14 @@ static int ThreadsSeen(Il2CppObject** stuck, int ns) {
     return (int)((sum ^ (uint32_t)ns) & 0x3fffffff) + 1;
 }
 // One line for each time somebody turns something, on both sides
-static void ThreadLog(NetItem& n, NetItem::Thread& t, Il2CppObject* self, float from, float to, double now, bool theirs) {
+static void ThreadLog(NetItem& n, NetItem::Thread& t, float from, float to, double now, bool theirs) {
     bool fresh = now - t.boutAt > 2.0;
     t.boutAt = now;
     static int logs = 0;
     if (!fresh || logs++ >= 40) return;
     char nm[64] = "";
-    ObjName(CallObj0(H.mCompGameObject, self), nm, sizeof(nm));
+    Il2CppObject* comp = il2cpp_gchandle_get_target(t.h);
+    if (UAlive(comp)) ObjName(CallObj0(H.mCompGameObject, comp), nm, sizeof(nm));
     LOG("%s %s on the thread of %s: %.2f turns left, going to %.2f%s", theirs ? "your friend turns" : "you turn", nm[0] ? nm : "something", NN(n), from, to,
         theirs ? "; it turns here too (81)" : "");
 }
@@ -2332,7 +2373,7 @@ static void SendThreads(NetItem& n, std::vector<PartEntry>& out, double now, dou
         Il2CppObject* self;
         float* p = TurnsOf(th[k], &self);
         if (!p || !SaneF(*p) || (fabsf(*p - th[k].turns) < 0.005f && now - th[k].sent < again)) continue;
-        if (th[k].turns >= 0 && fabsf(*p - th[k].turns) >= 0.005f) ThreadLog(n, th[k], self, th[k].turns, *p, now, false);
+        if (th[k].turns >= 0 && fabsf(*p - th[k].turns) >= 0.005f) ThreadLog(n, th[k], th[k].turns, *p, now, false);
         th[k].turns = *p, th[k].sent = now;
         out.push_back(MakeEntry((uint16_t)(PE_THREAD + k), 0, th[k].hash, {*p, 0, 0, 0, 0, 0, 1}));
     }
@@ -2359,7 +2400,7 @@ static void ApplyThreads(NetItem& n, double now, float dt) {
         if (fabsf(v - t.want) < 0.004f) v = t.want;
         void* a[1] = {&v};
         SafeInvoke(t.kind ? TH.mQdSet : TH.mSet, self, a, "screwing something on");
-        ThreadLog(n, t, self, was, t.want, now, true);
+        ThreadLog(n, t, was, t.want, now, true);
     }
 }
 
@@ -2575,6 +2616,7 @@ static void OnPartsPacket(const char* buf, size_t len) {
 }
 
 // Follower: hold the parts where the friend has them while they hold it, and for a moment after
+static bool ClipRoundPart(NetItem& n, Il2CppObject* go);  // clips.inc
 static void ApplyParts(NetItem& n, double now, float dt, bool held) {
     float a = 1.0f - expf(-(dt > 0 ? dt : 0.011f) * 40.0f);
     void* arr = n.partsArr ? il2cpp_gchandle_get_target(n.partsArr) : nullptr;
@@ -2609,7 +2651,7 @@ static void ApplyParts(NetItem& n, double now, float dt, bool held) {
         ((void (*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(H.mSetLocalPos))(t, ps.curLp, H.mSetLocalPos);
         ((void (*)(Il2CppObject*, Quat, const MethodInfo*))MethodPtr(H.mSetLocalRot))(t, ps.curLq, H.mSetLocalRot);
         Il2CppObject* go = CallObj0(H.mCompGameObject, t);
-        if (UAlive(go) && GoActive(go) != ps.on) SetActive(go, ps.on);
+        if (UAlive(go) && GoActive(go) != ps.on && !ClipRoundPart(n, go)) SetActive(go, ps.on);
     }
 }
 
@@ -2736,6 +2778,7 @@ static void MakeMine(uint32_t id) {
     n->dirty = false;
     SendSmall(NM_CLAIM, n->id, n->epoch);
     n->claimed = true, n->claimedAt = n->claimSaid = NowSec();
+    if ((n->printed = LastRoundsOn())) n->tookPrint = RoundsPrint(*n);
     TellNewcomers(*n);
     // the magazines and other items in it
     std::vector<uint32_t> kids, inIt;
@@ -2964,7 +3007,7 @@ static void ApplyPending(NetItem& n, double now) {
 }
 
 static void SettleSame();
-static void TakeCasing(uint32_t def, Vec3 at);  // fx.inc
+static void TakeCasing(uint32_t def, Vec3 at, int thrower = -1, uint16_t no = 0);  // fx.inc
 static void NoTwin(const NetItem& n, const Taken& was);  // looseloot.inc
 static bool ChipAdopt(NetItem& n, Il2CppObject* twin);    // chipr.inc
 static const uint32_t kEpochMost = 1u << 30;  // 134: it goes up by one or two each time a thing changes hands
@@ -2997,6 +3040,9 @@ static void OnNetSpawn(Rd& r, uint8_t type, uint32_t id, uint32_t epoch) {
     std::vector<std::pair<uint32_t, uint32_t>> kids(r.u8());
     for (auto& k : kids) k.first = r.u32(), k.second = r.u32();
     std::string json = r.str();
+    const bool numbered = (what & 2) && r.o < r.s.size();
+    const int thrower = numbered ? r.u8() : -1;
+    const uint16_t casing = numbered ? r.u16() : 0;
     if (r.bad || at.kind >= NK_COUNT) return;
     NetItem* n = NetById(id);
     if (n && n->mine && n->leftBy && epoch < n->epoch && defHash == n->defHash) {  // 143: they weren't gone after all, and have it too
@@ -3037,7 +3083,7 @@ static void OnNetSpawn(Rd& r, uint8_t type, uint32_t id, uint32_t epoch) {
         if (enemy && (!same || slot == BL_STORED)) twin = EnemysTwin(enemy, slot, defHash, &was.at);
         float twinD = 0;
         const bool hull = (what & 2) && !TEST_SWITCH("HULLTWIN_OFF");  // 68: theirs lies here already, thrown out by their shot
-        if (hull) TakeCasing(defHash, was.at);
+        if (hull) TakeCasing(defHash, was.at, thrower, casing);
         if (!twin && loot && !hull && !(same && enemy)) twin = FindTwin(defHash, was, origin, &twinD);
         if (loot && !twin && !same && !hull) NoTwin(*n, was);
         // two alike side by side, one of them taken: the nearer one is it
@@ -3107,10 +3153,13 @@ static bool OutOfGrid(Il2CppObject* v);  // grids.inc
 static bool ClipForTheirGun(NetItem& n);  // clips.inc
 static bool MagGiven(NetItem& n);         // partmag.inc
 static uint32_t MagSeatedIn(uint32_t mag);
-static void PalmTakes(NetItem& n);        // magpalm.inc
+static void PalmTakes(NetItem& n, int h);  // magpalm.inc
 static void PalmLost(NetItem& n);
+static bool PalmTheirs(NetItem& n);
+static int PalmKeepHand(uint32_t id);  // ...the hand of yours it waits beside, or -1
 static bool AttachGiven(NetItem& n);  // partattach.inc
 static bool GripGiven(NetItem& n);  // partgrip.inc
+static bool BeltGiven(NetItem& n);  // belts.inc
 static void ClipOut(NetItem& n);
 static void LoseItem(NetItem& n, uint32_t epoch, const char* why) {
     n.epoch = epoch;
@@ -3355,7 +3404,7 @@ static void ReadMessage(const std::string& msg) {
                 return;
             }
             // Nobody takes what the other holds or wears
-            if (n->mine && ((KeptHere(*n) && !ClipForTheirGun(*n) && !MagGiven(*n) && !AttachGiven(*n) && !GripGiven(*n)) || NadeGoingOff(*n) || VendoKeepsMine(*n))) {
+            if (n->mine && ((KeptHere(*n) && !ClipForTheirGun(*n) && !MagGiven(*n) && !AttachGiven(*n) && !GripGiven(*n) && !(epoch > n->epoch && BeltGiven(*n))) || NadeGoingOff(*n) || VendoKeepsMine(*n))) {
                 n->epoch = epoch + 1;
                 SendSmall(NM_KEEP, n->id, n->epoch);
                 n->bagTold = -1;  // they may have opened or shut theirs
@@ -3366,6 +3415,7 @@ static void ReadMessage(const std::string& msg) {
             }
             // The higher claim wins, of two alike the lower player number's: the same in every game
             if (epoch == n->epoch && (n->mine ? MineCounts() : !Of(*n) && NumberOf(n->who) < TheirNumber())) return;
+            if (n->mine) LastRounds(*n, epoch);
             LoseItem(*n, epoch, "your friend took %s from you");
             if (n->gave || FriendsIn() < 2) {  // only whoever had it says yes
                 To to(g_who);
@@ -3417,6 +3467,14 @@ static void ReadMessage(const std::string& msg) {
             break;
         case NM_ROUNDS:
             if (n && Theirs(*n) && epoch >= n->epoch) OnRounds(r, *n);
+            else if (n && n->mine && epoch == n->epoch && n->printed && NowSec() - n->claimSaid < 2 && LastRoundsOn()) {  // LastRounds
+                const uint32_t had = RoundsPrint(*n);
+                if (had != n->tookPrint) break;
+                n->printed = false;
+                OnRounds(r, *n), ApplyRounds(*n);
+                static int logs = 0;
+                if (RoundsPrint(*n) != had && LogMore(logs, 20)) NLOG("%s changed in the moment you took it: what your friend had in it last counts (120)", NN(*n));
+            }
             break;
         case NM_VENDO:
         case NM_VENDO_OPEN:
@@ -3557,8 +3615,9 @@ static void TakeJoined() {
             UnfreezeGroup(KeyVrb(gun->key));
             continue;
         }
+        if (PalmTheirs(*n)) continue;
         NLOG("you took %s (it's joined to what you hold)", NN(*n));
-        PalmTakes(*n);
+        PalmTakes(*n, -1);
         MakeMine(id);
         n = NetById(id);
         if (n && UAlive(n->key)) JoinToBunch(n->key);
@@ -3579,6 +3638,29 @@ static void WatchArrival(Il2CppObject* player) {
     if (who == player && (!UAlive(go) || GoActive(go))) return;
     who = player, g_playerSince = NowSec();
 }
+// 0.65 In the game a gun and what is seated in it are one group
+static NetItem* SeatedInLying(const NetItem& n) {  // the friend's gun this one is seated in, if no hand has that; or null
+    if (!PieceOn("SEATEDGRAB_OFF") || n.mine || n.kind != NK_ITEM || !ComesAndGoes(n.key) || (MagOf(n.key) && !(n.flags & NF_LOCKED)) || KeptByPeer(n)) return nullptr;
+    NetItem* g = NetById(n.parent);
+    for (int i = 0; i < 4 && g && !g->mine && g->kind == NK_ITEM; i++) g = NetById(g->parent);
+    return g && !g->mine && !g->lookalike && g->kind == NK_WORLD && UAlive(g->key) ? g : nullptr;
+}
+static bool GunInstead(int hand, NetItem& mag, NetItem& gun);  // partgrip.inc
+static NetItem* PalmMateItem(NetItem& n);  // magpalm.inc
+static bool GunInTheirHand(const NetItem& gun);
+static void MagMeetAgain(uint32_t id, uint32_t gun);
+// That looked like any other grab, so it was claimed without asking the gun it sits in, and their game said no every time
+static bool PalmPolled(NetItem& n, int h) {
+    if (!PieceOn("PALMPOLL_OFF") || !PalmMateItem(n)) return false;
+    if (PalmTheirs(n)) return true;
+    const uint32_t id = n.id, gun = n.kind == NK_ITEM ? n.parent : 0;
+    NetItem* g = gun ? NetById(gun) : nullptr;
+    const bool theirs = g && GunInTheirHand(*g);
+    PalmTakes(n, h);
+    MakeMine(id);
+    if (theirs) MagMeetAgain(id, gun);
+    return false;
+}
 static void PollGrabs(Il2CppObject* player) {
     if (!NetOn() || !player || !IT.offHoldInteractable) return;
     WatchArrival(player);
@@ -3597,10 +3679,21 @@ static void PollGrabs(Il2CppObject* player) {
                     if (hover[k].v && hover[k].v == KeyVrb(v)) before = &hover[k];
                 NetItem* n = NetByKey(v);
                 if (!n) n = NetByKey(KeyVrb(v));
-                if (n && !n->mine && !n->lookalike) {
-                    NLOG("you took %s", NN(*n));
-                    MakeMine(n->id);
-                    if (CompoundOf(v)) UnfreezeGroup(KeyVrb(v));
+                NetItem* gun = n && !n->lookalike && MagOf(n->key) ? SeatedInLying(*n) : nullptr;
+                if (gun && GunInstead(h, *n, *gun)) {
+                    Il2CppObject* now = nullptr;
+                    held[h] = HandPart(ih, h, &now), in = now;
+                } else if (n && !n->mine && !n->lookalike) {
+                    const uint32_t id = n->id;
+                    if (PalmPolled(*n, h)) {
+                        Il2CppObject* now = nullptr;
+                        held[h] = HandPart(ih, h, &now), in = now;
+                    } else {
+                        n = NetById(id);
+                        if (n) NLOG("you took %s", NN(*n));
+                        if (n && !n->mine) MakeMine(id);
+                        if (UAlive(v) && CompoundOf(v)) UnfreezeGroup(KeyVrb(v));
+                    }
                 } else if (!n && UAlive(KeyStorable(KeyVrb(v)))) {  // else: a lever, a door handle...
                     Pose now = ReadPose(KeyTransform(v));
                     NetRegister(v, (before && before->put) || (!before && JustArrived(3.0)) ? nullptr : before ? &before->at : &now, "picked up");
@@ -3675,6 +3768,11 @@ static bool OnThePlayer(Il2CppObject* storage) {
     return k.on = BoxedTrue(SafeInvoke(NA.mIsPlayerStorage, nullptr, a, "looking at a pocket"));
 }
 
+static int StuckInWho(uint32_t id);  // pvp.inc
+static bool BeltPocket(Il2CppObject* storage, bool fresh);  // belts.inc
+static bool BeltOpen(const NetItem& n);
+static const uint32_t kBodyOf = 0x51AB0000u;  // KeptByPeer
+static bool StuckOn(uint8_t kind, uint32_t parent);
 static ItemPlace PlaceOf(NetItem& n) {
     Pose w = GoPose(KeyGo(n.key));
     if (NetItem* host = HostOf(n)) {
@@ -3688,6 +3786,7 @@ static ItemPlace PlaceOf(NetItem& n) {
         int h = n.heldHand;
         return {(uint8_t)(h ? NK_RIGHT : NK_LEFT), 0, 0, DrawnInHand(h, GoTr(KeyGo(n.key)))};
     }
+    if (const int h = PalmKeepHand(n.id); h >= 0 && g_netPlayer) return {(uint8_t)(h ? NK_RIGHT : NK_LEFT), 0, 0, DrawnInHand(h, GoTr(KeyGo(n.key)))};
     Il2CppObject *storage, *by;
     if (StoredIn(n.key, &storage, &by)) {
         Pose seen;
@@ -3703,7 +3802,11 @@ static ItemPlace PlaceOf(NetItem& n) {
             n.wholeShown = by;
         }
         if (!g_netPlayer || !U.mPlayerHead || !OnThePlayer(storage)) return {NK_WORLD, 0, 0, seen};  // a rack, a shelf
-        return {NK_BODY, 0, 0, PoseRel(BodyFrame(ReadPose(CallObj0(U.mPlayerHead, g_netPlayer))), seen)};
+        return {NK_BODY, (uint8_t)(BeltPocket(storage, false) ? NF_TAKE : 0), 0, PoseRel(BodyFrame(ReadPose(CallObj0(U.mPlayerHead, g_netPlayer))), seen)};
+    }
+    if (const int in = StuckInWho(n.id); in > 0) {
+        Who who(in);
+        return {NK_BODY, 0, kBodyOf | (uint32_t)TheirNumber(), PoseRel(BodyFrame(g_smooth[0]), w)};
     }
     return {NK_WORLD, 0, 0, w};
 }
@@ -3842,7 +3945,7 @@ static void SendNetPoses() {
         bool jump = at.kind != n.lastKind || at.flags != n.lastFlags || at.parent != n.lastParent, moved = jump || PoseMoved(at.kind, dp, dq);
         if (moved) n.lastMoved = now;
         if (jump) n.nextPose = 0;
-        if (moved && !RateDue(&n.nextPose, now, at.kind == NK_BODY ? 0.1 : 1 / 30.0)) continue;
+        if (moved && !RateDue(&n.nextPose, now, at.kind == NK_BODY && !StuckOn(at.kind, at.parent) ? 0.1 : 1 / 30.0)) continue;
         double every = now - n.lastMoved < 0.1 && LooseEven() ? 1 / 30.0 : now - n.lastMoved < 1.5 ? 0.1 : 1.0;
         if (!moved && now - n.lastPoseSent < every) continue;
         NetPoseEntry& e = p.e[p.count++];
@@ -3883,7 +3986,19 @@ static bool BaseOf(uint8_t kind, uint32_t parent, Pose* base, bool* shown) {  //
         case NK_WORLD: return true;
         case NK_LEFT: *base = g_smooth[1]; return true;
         case NK_RIGHT: *base = g_smooth[2]; return true;
-        case NK_BODY: *base = BodyFrame(g_smooth[0]); return true;
+        case NK_BODY:
+            if (StuckOn(kind, parent)) {
+                const int number = (int)(parent & 0xff), slot = number == MyNumber() ? -1 : SlotOf(number);
+                Il2CppObject* head = slot < 0 && U.mPlayerHead && UAlive(g_netPlayer) ? CallObj0(U.mPlayerHead, g_netPlayer) : nullptr;
+                if (slot < 0 && !UAlive(head)) return false;
+                *shown = true;
+                if (slot < 0) return *base = BodyFrame(ReadPose(head)), true;
+                if (!SlotHere(slot)) return false;
+                Who who(slot);
+                return *base = BodyFrame(g_smooth[0]), true;
+            }
+            *base = BodyFrame(g_smooth[0]);
+            return true;
         case NK_ITEM: {
             NetItem* p = NetById(parent);
             if (!p || !CopyAlive(*p)) return false;
@@ -4004,6 +4119,7 @@ static void PlaceCopy(NetItem& n, float dt, int depth) {
         return;
     }
     FollowBunch(n, NowSec());  // 99: holders.inc
+    if (!n.lookalike && ClipNatHeld(n)) return void(n.cur = GoPose(KeyGo(n.key)));  // 116: your hand slides it in their rifle
     Pose w = n.cur;
     Il2CppObject* tr;
     if (n.lookalike) {
@@ -4031,10 +4147,11 @@ static bool HeldByPeer(const NetItem& n) {
 }
 
 // In the friend's hands or on their body, or in something that is: not to be grabbed here
+static bool StuckOn(uint8_t kind, uint32_t parent) { return kind == NK_BODY && (parent & 0xffffff00u) == kBodyOf; }
 static bool KeptByPeer(const NetItem& n) {
     const NetItem* p = &n;
     for (int i = 0; i < 4 && p && !p->mine; i++) {
-        if (p->kind == NK_LEFT || p->kind == NK_RIGHT || p->kind == NK_BODY) return true;
+        if (p->kind == NK_LEFT || p->kind == NK_RIGHT || (p->kind == NK_BODY && !StuckOn(p->kind, p->parent))) return true;
         if (p->unplaced > 0 && NowSec() - p->unplaced < 2.0) return true;
         p = p->kind == NK_ITEM ? NetById(p->parent) : nullptr;
     }
@@ -4043,7 +4160,7 @@ static bool KeptByPeer(const NetItem& n) {
 static bool KeptHere(const NetItem& n) {
     const NetItem* p = &n;
     for (int i = 0; i < 4 && p && p->mine; i++) {
-        if (p->heldLocal || p->lastKind == NK_LEFT || p->lastKind == NK_RIGHT || p->lastKind == NK_BODY) return true;
+        if (p->heldLocal || PalmKeepHand(p->id) >= 0 || p->lastKind == NK_LEFT || p->lastKind == NK_RIGHT || (p->lastKind == NK_BODY && !StuckOn(p->lastKind, p->lastParent))) return true;
         p = p->lastKind == NK_ITEM ? NetById(p->lastParent) : nullptr;
     }
     return false;
@@ -4580,6 +4697,9 @@ static struct {
     // only for the log: how hard a stab is pulled sideways (SidewaysPull)
     size_t offCutJoint, offJoint, offSharp, offWeapon, offCutMat, offSlice, offEdges;
     const MethodInfo *mForce, *mEffect;
+    // a blade fixed to a gun, pushed into a friend (BladeHelp, pvp.inc)
+    size_t offPoint;
+    const MethodInfo* mTry;  // MeleeBlade.TryStartCut
 } BL;
 static void ResolveBlades() {
     BL.tried = true;
@@ -4599,6 +4719,7 @@ static void ResolveBlades() {
     BL.offLinkSurf = S.SosigLink ? FieldOff(S.SosigLink, "surfaceMaterial") : 0;
     BL.mStart = B ? FindMethod(B, "StartCut", 6) : nullptr;
     BL.mEnd = B ? FindMethod(B, "EndCut", 1) : nullptr;
+    BL.mTry = B ? FindMethod(B, "TryStartCut", 5) : nullptr, BL.offPoint = B ? FieldOff(B, "hasPoint") : 0;
     BL.mDef = Mat ? FindMethod(Mat, "get_Def", 0) : nullptr;
     BL.mClosest = U.Collider ? FindMethod(U.Collider, "ClosestPoint", 1) : nullptr;
     Il2CppClass *J = FindClass("Footlong", "VirtualJoint"), *UJ = FindClass("UnityEngine", "Joint"), *W = FindClass("Footlong", "MeleeWeapon"), *D = FindClass("Footlong.Content", "SurfaceMaterialDef");
@@ -4627,7 +4748,7 @@ static void RidesFrame(double now) {
         bool gone = !n || !n->mine || !UAlive(n->key);
         if (!gone && !n->heldLocal) {
             Il2CppObject* go = KeyGo(n->key);
-            void* arr = GetComponentsDeep(go, BL.type);
+            void* arr = MeleeOf(n->key, BL.type);  // 59: a bayonet on a gun is beside it, not below
             for (uint32_t k = 0, c = arr ? il2cpp_array_length(arr) : 0; k < c && k < 8; k++) {
                 Il2CppObject* b = (Il2CppObject*)ArrayAt(arr, k);
                 Il2CppObject* list = UAlive(b) ? RefAt(b, BL.offCutting) : nullptr;
@@ -4651,7 +4772,7 @@ static void* BladesHeld(int h, Il2CppObject* go, double now) {
     auto& w = was[h];
     if (w.blades && w.go == go && now - w.at < 0.2) return il2cpp_gchandle_get_target(w.blades);
     FreeHandle(w.blades);
-    void* arr = GetComponentsDeep(go, BL.type);
+    void* arr = MeleeOf(KeyVrb(g_held[h].vrb), BL.type);
     w.go = go, w.at = now, w.blades = arr ? il2cpp_gchandle_new((Il2CppObject*)arr, false) : 0;
     return arr;
 }
@@ -4791,7 +4912,7 @@ static bool StickBlade(NetItem& n, Il2CppObject* link, uint8_t type) {
     Il2CppObject *col = RefAt(link, BL.offLinkCol), *vrb = RefAt(link, S.offLinkVrb), *surf = RefAt(link, BL.offLinkSurf);
     Il2CppObject *def = UAlive(surf) ? CallObj0(BL.mDef, surf) : nullptr, *rb = VrbBody(KeyVrb(n.key));
     if (!UAlive(col) || !UAlive(vrb) || !UAlive(def) || !UAlive(rb)) return false;
-    void* arr = GetComponentsDeep(KeyGo(n.key), BL.type);
+    void* arr = MeleeOf(n.key, BL.type);
     for (uint32_t k = 0, c = arr ? il2cpp_array_length(arr) : 0; k < c && k < 8; k++) {
         Il2CppObject* b = (Il2CppObject*)ArrayAt(arr, k);
         Il2CppObject* tr = UAlive(b) ? CallObj0(H.mCompTransform, b) : nullptr;
@@ -4834,7 +4955,7 @@ static void SidewaysPull(TakenBlade& t, Il2CppObject* blade, Il2CppObject* cut) 
 // What stops a stab in the game is the handle touching the Sosig: StartCut only lets the blade's own colliders through
 static void SolidHandle(NetItem& n) {
     static const bool off = TEST_SWITCH("BLADEDEPTH_OFF");
-    void* arr = off ? nullptr : GetComponentsDeep(KeyGo(n.key), BL.type);
+    void* arr = off ? nullptr : MeleeOf(n.key, BL.type);
     std::vector<Il2CppObject*> steel;
     for (uint32_t k = 0, c = arr ? il2cpp_array_length(arr) : 0; k < c && k < 8; k++) {
         Il2CppObject* b = (Il2CppObject*)ArrayAt(arr, k);
@@ -4862,7 +4983,7 @@ static void TakenFrame(double now) {
         if (!done && t.in) {
             if (now < t.tryAt) { i++; continue; }  // looking a knife's parts up costs: 20 times a second is enough
             t.tryAt = now + 0.05;
-            void* arr = GetComponentsDeep(KeyGo(n->key), BL.type);
+            void* arr = MeleeOf(n->key, BL.type);
             int cuts = 0;
             for (uint32_t k = 0, c = arr ? il2cpp_array_length(arr) : 0; k < c && k < 8; k++) {
                 Il2CppObject* b = (Il2CppObject*)ArrayAt(arr, k);
@@ -4906,7 +5027,7 @@ static void TakenFrame(double now) {
 // The other way: the friend took it
 static void LeaveBlade(NetItem& n) {
     Il2CppObject* go = BladeTakeOn() && UAlive(n.key) ? KeyGo(n.key) : nullptr;
-    void* arr = UAlive(go) ? GetComponentsDeep(go, BL.type) : nullptr;
+    void* arr = UAlive(go) ? MeleeOf(n.key, BL.type) : nullptr;
     for (uint32_t k = 0, c = arr ? il2cpp_array_length(arr) : 0; k < c && k < 8; k++) {
         Il2CppObject* b = (Il2CppObject*)ArrayAt(arr, k);
         for (int left = CutsOf(b), guard = 0; left > 0 && guard < 8; guard++) {
@@ -4998,7 +5119,7 @@ static void FriendBladesFrame(double now) {
             bool rides = r && r->enemy == e.netId, held = cut && HeldByPeer(n);
             if (!rides && !held) continue;
             Il2CppObject* go = KeyGo(n.key);
-            void* blades = UAlive(go) ? GetComponentsDeep(go, BL.type) : nullptr;
+            void* blades = UAlive(go) ? MeleeOf(n.key, BL.type) : nullptr;
             Il2CppObject* bl = nullptr;
             std::vector<Il2CppObject*> steel;
             auto add = [&](Il2CppObject* x) { if (UAlive(x) && std::find(steel.begin(), steel.end(), x) == steel.end()) steel.push_back(x); };
@@ -5014,8 +5135,8 @@ static void FriendBladesFrame(double now) {
                 for (uint32_t c = 0; bc && c < il2cpp_array_length(bc) && c < 8; c++) add((Il2CppObject*)ArrayAt(bc, c));
             }
             if (!bl) continue;
-            void* cs = all ? GetComponentsDeep(go, BL.colType) : nullptr;
-            for (uint32_t c = 0; cs && c < il2cpp_array_length(cs) && c < 24; c++) add((Il2CppObject*)ArrayAt(cs, c));
+            void* cs = all ? MeleeOf(n.key, BL.colType) : nullptr;  // all of a gun with its bayonet
+            for (uint32_t c = 0; cs && c < il2cpp_array_length(cs) && c < 40; c++) add((Il2CppObject*)ArrayAt(cs, c));
             int link = rides ? r->link : __builtin_ctz(cut), pairs = 0;
             for (Il2CppObject* x : steel)
                 for (Il2CppObject* y : flesh) {
@@ -5069,7 +5190,7 @@ static void FriendItems(double now, float dt) {
     for (auto& n : g_net) {  // what's in their hands or on them can't be grabbed (only changed when that changes)
         if (n.mine || n.lookalike) continue;
         Who who(n.who);
-        bool off = UAlive(n.key) && (KeptByPeer(n) || VendoKeeps(n));
+        bool off = UAlive(n.key) && ((KeptByPeer(n) && !BeltOpen(n)) || VendoKeeps(n));
         // a scope joined to it a moment after it was made: there's a group now that can be grabbed
         bool regrouped = (off || (g_netFrameNo + n.id) % 16 == 0) && GroupLedBy(n) != n.grabGroup;
         if (regrouped || PartnerStale(n) || off != n.noGrab || (off && n.noGrabKey != n.key) || (!off && UAlive(n.key) && n.reachKey != n.key)) SetGrabbable(n, !off, true);
@@ -5574,11 +5695,32 @@ static bool NetIsOurCopy(Il2CppObject* storable) {
 
 #include "nudge.inc"  // 120: pushing what the friend put down
 #include "heldforce.inc"  // 120, 122: what a hand holds, as a force in both games
+// Where a shape is nearest to p
+static const MethodInfo* g_shapeOnTest = nullptr;  // the tests' own
+static bool ShapeNear(Il2CppObject* s, Vec3 p, Vec3* at, const char* what) {
+    void* a[1] = {&p};
+    Il2CppObject* r = BL.mClosest ? SafeInvoke(BL.mClosest, s, a, what) : nullptr;
+    if (!r) return false;
+    *at = *(Vec3*)((char*)r + 0x10);
+    if (Dist2(*at, p) > 1e-8f) return true;
+    static const bool off = TEST_SWITCH("SHAPEOFF_OFF");
+    static const MethodInfo* on = U.Collider ? FindMethod(U.Collider, "get_enabled", 0) : nullptr;
+    static const MethodInfo* inTree = U.GameObject ? FindMethod(U.GameObject, "get_activeInHierarchy", 0) : nullptr;
+    const MethodInfo* isOn = g_shapeOnTest ? g_shapeOnTest : on;
+    if (off || !isOn) return true;
+    Il2CppObject* go = inTree ? CallObj0(H.mCompGameObject, s) : nullptr;
+    if (((bool (*)(Il2CppObject*, const MethodInfo*))MethodPtr(isOn))(s, isOn) && (!UAlive(go) || ((bool (*)(Il2CppObject*, const MethodInfo*))MethodPtr(inTree))(go, inTree))) return true;
+    static int logs = 0;
+    if (LogMore(logs, 20)) LOG("120: a hand isn't on a shape that's switched off (%s)", what);
+    return false;
+}
 #include "handbody.inc"   // the friend's empty hands, solid
 
 static void InstallLoadHook();  // loading.inc
+static void InstallSpeedload();  // speedload.inc
 static void InstallNades();     // grenades.inc
 static void InstallClips();     // clips.inc
+static void InstallCatchSlap();  // partmore.inc
 // The game's magazine wells leave our copies alone (both are Unity messages: a swap sees them)
 static void InstallNetHooks() {
     Il2CppClass* W = FindClass("Footlong", "MagazineWell");
@@ -5589,7 +5731,9 @@ static void InstallNetHooks() {
     if (u && MethodPtr(u)) SwapMethodPtr(u, (void*)hk_WellUpdate, (void**)&orig_WellUpdate);
     if (t && MethodPtr(t) && g_offTriggerWell) SwapMethodPtr(t, (void*)hk_WellTrigger, (void**)&orig_WellTrigger);
     InstallLoadHook();
+    InstallSpeedload();
     InstallNades();
     InstallClips();
+    InstallCatchSlap();
     LOG("magazine wells of copies: %s", orig_WellUpdate && orig_WellTrigger ? "left alone" : "not all hooks found");
 }

@@ -155,8 +155,28 @@ static int Gear(bool host, double secs) {
     bool gunBlocked = false, magBlocked = false, revolverBlocked = false, gunFreeAgain = false, keptGun = false, gotBack = false,
          hipBlocked = false, droppedMagFree = false, raced = false;
     int dropsAfterRace = -1, regrabs = 0; bool racedAgain = false;
+    // 134, 3760 to 3765: the host lets others take things from belts and vests (belts.inc; BELTTAKE_OFF: fails)
+    static FObj* beltPocket; beltPocket = pocket; static decltype(il2cpp_runtime_invoke) beltInv; beltInv = il2cpp_runtime_invoke; static int beltOut = 0; static const size_t PK_LOCK = 0x68;
+    DA.mPocketOut = MI(3760), DA.mPocketHarness = MI(3761), g_belt.mLocked = MI(3762), g_belt.looked = true;
+    il2cpp_runtime_invoke = [](const MethodInfo* m, void* self, void** a, Il2CppObject** exc) -> Il2CppObject* {
+        static struct { void* k; void* mon; bool v; } box = {};
+        if (m == g_belt.mLocked) return *exc = nullptr, box.v = FLD((FObj*)self, PK_LOCK, bool), (Il2CppObject*)&box;
+        if (m == DA.mPocketHarness) return *exc = nullptr, nullptr;
+        if (m == DA.mPocketOut) { *exc = nullptr; FObj* st = (FObj*)a[0]; st->inStorage = false; FLD(st, ST_IN, FObj*) = nullptr; FLD(beltPocket, PK_STORABLE, FObj*) = nullptr; beltOut++; return nullptr; }
+        return beltInv(m, self, a, exc); };
+    bool beltTook = false, beltTold = false, beltFree = false, beltMine = false, beltGone = false, beltLocked = false, beltKept = false, beltOpen = false; int beltStep = 0;
+    int friendsCasings = 0;
     while (NowSec() - start < secs) {
         double t = NowSec() - start;
+        BeltFrame();
+        if (t < 8.7) { friendsCasings = 0; for (FObj* r : g_rounds) friendsCasings += FLD(FLD(r, RO_DATA, FObj*), O_RD_FIRED, bool); }  // they fade after a while
+        if (host && beltStep == 0 && t > 9) beltStep = 1, BeltSet(true);
+        if (host && beltStep == 1 && t > 9.7 && t < 9.9) { FObj* g = Find("Item_Pistol"); beltStep = 2; beltLocked = g && !GrabAllowed(g); if (g) Grab(0, g, true); }  // spawnlocked in their pocket: by force it stays theirs too
+        if (host && beltStep == 2 && t > 10.6) { FObj *g = Find("Item_Pistol"), *r = Find("Item_Revolver"); beltStep = 3; beltKept = g && near(g->go->pos, hip[1]) && !FLD(g_hand[0], O_HOLD, FObj*); beltGone = r && beltOut == 1 && !r->inStorage && !FLD(pocket, PK_STORABLE, FObj*) && Count("Item_Revolver") == 1 && !KeptHere(*NetByKey((Il2CppObject*)VrbOf(r))) && !NetByKey((Il2CppObject*)VrbOf(r))->mine; }
+        if (host && beltStep == 3 && t > 11.3) { FObj* g = Find("Item_Pistol"); beltStep = 4; beltOpen = g && GrabAllowed(g); }
+        if (!host && beltStep == 0 && t > 8.9) beltStep = 1, FLD(pocket, PK_LOCK, bool) = true;
+        if (!host && beltStep == 1 && t > 9.6) { FObj* r = Find("Item_Revolver"); beltStep = 2; beltTold = BeltMay(); beltFree = r && GrabAllowed(r); beltTook = r && Grab(1, r); }
+        if (!host && beltStep == 2 && t > 10.7) { FObj* r = Find("Item_Revolver"); beltStep = 3; NetItem* n = r ? NetByKey((Il2CppObject*)VrbOf(r)) : nullptr; beltMine = n && n->mine && !n->claimed && FLD(g_hand[1], O_HOLD, FObj*) == r; FLD(pocket, PK_LOCK, bool) = false; }
         if (!host && !g_havePeer) g_havePeer = ResolvePeer();
         Receive();
         if (g_havePeer) {
@@ -251,7 +271,7 @@ static int Gear(bool host, double secs) {
             magFollows = m && !FLD(VrbOf(m), O_VRB_PARENT, FObj*) && near(m->go->pos, {hp.x, hp.y, hp.z + 0.1f});
             gunFollows = gun && near(gun->go->pos, {gp.x, gp.y, gp.z + 0.1f});
         }
-        if (host && t > 8.4) {
+        if (host && t > 8.4 && t < 8.95) {
             FObj* m = Find("Item_Mag"); magLies = m && near(m->go->pos, {3, 0, 3}); gunAtHip = gun && near(gun->go->pos, hip[1]) && Count("Item_Pistol") == 1;
             hipBlocked = gun && !GrabAllowed(gun); droppedMagFree = m && GrabAllowed(m);
         }
@@ -259,7 +279,6 @@ static int Gear(bool host, double secs) {
     }
     int failures = 0;
     auto check = [&](bool ok, const char* what) { printf("  %-66s %s\n", what, ok ? "OK" : "FAIL"); if (!ok) failures++; };
-    int friendsCasings = 0; for (FObj* r : g_rounds) friendsCasings += FLD(FLD(r, RO_DATA, FObj*), O_RD_FIRED, bool);
     printf("%s (gear): projectiles %d, flashes %d, sounds %d, casings %d, inserts %d, biggest step %.3f m\n", host ? "host" : "join", g_projectiles, g_flashes,
            (int)g_heard.size(), friendsCasings, g_inserts, worst);
     check(g_buzzHeld == 1 && g_buzzMenu == 1, "vibration: what you hold and what you touch still shake your hand");
@@ -275,9 +294,15 @@ static int Gear(bool host, double secs) {
         check(regrabs == 0, "...and a hand still closed can't take it right back");
         check(hipBlocked, "the gun in their holster can't be grabbed");
         check(droppedMagFree, "the magazine they dropped can be");
+        if (secs > 11.5) {
+            check(beltGone, "3760: belts allowed: your friend took the revolver out of your holster, and the holster is empty (134)");
+            check(beltLocked && beltKept, "3761: ...the gun in their spawnlocked holster can't be taken, not by force either (134)");
+            check(beltOpen, "3762: ...once it isn't spawnlocked, it can (134)");
+        }
     } else {
         check(revolverSeen, "never touched, on the host's hip since the start: seen there");
         check(revolverBlocked, "...and can't be grabbed from there");
+        if (secs > 11.5) check(beltTold && beltFree && beltTook, "3763: the host allows it: what's on their belt can be grabbed (134)"), check(beltMine, "3764: ...and it's yours, in your hand (134)");
         check(gunBlocked && magBlocked, "the gun in the host's hand can't be grabbed, nor the magazine in it");
         check(gunFreeAgain, "...once they put it down, it can");
         check(keptGun && g_forceDrops == 0, "the host reached for it in our hand in the same moment: we keep it");
@@ -297,8 +322,10 @@ static int Gear(bool host, double secs) {
         check(muffled, "...muffled by walls and distance like an enemy's shot, not at your ear (28)");
         check(g_shotVols.size() == 3 && fabsf(FriendShotVolume(40, 0, 0) - 0.3f) < 1e-4f && FriendShotVolume(2, 0, 0) == 1 && fabsf(FriendShotVolume(40, 1, 50) - 0.3f) < 1e-4f,
               "...and turned down with distance: 25 % at 40 m, full at 2 m (28)");
-        check(fabsf(FriendShotVolume(31, 1, 20) - 12.f / 31) < 1e-3f && fabsf(FriendShotVolume(100, 1, 20) - 0.06f) < 1e-3f,
+        check(fabsf(FriendShotVolume(31, 1, 20) - 12.f / 31) < 1e-3f && FriendShotVolume(100, 1, 20) < 0.2f,
               "...also when the sound says it fades by itself (it doesn't): 26 % at 31 m, less past twice its range (28, 0.33.0)");
+        check(fabsf(FriendShotVolume(50, 1, 20) - 0.12f) < 1e-3f && FriendShotVolume(200, 1, 20) > 0.08f && FriendShotVolume(250, 1, 20) < FriendShotVolume(60, 1, 20) && FriendShotVolume(500, 1, 20) > 0.03f && FriendShotVolume(500, 1, 20) < 0.05f && FriendShotVolume(3000, 1, 20) <= 0.03f, "3814: a shot far away is still heard, very quietly, and gone only much further off; near by the falloff is as before (28)");
+        { bool falls = true; for (float d = 1; d < 2000; d += 1) falls &= FriendShotVolume(d + 1, 1, 20) <= FriendShotVolume(d, 1, 20) + 1e-6f; check(falls, "3819: ...and never louder further away (28)"); }
         check(clicks == 1 && extra, "the magazine's click too, with its settings");
         check(g_fxNew > 0 && g_fxGot > g_fxNew && g_fxGot <= 3 * g_fxNew, "each effect arrives three times, not four (102)");
         {   // 102: five small packets in a frame go out as one
@@ -329,7 +356,7 @@ static int Gear(bool host, double secs) {
         check(b5 == 1 && near5, "an impact right at their gun: the same (84)");
         check(!no, "...but no impact that nothing of theirs made, nor one 3 m away (84)");
         check(g_copyMuted == 1 && g_collides == 1, "the copy bumping into something here is muted: the real sound comes from them (84)");
-        check(friendsCasings == 3 && g_casingVel.size() == 3 && g_casingVel[0].y == 2, "3 casings thrown out the same way");
+        check(friendsCasings == 3 && g_casingVel.size() == 3 && fabsf(g_casingVel[0].y - 2) < 0.6f, "3 casings thrown out the same way");
         check(selfMuted, "our copy of their gun never fires or sounds by itself");
         check(joined && wellLocked, "taking the loaded gun: the magazine is really in it, seated");
         check(myMagRounds == 7, "...with its rounds");

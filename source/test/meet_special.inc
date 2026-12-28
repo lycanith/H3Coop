@@ -9,7 +9,7 @@ static void SpecialTest() {
     const auto cfg = g_cfg.mode; const Net link = g_link; const auto names = g_names; const auto mine = g_mySpecial; const uint32_t peer = E.peerSession, in = M.inSession;
     uint8_t seed[32], pub[32], sk[64]; SpecialHex(TestSeed(), seed); crypto_eddsa_key_pair(sk, pub, seed); std::string hex; char b[3]; for (uint8_t c : pub) snprintf(b, 3, "%02x", c), hex += b;
     printf("  (key of the test: %s)\n", hex.c_str()); Check(hex == kTestPub, "2480: the public half is what tools/namekey.py works out");
-    g_special[7] = {"Tester", kTestPub}; uint8_t admin[32]; Check(SpecialHex(g_special[0].key, admin) && !strcmp(g_special[0].name, "Admin"), "2481: the list: Admin, with a whole key");
+    g_special[7] = {"Tester", kTestPub}; uint8_t admin[32]; Check(SpecialHex(g_special[0].key, admin) && !strcmp(g_special[0].name, "Admin") && SpecialHex(g_special[1].key, admin) && SpecialOf("mr panda") == 1, "2481: the list: Admin and MrPanda, each with a whole key");
     Check(SpecialOf("Admin") == 0 && SpecialOf("a.d M_in!") == 0 && SpecialOf("Adminette") < 0 && SpecialOf("") < 0 && SpecialOf("...") < 0, "2482: written another way it's the same name, a longer one isn't");
     // the host hears a name over one connection; row 1 is another one
     g_cfg.mode = Config::HOST; g_link.host = true; for (auto& r : g_link.rows) r.state = ROW_FREE; NetRow& r = g_link.rows[0]; r.state = ROW_LIVE; r.player = 1; r.born = 1; memset(r.tx, 3, 32), memset(r.rx, 4, 32);

@@ -25,6 +25,8 @@ struct VendoApi {
     // what turns the Hub's vendos' screens on: Footlong.SharedUI.UIProximitySensor on the Vendo itself
     bool menuOk = false;
     Il2CppObject* sensorType = nullptr;
+    Il2CppObject* volumeType = nullptr;                         // UIVolume
+    size_t offVolCanvas = 0;
     size_t offNearby = 0, offEnter = 0, offExit = 0, offSqrEnter = 0, offSqrExit = 0, offSqrAlways = 0, offSqrAlwaysExit = 0;
     const MethodInfo* mSetState = nullptr;
     // whether you'd be "at it" by the game's own rule while the friend holds it on: its RunProximityLogic
@@ -184,6 +186,7 @@ static void ResolveVendo() {
                     H.mGetComponentsInternal && H.mCompGameObject && !TEST_SWITCH("MENUON_OFF");
         VD.askSensor = VD.menuOk && VD.offUseAngle && VD.mRunSensor && !TEST_SWITCH("MENUOFF_OFF");
     }
+    if (Il2CppClass* S = FindClass("Footlong", "UIVolume")) VD.volumeType = TypeObj(S), VD.offVolCanvas = FieldOff(S, "canvas");
     VD.grabStops = VD.oneScrolls && !TEST_SWITCH("GRABSTOP_OFF");
     // 93: the other apps' pages; WienRpedia's and ConfiguR's are known, any other is learned from its app
     VD.textOk = !TEST_SWITCH("APPPAGES_OFF") && !TEST_SWITCH("VBUTTONS_OFF");
@@ -462,6 +465,7 @@ struct VendoHere {
     bool sensorLooked, atIt, held;  // atIt: you're near it; held: on because of the friend
     float exitWas;        // the sensor's own _sqrExitDistance, while held
     bool shut = false;    // the host doesn't let you use it
+    GcHandle volume = 0;  // ...and the box before it that switches its screen on too (VendoVolume)
     float exitOpen = 0, openWas[3] = {};  // ...the sensor's own _sqrExitDistance, meanwhile, and its three others
     bool angleWas;        // and its _useViewAngle
     double askedAt;       // when the game's rule was last asked whether you're at it
@@ -1757,6 +1761,31 @@ static void VendoSpitsOut() {  // guest: yours, let go of in the chute
     }
 }
 
+// 134: a vendo's screen has a second switch: a box before the machine (UIVolume, "UI volume" in both prefabs)
+static void VendoVolume(VendoHere& v, bool rests) {
+    static const bool off = TEST_SWITCH("VENDOVOLUME_OFF");
+    if (off || !VD.volumeType || !VD.offVolCanvas || !VD.offOs || !H.mBehaviourEnabled || !rests == !v.volume) return;
+    auto enable = [](Il2CppObject* c, bool on) { ((void (*)(Il2CppObject*, bool, const MethodInfo*))MethodPtr(H.mBehaviourEnabled))(c, on, H.mBehaviourEnabled); };
+    if (!rests) {
+        Il2CppObject* c = il2cpp_gchandle_get_target(v.volume);
+        if (UAlive(c)) enable(c, true);
+        FreeHandle(v.volume);
+        v.volume = 0;
+        return;
+    }
+    Il2CppObject* m = il2cpp_gchandle_get_target(v.h);
+    Il2CppObject* screen = UAlive(m) ? VendoGo(RefAt(m, VD.offOs)) : nullptr;
+    void* arr = UAlive(screen) ? GetComponentsDeep(VendoGo(m), VD.volumeType) : nullptr;
+    for (size_t i = 0; arr && i < il2cpp_array_length(arr) && !v.volume; i++) {
+        Il2CppObject* c = (Il2CppObject*)ArrayAt(arr, i);
+        if (!UAlive(c) || VendoGo(RefAt(c, VD.offVolCanvas)) != screen) continue;
+        v.volume = il2cpp_gchandle_new(c, false);
+        enable(c, false);
+        static int logs = 0;
+        if (LogMore(logs, 20)) LOG("134: the box before the vendo at (%.1f, %.1f, %.1f) that switches its screen on rests too", v.pos.x, v.pos.y, v.pos.z);
+    }
+}
+
 static void MenuFrame(VendoHere& v, bool together) {
     if (!VD.menuOk) return;
     if (!v.sensorLooked) {
@@ -1791,6 +1820,7 @@ static void MenuFrame(VendoHere& v, bool together) {
         v.shut = false, *exit = v.exitOpen;
         for (int k = 0; k < 3; k++)
             if (reach[k] && *reach[k] < 0) *reach[k] = v.openWas[k];
+        VendoVolume(v, false);
         shutLog("on again");
     }
     bool want = false;
@@ -1819,6 +1849,7 @@ static void MenuFrame(VendoHere& v, bool together) {
         v.shut = true, v.exitOpen = *exit;
         for (int k = 0; k < 3; k++) v.openWas[k] = reach[k] ? *reach[k] : 0;
         shutLog("off: the host keeps storage and money to themselves");
+        VendoVolume(v, true);
     }
     if (shut) {  // every time: the game works the distances out again when the machine wakes up
         *exit = -1;
@@ -1862,6 +1893,7 @@ static void ForgetVendos() {
         il2cpp_gchandle_free(v.h);
         FreeHandle(v.state);
         FreeHandle(v.sensor);
+        FreeHandle(v.volume);
         ForgetScrolls(v);
         ForgetButtons(v);
         ForgetViews(v);
@@ -1948,7 +1980,7 @@ static void VendoFrame(double now, bool together) {
             NLOG("vendo: you %s the settings: %s", v.own ? "opened" : "left", v.own ? "what's in them is only on your screen" : "your screen is shared again");
             v.since = now, v.tried = -1e9;
         }
-        bool ready = os && !v.own;
+        bool ready = os && !v.own && !v.shut;  // 134: on one that's off for you nothing is pressed or told
         ButtonsFrame(v, ready, now, together);  // before ScrollsFrame: the presses are in the same messages
         ViewsFrame(v, ready, now, together);    // vview; the same
         if (VD.scrollOk) ScrollsFrame(v, ready, now, together);
@@ -1992,7 +2024,7 @@ static void VendoFrame(double now, bool together) {
             SendWhole(v, os, 1, true, now);
         }
         const float ax = v.pos.x - g_myHeadPos.x, ay = v.pos.y - g_myHeadPos.y, az = v.pos.z - g_myHeadPos.z;
-        if (VendoAllOn() && together && KeeperKnown() && v.known && !v.own && !v.waiting && now - v.checkAt > 1.0 && now - v.turnedAt > 1.0 && ax * ax + ay * ay + az * az < 8.f * 8.f) {
+        if (VendoAllOn() && together && KeeperKnown() && v.known && !v.own && !v.shut && !v.waiting && now - v.checkAt > 1.0 && now - v.turnedAt > 1.0 && ax * ax + ay * ay + az * az < 8.f * 8.f) {
             v.checkAt = now;
             SendWhole(v, os, 2, false, now);
         }

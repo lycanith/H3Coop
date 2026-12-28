@@ -149,6 +149,7 @@ static void PassBy(NetItem& n, bool on) {
     if (UAlive(rb)) ((void (*)(Il2CppObject*, bool, const MethodInfo*))MethodPtr(H.mRbDetect))(rb, !on, H.mRbDetect);
 }
 // Where theirs is on the move, or in their hand but not a loose body here, or has just come, it goes through what you hold
+static bool HeldFlungNow(const NetItem& n);  // heldforce.inc
 static bool NoWallsOn() {
     static int off = -1;
     if (off < 0 || TEST_SWITCH("HELD_TEST")) off = TEST_SWITCH("NOWALLS_OFF");
@@ -174,6 +175,7 @@ static bool NoWall(NetItem& n, double now) {
 }
 // What your friend has on their belt, rig, back or in a pocket is a copy that's held still and moved along with their body
 static bool RigPassOn() { static const bool off = TEST_SWITCH("RIGPASS_OFF"); return !off; }
+static bool BeltNear(const NetItem& n);  // belts.inc
 static bool OnTheirBody(const NetItem& n) {
     if (n.mine || n.lookalike || !UAlive(n.key) || KeyVrb(n.key) != n.key) return false;
     const NetItem* p = &n;
@@ -181,12 +183,15 @@ static bool OnTheirBody(const NetItem& n) {
     return p && !p->mine && p->kind == NK_BODY;
 }
 #include "magmeet.inc"  // 5: the friend's magazines are solid
+static bool ClipMeets(NetItem& n, double now);  // clips.inc
 static void NudgeKids() {
     bool held = false, worn = false;
     for (auto& n : g_net) held |= !n.mine && (n.kind == NK_LEFT || n.kind == NK_RIGHT) && HeldIsFree(n), worn |= !n.mine && n.kind == NK_BODY;  // 120: heldforce.inc
     worn = worn && RigPassOn();
+    bool flung = false;
+    for (auto& n : g_net) flung |= !n.mine && HeldFlungNow(n);
     const bool walls = !NoWallsOn(), near = !walls && (UAlive(g_held[0].vrb) || UAlive(g_held[1].vrb));
-    if (!g_nudged && !g_passing && !held && !near && !worn && g_magMeet.empty()) return;
+    if (!g_nudged && !g_passing && !flung && !held && !near && !worn && g_magMeet.empty()) return;
     const double now = NowSec();
     g_passing = false;
     for (auto& n : g_net) {
@@ -202,8 +207,9 @@ static void NudgeKids() {
             }
         }
         if (!in && near) in = NoWall(n, now);
-        if (in && MagMeets(n, now)) in = false;
-        if (worn && OnTheirBody(n)) {
+        if (in && (MagMeets(n, now) || ClipMeets(n, now))) in = false;
+        if (flung && HeldFlungNow(n)) in = true;
+        if (worn && OnTheirBody(n) && !BeltNear(n)) {  // 134: within reach of an empty hand it's there, to be taken
             static int logs = 0;
             if (!in && !n.passBy && LogMore(logs, 40)) NLOG("133: your friend's %s is on their body: it hits nothing here until it's in a hand or down again", NN(n));
             in = true;
@@ -211,6 +217,7 @@ static void NudgeKids() {
         if (in != n.passBy) PassBy(n, in);
         g_passing |= in;
     }
+    if (held) AttachMeets(now);
     if (!g_magMeet.empty()) MagMeetFrame(now);
 }
 static void NudgeLetLoose(NetItem& n) {

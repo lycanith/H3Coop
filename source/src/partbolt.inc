@@ -16,7 +16,7 @@ static struct {
     size_t motion = 0, axis = 0, move = 0, rot = 0, radius = 0, angle = 0;
     size_t pull = 0, pullWas = 0, lift = 0, liftWas = 0;
     size_t locked = 0, unlocked = 0, back = 0, backAt = 0;  // as the last frame left it (may be missing)
-    const MethodInfo *mDraw = nullptr, *mLocal = nullptr, *mHeld = nullptr, *mUpdate = nullptr;
+    const MethodInfo *mDraw = nullptr, *mLocal = nullptr, *mHeld = nullptr, *mUpdate = nullptr, *mPalm = nullptr;
 } BO;
 typedef void (*BoltUpdateFn)(Il2CppObject*, const MethodInfo*);
 static BoltUpdateFn orig_BoltUpdate = nullptr;
@@ -32,14 +32,14 @@ static void ResolveBolt() {
         BO.lift = FieldOff(B, "<boltUnlockNrm>k__BackingField"), BO.liftWas = FieldOff(B, "<boltUnlockNrmPrev>k__BackingField");
         BO.locked = FieldOff(B, "<lockedPrev>k__BackingField"), BO.unlocked = FieldOff(B, "<unlockedPrev>k__BackingField"), BO.back = FieldOff(B, "<fullyOpenPrev>k__BackingField"), BO.backAt = FieldOff(B, "fullyOpenThreshold");
         BO.mDraw = FindMethod(B, "UpdateAnimation", 0), BO.mLocal = FindMethod(B, "get_BoltLocalTransform", 0), BO.mHeld = FindMethod(P, "get_IsBeingHeld", 0);
-        BO.mUpdate = FindMethod(G, "Update", 0);
+        BO.mUpdate = FindMethod(G, "Update", 0), BO.mPalm = FindMethod(B, "GetHandGrabPositionLocal", 1);
         BO.ok = BO.gunType && BO.gBolt && BO.grab && BO.tr && BO.trTurn && BO.useTurn && BO.len && BO.motion && BO.axis && BO.move && BO.rot && BO.radius && BO.angle && BO.pull &&
                 BO.pullWas && BO.lift && BO.liftWas && BO.mDraw && BO.mLocal && BO.mHeld && H.mGetLocalPos && H.mSetLocalPos && H.mGetLocalRot && H.mSetLocalRot && BO.mUpdate && MethodPtr(BO.mUpdate) &&
                 !TEST_SWITCH("BOLT_OFF");
         if (BO.ok) SwapMethodPtr(BO.mUpdate, (void*)hk_BoltUpdate, (void**)&orig_BoltUpdate);
         BO.ok = BO.ok && orig_BoltUpdate;
     }
-    LOG("the bolt of the friend's bolt action: %s (120)", BO.ok ? "you can work it" : "only they can work it");
+    LOG("the bolt of the friend's bolt action: %s; it follows your palm as your own does: %s (120)", BO.ok ? "you can work it" : "only they can work it", !BO.mPalm ? "missing" : PieceOn("BOLTPALM_OFF") ? "yes" : "switched off");
 }
 static Il2CppObject* BoltGunOf(NetItem& n) { return FirstIn(n, BO.gunType); }
 static Il2CppObject* BoltOfGun(Il2CppObject* gun) { return UAlive(gun) ? RefAt(gun, BO.gBolt) : nullptr; }
@@ -132,6 +132,30 @@ static void BoltHeldUp(uint32_t id, Bolted& r, Il2CppObject* b, float before, do
         r.mute = true, BoltRest(r);
     }
 }
+// How a bolt went with a hand, your own gun's and the friend's beside each other in the log
+struct BoltFelt { float x = 0, step = 0; int lift = 0, pull = 0; double at = 0; char name[40] = ""; };
+static void BoltFeel(BoltFelt& f, const char* name, float x, bool theirs, double now) {
+    const float d = fabsf(x - f.x);
+    if (d > 1e-4f) {
+        if (f.at) f.step = fmaxf(f.step, d);
+        if (x > 0.02f && x < 0.98f) f.lift++;
+        else if (x > 1.02f && x < 1.98f) f.pull++;
+        f.x = x, f.at = now;
+        snprintf(f.name, sizeof(f.name), "%s", name);
+    } else if (f.at && now - f.at > 1) {
+        static int logs = 0;
+        if ((f.lift || f.step > 0.3f) && LogMore(logs, 30)) NLOG("the bolt of %s %s: %d picture(s) with the handle on its way, %d with the bolt on its way, at most %.2f in one (120)", theirs ? "your friend's" : "your own", f.name, f.lift, f.pull, f.step);
+        f = BoltFelt(), f.x = x;
+    }
+}
+static void BoltOwnFeel(Il2CppObject* gun, Il2CppObject* b, float before) {  // only what moved
+    static BoltFelt f;
+    static Il2CppObject* of = nullptr;  // only compared
+    const float x = BoltX(b);
+    if (x == before && of != gun) return;
+    if (of != gun) f = BoltFelt(), f.x = before, of = gun;
+    BoltFeel(f, "gun", x, false, NowSec());
+}
 static void hk_BoltUpdate(Il2CppObject* gun, const MethodInfo* m) {
     for (auto& i : g_bolted) {
         Bolted& r = i.second;
@@ -147,7 +171,10 @@ static void hk_BoltUpdate(Il2CppObject* gun, const MethodInfo* m) {
         if (again != g_bolted.end()) BoltHeldUp(id, again->second, b, before, now);
         return;
     }
+    Il2CppObject* own = BoltOfGun(gun);
+    const float before = own ? BoltX(own) : 0;
     orig_BoltUpdate(gun, m);
+    if (own) BoltOwnFeel(gun, own, before);
 }
 static void ForgetBolted(Bolted& r) { FreeHandle(r.gun), r.gun = 0, r.told = false, BoltRest(r); }
 // So many ends in this hold, the last one `end`: those not done yet are due
@@ -211,6 +238,9 @@ struct MyBolt {
     GcHandle fw = 0;
     Vec3 spot = {};                              // where it was taken hold of, as BoltLocalTransform sees it
     float base = 0, x = 0;                       // where the bolt was then; where your hand has it
+    float lift = 0, pull = 0;                    // the same as the game's two numbers (BoltByPalm)
+    double at = 0;
+    BoltFelt felt;
     int posAt = 0, rotAt = 0;                    // which of the item's moving parts show where it is
     BoltLook look[kBoltLooks];
     uint8_t end = BE_NONE;
@@ -256,9 +286,10 @@ static bool OwnerHandOn(NetItem& n) {
 }
 static Il2CppObject* BoltTurnTr(Il2CppObject* b) { return RefAt(b, BoolAt(b, BO.useTurn) ? BO.trTurn : BO.tr); }
 static Quat LocalRot(Il2CppObject* t) { return ((Quat(*)(Il2CppObject*, const MethodInfo*))MethodPtr(H.mGetLocalRot))(t, H.mGetLocalRot); }
-static void ShowBolt(Il2CppObject* b, float x) {
+static void ShowBolt(Il2CppObject* b, float x, float lift = -1) {
     const float p = FloatAt(b, BO.pull), pw = FloatAt(b, BO.pullWas), u = FloatAt(b, BO.lift), uw = FloatAt(b, BO.liftWas);
     SetBoltX(b, x);
+    if (lift >= 0) FloatAt(b, BO.lift) = lift;
     FloatAt(b, BO.liftWas) = -1;  // it turns the handle only when that changed
     SafeCall(BO.mDraw, b, nullptr, "showing a bolt");
     FloatAt(b, BO.pull) = p, FloatAt(b, BO.pullWas) = pw, FloatAt(b, BO.lift) = u, FloatAt(b, BO.liftWas) = uw;
@@ -306,6 +337,40 @@ static float BoltFromHand(Il2CppObject* b, float base, float cur, Vec3 d) {
     return u < 0.03f ? 0.f : u;
 }
 
+// The game's own way, word for word (BoltAction.OnBoltGrab, the first half of Update)
+static bool BoltPalm(Il2CppObject* b, int hand, Vec3* at) {
+    Il2CppObject* ih = BO.mPalm && g_netPlayer && PieceOn("BOLTPALM_OFF") ? HandOf(g_netPlayer, hand) : nullptr;
+    void* a[1] = {ih};
+    Il2CppObject* v = UAlive(ih) ? SafeInvoke(BO.mPalm, b, a, "where your palm is at a bolt") : nullptr;
+    if (!v) return false;
+    *at = *(Vec3*)((char*)v + 0x10);
+    return SaneF(at->x) && SaneF(at->y) && SaneF(at->z);
+}
+static float BoltTo(float x, float to, float most) { return fabsf(to - x) <= most ? to : x + (to > x ? most : -most); }
+static float Clamp1(float v) { return v > 1 ? 1.f : v > 0 ? v : 0.f; }
+static float ClipBoltStop(NetItem& gun);  // below
+static void BoltByPalm(Il2CppObject* b, MyBolt& r, Vec3 hand, float stop, double now) {
+    const float u0 = fminf(r.base, 1.f), p0 = fmaxf(r.base - 1, 0.f), len = FloatAt(b, BO.len), dt = (float)fmin(fmax(now - r.at, 0.0), 0.05);
+    r.at = now;
+    const Vec3 d = VAdd(hand, r.spot, -1.f);
+    float to = 0, way = FloatAt(b, BO.move);
+    bool can = true;
+    if (*(int*)((char*)b + BO.motion) == 1) {
+        const int ax = *(int*)((char*)b + BO.axis);
+        if (way != 0) to = u0 + (ax == 0 ? d.x : ax == 1 ? d.y : d.z) / way;
+    } else {
+        const float rot = FloatAt(b, BO.rot), rad = FloatAt(b, BO.radius), from = FloatAt(b, BO.angle), a = (u0 * rot + from) * 0.0174533f;
+        way = rot * 0.0174533f * rad;
+        can = hand.x * hand.x + hand.y * hand.y > rad * rad / 16;  // too near the middle to say
+        if (rot != 0) to = (atan2f(d.y + rad * sinf(a), d.x + rad * cosf(a)) * 57.2958f - from) / rot;
+    }
+    if (r.pull >= 0.01f) to = fmaxf(r.lift, Clamp1((r.pull - 0.01f) / 0.01f)), can = true;
+    if (can && SaneF(to)) r.lift = BoltTo(r.lift, Clamp1(to), 2.5f * dt / fmaxf(fabsf(way), 1e-3f));
+    const float back = len == 0 ? 0.f : r.lift > 0.98f ? Clamp1(p0 + d.z / len) : fminf(r.pull, Clamp1((1 - r.lift - 0.02f) / 0.02f));
+    r.pull = BoltTo(r.pull, back, 2.5f * dt / fmaxf(fabsf(len), 1e-3f));
+    if (stop > 0) r.lift = 1, r.pull = fmaxf(r.pull, stop);
+    r.x = r.pull > 0.01f ? 1 + r.pull : r.lift;
+}
 struct BoltTheirsT { uint32_t gun = 0, epoch = 0; };
 static PerFriend<BoltTheirsT> g_boltTheirsOf;
 #define g_boltTheirs g_boltTheirsOf[g_who]  // the gun whose owner has a hand on its bolt
@@ -339,13 +404,16 @@ static void BoltHeld(NetItem& gun, PartHold& p, int hand, double now) {
     Vec3 to, from;
     if (!UAlive(at) || !UAlive(local) || !UAlive(tr) || !UAlive(tt) || !PartnerPull(p, hand, &to, &from)) return PartnerLetGo(hand);
     if (g_myBolt[!hand].gun == gun.id && PartnerHolding(!hand)) return PartnerLetGo(hand);  // one hand at a time
-    const Vec3 in = InPose(ReadPose(local), to);
+    Vec3 in;
+    const bool palm = BoltPalm(b, hand, &in);
+    if (!palm) in = InPose(ReadPose(local), to);
     if (p.user == 1) {
         p.user = 2, r.spot = in;
         const Vec3 lp = LocalPos(tr);
         const Quat lq = LocalRot(tt);
         for (int i = 0; i < kBoltLooks; i++) ShowBolt(b, i * 0.05f), r.look[i] = {LocalPos(tr), LocalRot(tt)};
-        r.base = r.x = BoltLooksLike(r, b, lp, lq);
+        r.base = r.x = BoltLooksLike(r, b, lp, lq), r.at = now;
+        r.lift = fminf(r.base, 1.f), r.pull = fmaxf(r.base - 1, 0.f), r.felt.x = r.base;
         r.end = r.base > 1.9f ? BE_BACK : r.base < 0.03f ? BE_SHUT : BE_NONE;
         void* arr = PartsOf(gun);
         for (uint32_t i = 1; arr && i < gun.partCount; i++) {
@@ -353,7 +421,9 @@ static void BoltHeld(NetItem& gun, PartHold& p, int hand, double now) {
             if ((Il2CppObject*)ArrayAt(arr, i) == tt) r.rotAt = (int)i;
         }
     }
-    r.x = BoltFromHand(b, r.base, r.x, VAdd(in, r.spot, -1.f));
+    if (palm) BoltByPalm(b, r, in, ClipBoltStop(gun), now);
+    else r.x = BoltFromHand(b, r.base, r.x, VAdd(in, r.spot, -1.f));
+    BoltFeel(r.felt, NN(gun), r.x, true, now);
     const uint8_t end = r.x > 1.95f ? BE_BACK : r.x < 0.03f ? BE_SHUT : BE_NONE;
     const bool reached = end && end != r.end;
     if (reached) {
@@ -371,10 +441,10 @@ static void BoltHeld(NetItem& gun, PartHold& p, int hand, double now) {
         if (!r.slowSince) r.slowSince = now;
         if (!r.stuck && now - r.slowSince > 0.6) {
             r.stuck = true;
-            NLOG("the bolt of your friend's %s doesn't come along in their game (120)", NN(gun));
+            NLOG("the bolt of your friend's %s doesn't come along in their game: your hand has it at %.2f, theirs is at %.2f (0 shut, 1 the handle up, 2 all the way back), begun at %.2f (120)", NN(gun), r.x, theirs, r.base);
         }
     } else r.slowSince = 0, r.stuck = false;
-    ShowBolt(b, r.stuck ? theirs : r.x);
+    ShowBolt(b, r.stuck ? theirs : r.x, palm && !r.stuck ? r.lift : -1);
     LeadAt(hand, gun, b, g, true, fmaxf(0.f, r.x - 1), QRot(GetRot(local), {0, 0, FloatAt(b, BO.len)}), r.stuck, now);  // rackrounds.inc: the rounds on it
     if (now - r.sentAt >= 1.0 / 30 || reached) SayBolt(r, gun, at, hand, now);
 }
@@ -407,6 +477,30 @@ static void BoltTheirs(NetItem& n, uint32_t hold, bool on) {  // their own hand 
 
 // It's yours now, with its bolt as it stood with them
 static std::unordered_set<uint32_t> g_boltTheirsYet;  // theirs until now
+static void BoltInside(Il2CppObject* b, float x) {
+    SetBoltX(b, x);
+    FloatAt(b, BO.pullWas) = FloatAt(b, BO.pull), FloatAt(b, BO.liftWas) = FloatAt(b, BO.lift);
+    if (BO.locked) *(bool*)((char*)b + BO.locked) = x < 0.02f;
+    if (BO.unlocked) *(bool*)((char*)b + BO.unlocked) = x > 0.98f;
+    if (BO.back && BO.backAt) *(bool*)((char*)b + BO.back) = x - 1 >= FloatAt(b, BO.backAt);
+}
+//  A clip only goes into an open rifle, and pushes no round into a shut one: the copy's bolt is open inside while a clip sits in it
+static void BoltForClip(NetItem& gun, bool open) {
+    Il2CppObject* b = BO.ok && !gun.mine && UAlive(gun.key) ? BoltOfGun(BoltGunOf(gun)) : nullptr;
+    if (b) BoltInside(b, open ? 2.f : 0.f);
+}
+// How far back a clip in their rifle keeps the bolt: the game's own answer. 0: nothing does
+static float ClipBoltStop(NetItem& gun) {
+    float at = 0;
+    for (auto& s : g_clipNats) {
+        NetItem* n = s.gun == gun.id && CN.mStop ? NetById(s.clip) : nullptr;
+        Il2CppObject* o = n ? ClipNatSocket(*n) : nullptr;
+        float f = 0;
+        void* a[1] = {&f};
+        if (o && BoxedBool(SafeInvoke(CN.mStop, o, a, "what a clip does to a bolt")) && SaneF(f)) at = fmaxf(at, f);
+    }
+    return at;
+}
 static void BoltTaken(NetItem& n) {
     Il2CppObject *b = BoltOfGun(BoltGunOf(n)), *tr = b ? RefAt(b, BO.tr) : nullptr, *tt = b ? BoltTurnTr(b) : nullptr;
     if (!UAlive(tr) || !UAlive(tt)) return;
@@ -419,10 +513,7 @@ static void BoltTaken(NetItem& n) {
     SetBoltX(b, x);
     FloatAt(b, BO.liftWas) = -1;
     SafeCall(BO.mDraw, b, nullptr, "a bolt as it stood");
-    FloatAt(b, BO.pullWas) = FloatAt(b, BO.pull), FloatAt(b, BO.liftWas) = FloatAt(b, BO.lift);
-    if (BO.locked) *(bool*)((char*)b + BO.locked) = x < 0.02f;
-    if (BO.unlocked) *(bool*)((char*)b + BO.unlocked) = x > 0.98f;
-    if (BO.back && BO.backAt) *(bool*)((char*)b + BO.back) = x - 1 >= FloatAt(b, BO.backAt);
+    BoltInside(b, x);
     NLOG("%s is yours now, with its bolt as it stood in your friend's game: %.2f, it was %.2f inside (0 shut, 1 the handle up, 2 all the way back) (120)", NN(n), x, was);
 }
 static void BoltOwners() {

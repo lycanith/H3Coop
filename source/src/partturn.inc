@@ -85,7 +85,7 @@ static bool TightNear(uint8_t kind, float turns) { return !kind && turns > 0 && 
 
 // ==== owner: the friend's hand on it ====
 
-struct Turned { GcHandle on = 0; uint8_t kind = 0; PartSaid said; uint32_t hold = 256, seq = 0; float want = 0; };  // on: the attachment, or the QDMuzzleInteraction
+struct Turned { GcHandle on = 0; uint8_t kind = 0; PartSaid said; uint32_t hold = 256, seq = 0; float want = 0; bool last = false; };  // on: the attachment, or the QDMuzzleInteraction
 static std::unordered_map<uint64_t, Turned> g_turned;  // item id << 8 | the thread's name: one hand on the brake, one on the suppressor
 static bool YourHandOn(Il2CppObject* comp, uint8_t kind) {  // is a hand of yours on that body itself?
     Il2CppObject* att = kind && TU.qAtt && TurnFix() ? RefAt(comp, TU.qAtt) : nullptr;  // a collar may sit on an object below its attachment
@@ -108,7 +108,11 @@ static Il2CppObject* TurnHand(NetItem& n, const HandEntry& e, double now) {  // 
     if (k >= th.size() || TurnName(th[k]) != name)  // one has a part more: by its name
         for (k = 0; k < th.size() && TurnName(th[k]) != name;) k++;
     Il2CppObject *comp = k < th.size() ? il2cpp_gchandle_get_target(th[k].h) : nullptr, *self = nullptr;
-    if (!UAlive(comp) || !TurnsOf(th[k], &self) || YourHandOn(comp, th[k].kind) || PuppetTurns(n, comp, th[k].kind, self)) return nullptr;
+    float* left = UAlive(comp) ? TurnsOf(th[k], &self) : nullptr;
+    if (!left || YourHandOn(comp, th[k].kind)) return nullptr;
+    // 0.65 Their hand is a real one here too, that took hold 50 ms later and counts by itself
+    const bool pup = PuppetTurns(n, comp, th[k].kind, self), last = pup && (e.flags & PF_END) && fabsf(e.a[0] - *left) < 0.35f && PieceOn("TURNLAST_OFF");
+    if (pup && !last) return nullptr;
     Turned& r = g_turned[(uint64_t)n.id << 8 | (TurnFix() ? name : 0)];
     if (r.said.hand && now - r.said.at < 0.3 && !PartHandTakes(r.said, HandNo(e.hand), now) && (r.said.hand - 1) / 2 != g_who - 1) return CallObj0(H.mCompTransform, comp);  // another friend's
     if (r.hold != hold) {
@@ -117,7 +121,7 @@ static Il2CppObject* TurnHand(NetItem& n, const HandEntry& e, double now) {  // 
         r.hold = hold, r.seq = 0;
     }
     if (seq <= r.seq || !PartHandTakes(r.said, HandNo(e.hand), now)) return CallObj0(H.mCompTransform, comp);
-    r.seq = seq, r.want = e.a[0];
+    r.seq = seq, r.want = e.a[0], r.last = last;
     if (!r.on || il2cpp_gchandle_get_target(r.on) != comp) FreeHandle(r.on), r.on = il2cpp_gchandle_new(comp, false), r.kind = th[k].kind;
     if (e.flags & PF_END) {
         r.said = {}, r.said.at = now;
@@ -362,6 +366,7 @@ static bool BeamHas(Il2CppObject* in) {
                 BM.tried = true;
                 if (Il2CppClass* K = FindClass("Footlong", "InteractionHand")) BM.offLine = FieldOff(K, "distanceGrabLine"), BM.offOn = FieldOff(K, "distanceGrabActive"), BM.offHover = FieldOff(K, "distanceGrabHovering");
             }
+            if (PalmOutOfGun(n, h, gp)) return true;  // magpalm.inc
             if (MagJumped(h, n)) {  // from the magazine that goes into it: partmag.inc
                 BeamForget(b);
                 b.at = NowSec(), b.in = il2cpp_gchandle_new(in, false);
@@ -517,7 +522,7 @@ static void TurnFrame(double now) {  // after PartnerFrame
         NetItem::Thread* t = n && n->mine && UAlive(n->key) && UAlive(comp) ? ThreadOn(*n, comp) : nullptr;
         float* left = t ? TurnsOf(*t, &self) : nullptr;
         TurnWay w;
-        if (!left || now - r.said.at > 0.6 || !n->heldLocal || YourHandOn(comp, r.kind) || !TurnWayOf(*t, self, w) || PuppetTurns(*n, comp, r.kind, self)) {
+        if (!left || now - r.said.at > 0.6 || !n->heldLocal || YourHandOn(comp, r.kind) || !TurnWayOf(*t, self, w) || (!r.last && PuppetTurns(*n, comp, r.kind, self))) {
             FreeHandle(r.on);
             i = g_turned.erase(i);
             continue;
@@ -527,7 +532,7 @@ static void TurnFrame(double now) {  // after PartnerFrame
         if (was == want) continue;
         float v = was + (want - was) * (1 - expf(-dt * 30));
         TurnTo(*t, self, fabsf(v - want) < 0.004f ? want : v);
-        ThreadLog(*n, *t, self, was, want, now, true);
+        ThreadLog(*n, *t, was, want, now, true);
     }
     TurnsLeft();
     TurnsAlone(now);

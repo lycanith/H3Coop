@@ -240,6 +240,14 @@ static void Title() {  // the host quits to the title; the friend stays in the H
         Frames(60, [] { return Said(MS_CONNECTED) && PeerLive(); }); Check(Said(MS_CONNECTED) && PeerLive(), "1496: the host came back with the button: together again"); Tell("done", "x"); Frames(1);
     }
 }
+static void Quit() {  // a guest by code quits to the title; the code is too old by then; "Back to last lobby"
+    if (g_host) { Ctl("{\"life\":12}"); MeetGo(MEET_HOST, "", false); Frames(10, [] { return Said(MS_WAITING); }); Tell("code", M_.code); }
+    else MeetGo(MEET_JOIN, Hear("code"), false);
+    Frames(30, [] { return Said(MS_CONNECTED); }); ToHub(); Frames(8, [] { return PeerLive() && E.peerSession; }); Tell(g_host ? "h1" : "j1", "x"); Hear(g_host ? "j1" : "h1"); Frames(2);
+    if (g_host) { Hear("off", 40); Frames(13); Tell("old", "x"); Frames(50, [] { return NetSilent(g_link, NowSec()) < 1 && PeerLive(); }); Check(PeerLive(), "5416: a guest quit to the title and came back when the code was long too old (129)"); Hear("done", 30); return; }
+    g_menu = true; g_sceneName = "Menu"; Frames(1); const bool off = M_.role == MEET_NOBODY && MeetCanReturn() == MEET_JOIN; Tell("off", "x"); Hear("old", 40);
+    MeetGo(MeetCanReturn(), "", true); Frames(50, [] { return Said(MS_CONNECTED); }); Check(off && Said(MS_CONNECTED), "5417: ...the button brings them back"); ToHub(); Frames(4, [] { return PeerLive(); }); Tell("done", "x"); Frames(1);
+}
 static void Crash() {  // started twice in the same folder
     bool again = access((std::string(g_dir) + "/once").c_str(), F_OK) == 0;
     if (!again) {
@@ -275,6 +283,20 @@ static void Crash2() {  // the joiner's game crashes, the host's goes on
     if (!again) { MeetGo(MEET_JOIN, Hear("code"), false); Frames(30, [] { return Said(MS_CONNECTED); }); fclose(fopen((std::string(g_dir) + "/once").c_str(), "wb")); return; }
     Frames(0.3); Tell("joiner-again", "x"); MeetGo(MeetCanReturn(), "", true);
     Frames(50, [] { return Said(MS_CONNECTED); }); Check(Said(MS_CONNECTED), "925: the joiner gets back into their seat"); ToHub(); Frames(3); Tell("done", "x"); Frames(2);
+}
+static void Gone(bool crash) {  // the joiner's game crashes for good, or only loads for a long time: the host sees which
+    if (g_host) {
+        MeetGo(MEET_HOST, "", false); Frames(10, [] { return Said(MS_WAITING); }); Tell("code", M_.code);
+        Frames(30, [] { return Said(MS_CONNECTED); }); ToHub(); Frames(4, [] { return PeerLive(); }); const bool met = g_haveRemote && E.peerSession;
+        Tell("met", "x"); Frames(4, [] { return NetSilent(g_link, NowSec()) > 1; }); const double t0 = NowSec() - 1;
+        Frames(crash ? 60 : 43, [] { return !g_haveRemote; }); const double took = NowSec() - t0; printf("  (%s: %s after %.0f s)\n", crash ? "crashed" : "loading", g_haveRemote ? "still there" : "forgotten", took);
+        if (crash) Check(met && !g_haveRemote && took > 12 && took < 50, "926: the friend's game crashed: gone as soon as the way is dead, not after 90 s (143)");
+        else Check(met && g_haveRemote && E.peerSession && took > 40, "927: the friend's game loads for 45 s: the way still answers, they stay (143)");
+        return;
+    }
+    MeetGo(MEET_JOIN, Hear("code"), false); Frames(30, [] { return Said(MS_CONNECTED); }); ToHub(); Hear("met");
+    if (crash) _exit(0);
+    usleep(47 * 1000000);  // no frame, nothing sent: only the connection's own thread goes on
 }
 static void Wrong() {  // one side alone: everything that can go wrong with a code
     auto join = [](const std::string& c, uint8_t want, double secs = 8) { MeetGo(MEET_JOIN, c, false); Frames(secs, [=] { return Said(want); }); return Said(want); };
@@ -358,7 +380,7 @@ int main(int argc, char** argv) {
     if (s == "play") SpecialSetup();
     Frames(0.7);
     Check(!g_link.npsk && !g_meetNet, "899: nothing chosen yet: as before");
-    if (s == "play" || s == "online") Play(s == "online"); else if (s == "title") Title(); else if (s == "crash") Crash(); else if (s == "crash2") Crash2(); else if (s == "wrong") Wrong(); else if (s == "rules") Rules(); else if (s == "menu") MenuTest(); else if (s == "wrist") WristTest(), WristLobbyTest(); else if (s == "wcoop") WcTest(); else if (s == "pause") PauseTest(); else if (s == "public") PublicTest(); else if (s == "lobby") LobbyTest(), SpecialTest(); else if (s == "pages") PagesTest(); else if (s == "names") NamesTest(), NoticeTest(), WhoTest(); else if (s == "ban") BanTest();
+    if (s == "play" || s == "online") Play(s == "online"); else if (s == "title") Title(); else if (s == "quit") Quit(); else if (s == "crash") Crash(); else if (s == "crash2") Crash2(); else if (s == "crash3" || s == "load") Gone(s == "crash3"); else if (s == "wrong") Wrong(); else if (s == "rules") Rules(); else if (s == "menu") MenuTest(); else if (s == "wrist") WristTest(), WristLobbyTest(); else if (s == "wcoop") WcTest(); else if (s == "pause") PauseTest(); else if (s == "public") PublicTest(); else if (s == "lobby") LobbyTest(), SpecialTest(); else if (s == "pages") PagesTest(); else if (s == "names") NamesTest(), NoticeTest(), WhoTest(); else if (s == "ban") BanTest();
     printf(g_fails ? "SOME FAILED\n" : "ALL OK\n");
     _exit(g_fails ? 1 : 0);
 }

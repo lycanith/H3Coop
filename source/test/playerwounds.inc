@@ -21,6 +21,7 @@ static Il2CppObject* PwInvoke(const MethodInfo* m, void* self, void** a, Il2CppO
     return g_pwWas(m, self, a, exc);
 }
 static void PlayerWoundsTest(const std::function<void(bool, const char*)>& check) {
+    for (int i = 0; i < kMaxPlayers; i++) g_burstOf[i].tried = true;  // burst.inc: not looked up here
     auto pwWas = PW; auto wdWas = WD; auto rWas = R; auto dogWas = g_dog; auto cfgWas = g_cfg.mode; auto playerWas = g_netPlayer; auto headWas = U.mPlayerHead; auto floorWas = g_myFloor; auto outWas = M.out; auto addWas = orig_AddDamage; auto dmgWas = orig_PlayerDamage;
     uint32_t peerWas = E.peerSession, levelWas = g_netLevel; const bool haveWas = g_haveRemote; const double recvWas = g_lastRecv; auto deathWas = g_myDeath; auto wornWas = g_wornOn; auto hitWas = S.mHitVfx; g_pwWas = il2cpp_runtime_invoke; il2cpp_runtime_invoke = PwInvoke;
     static FObj *me = New(&kObj, "Player"), *head = New(&kTr), *mirror = New(&kRend), *dog = nullptr, *rend = nullptr; static FObj* bone[4];
@@ -56,6 +57,9 @@ static void PlayerWoundsTest(const std::function<void(bool, const char*)>& check
     check(g_pwDrawn.size() == 2 && near(last().a, {199.85f, 0.75f, 80}, 0.05f), "one in your left side, half way down: there on the ghost (2253)");
     head->pos.y = 0.8f; hurt(10, {100, 0.4f, 49.85f}, {0, 0, -1}, {0, 0, 300}); head->pos.y = 1.5f; frame(0.1);
     check(g_pwDrawn.size() == 3 && near(last().a, {200, 0.75f, 79.85f}, 0.05f), "crouching: half way down is half way down the ghost's body too (2254)");
+    {   // PVPARMOR_OFF
+        const bool okWas = PV.taking, stWas = PAR.stopped; const size_t n0 = g_pwDrawn.size(); PV.taking = PAR.stopped = true; hurt(6, {100, 1.0f, 50.15f}, {0, 0, 1}, {0, 0, -300}); PV.taking = okWas, PAR.stopped = stWas; frame(0.1);
+        check(g_pwDrawn.size() == n0 + 1 && last().dmg <= (PieceOn("CLOTHAGAIN_OFF") ? 0.21f : 0) && last().deform > 0, "3757: a bullet your armour stopped leaves a dent and no hole, only the cloth over it is torn"); g_pwDrawn.resize(n0); }
     bone[1]->pos = {200, 0.7f, 81}; bone[1]->rot = {0.7071068f, 0, 0, 0.7071068f}; hurt(5, {100.15f, 0.7f, 50}, {1, 0, 0}, {-300, 0, 0}); frame(0.1);
     check(g_pwDrawn.size() == 4 && near(last().a, {200.15f, 0.7f, 81}, 0.06f), "the ghost bends: the wound is on the same part of it (2255)");
     bone[1]->pos = {200, 0.7f, 80}; bone[1]->rot = {0, 0, 0, 1};
@@ -73,7 +77,9 @@ static void PlayerWoundsTest(const std::function<void(bool, const char*)>& check
         S = sWas; g_enemies = enemies; S.mHitVfx = nullptr;
     }
     n = g_pwDrawn.size(); hurt(6, {0, 0, 0}, {0, 0, 0}, {0, 0, -1}, true); hurt(6, {0, 0, 0}, {0, 0, 0}, {0, 0, -1}, true); frame(0.1);
-    check(g_pwDrawn.size() == n + 2 && g_pwDrawn[n].a.y > 1.4f && last().a.y < 1.2f && last().a.z > 80.1f && last().r >= 0.12f, "an explosion in front of you: head and body, on the side it came from (2258)");
+    check(g_pwDrawn.size() == n + 2 && g_pwDrawn[n].a.y > 1.4f && last().a.y < 1.2f && last().a.z > 80.1f && last().r >= (PieceOn("WOUNDSIZE_OFF") ? 0.08f : 0.12f), "an explosion in front of you: head and body, on the side it came from (2258)");
+    { const float hp = FLD(me, PWO_HP, float); FLD(me, PWO_HP, float) = 90; n = g_pwDrawn.size(); hurt(50, {100, 1.0f, 50.15f}, {0, 0, 1}, {0, 0, -300}); frame(0.1); printf("  (a Sosig's shot that took 50: %.0f mm)\n", last().r * 1000);
+      check(g_pwDrawn.size() == n + 1 && last().r <= 0.0701f, "5434: a Sosig's bullet that took half your health leaves a hole as on a Sosig, not one of 20 cm (138, WOUNDSIZE_OFF)"); g_pwDrawn.resize(n); FLD(me, PWO_HP, float) = hp; }
     n = g_pwDrawn.size(); hurt(3, {100, 0, 50}, {0, 1, 0}, {0, -1, 0}, true, true, false); frame(0.1);
     check(g_pwDrawn.size() == n + 1 && last().a.y < 0.05f && last().dmg == 0, "a fall: a dent at the bottom (2259)");
     n = g_pwDrawn.size(); hurt(2, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, false, false); g_pwArmour = 0; hurt(20, {100, 1.45f, 50.12f}, {0, 0, 1}, {0, 0, -300}); g_pwArmour = 1; frame(0.1);
@@ -85,9 +91,18 @@ static void PlayerWoundsTest(const std::function<void(bool, const char*)>& check
         auto avWas = AV; auto uWas = U.rendererType; auto partsWas = g_worn[0]; auto methodsWas = il2cpp_class_get_methods; auto invWas = il2cpp_runtime_invoke; char* l = MkList({}); *(FClass**)l = &list; static FakeMI mC{(void*)2255, "Clear", 0}, mA{(void*)2256, "Add", 1};
         il2cpp_class_get_methods = [](Il2CppClass* k, void** it) -> const MethodInfo* { FakeMI* m[] = {&mC, &mA}; const size_t i = (size_t)*it; if (k != (Il2CppClass*)&list || i > 1) return nullptr; *it = (void*)(i + 1); return (const MethodInfo*)m[i]; };
         static const MethodInfo* extra = MI(2257); PW.mExtra = extra; PW.offExtra = 0x30; AV.skinnerType = (Il2CppObject*)&skin; U.rendererType = (Il2CppObject*)&kRend; FLD(rend, 0x30, char*) = l; g_wornOn = g_dog.go;
-        il2cpp_runtime_invoke = [](const MethodInfo* m, void* s, void** a, Il2CppObject** exc) -> Il2CppObject* { *exc = nullptr; if (m == (const MethodInfo*)&mC) { cleared++; return nullptr; } if (m == (const MethodInfo*)&mA) { added += a[0] == cr ? 1 : 100; return nullptr; } if (m == extra) { told++; return nullptr; } return PwInvoke(m, s, a, exc); };
+        static FObj* cloth = New(&kRend); static bool skinned = true, tears = false; static int on = 0; static std::string (*text)(void*); text = [](void* s) { return ManagedToUtf8((Il2CppString*)s); };
+        static const MethodInfo *mat = MI(3465), *key = MI(3466), *is = MI(3467); PW.mMat = mat; PW.mKey = key; PW.mIsKey = is; PW.mNum = nullptr;
+        il2cpp_runtime_invoke = [](const MethodInfo* m, void* s, void** a, Il2CppObject** exc) -> Il2CppObject* { *exc = nullptr; if (m == mat) return (Il2CppObject*)cloth; if (m == key) { on++; tears |= text(a[0]) == "_ENABLE_DAMAGE"; return nullptr; }
+            if (m == is) { static char box[24]; box[16] = text(a[0]) == "_ENABLE_DAMAGE" ? tears : skinned; return (Il2CppObject*)box; } if (m == (const MethodInfo*)&mC) { cleared++; return nullptr; } if (m == (const MethodInfo*)&mA) { added += a[0] == cr ? 1 : 100; return nullptr; } if (m == extra) { told++; return nullptr; } return PwInvoke(m, s, a, exc); };
         g_worn[0].hash = 77; g_worn[0].parts = {il2cpp_gchandle_new((Il2CppObject*)coat, false), il2cpp_gchandle_new((Il2CppObject*)hat, false)}; frame(0.5);
         check(cleared == 1 && added == 1 && told == 1, "your friend's coat is told to show the wounds under it, once (PLAYERWOUNDCLOTH_OFF) (2278)");
+        check(tears && on == 1, "3465: a player's clothes don't take damage in the game: your friend's do, so holes show in them (138, CLOTHHOLES_OFF)");
+        skinned = tears = false; on = 0; PG.worn = 0; frame(0.5); check(on == 0, "3466: ...only cloth that bends with the body, the others stay as they are");
+        // 5426: the coat isn't bent by the body yet as it's put on; and one made anew, the same as before (CLOTHAGAIN_OFF)
+        const bool waits = PG.clothLooks > 0; skinned = true; for (int i = 0; i < 4; i++) usleep(300000), frame(0.3); const bool later = on == 1 && tears; tears = false; on = 0; static FObj* coat2; coat2 = New(&kGO); coat2->comps = coat->comps; g_worn[0].parts[0] = il2cpp_gchandle_new((Il2CppObject*)coat2, false); frame(0.5); const bool anew = on == 1 && tears; tears = true; const int toldWas = told; for (int i = 0; i < 4; i++) frame(0.5);
+        printf("  (a coat that isn't ready: looked at again %d, then torn %d; a new one just like it: %d; told again when nothing is new: %d)\n", waits, later, anew, told - toldWas);
+        check(waits && later && anew && told <= toldWas + 1, "5426: clothes put on a moment ago, or made anew after a death, tear as well (138, CLOTHAGAIN_OFF)"); PW.mMat = PW.mKey = PW.mIsKey = nullptr;
         AV = avWas; U.rendererType = uWas; g_worn[0] = partsWas; il2cpp_class_get_methods = methodsWas; il2cpp_runtime_invoke = invWas; PW.mExtra = nullptr;
     }
     // ==== again ====

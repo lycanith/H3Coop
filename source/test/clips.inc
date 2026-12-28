@@ -1,4 +1,5 @@
 // 116: a stripper clip at the rifle the other one holds (src/clips.inc)
+static bool g_clipFits = false;
 static void ClipsTest(const std::function<void(bool, const char*)>& check) {
     static FClass kClip{"StripperClip"}, kSock{"StripperClipSocket"}, kSockTrig{"StripperClipSocketTrigger"};
     static int own = 0, removed = 0;
@@ -13,6 +14,7 @@ static void ClipsTest(const std::function<void(bool, const char*)>& check) {
     static std::vector<FObj*> dropped; NA.mForceDrop = MI(962);
     il2cpp_runtime_invoke = [](const MethodInfo* m, void* self, void** a, Il2CppObject** exc) -> Il2CppObject* {
         if (m == CD.mRemove) { *exc = nullptr; removed++; FLD(CompOf(clip->go, &kClip), 0x30, FObj*) = nullptr; join(false); return nullptr; }
+        if (m == CD.mInsert && m) { static char yes[24]; *exc = nullptr; yes[16] = g_clipFits; if (g_clipFits) FLD((FObj*)a[0], 0x30, FObj*) = (FObj*)self; return (Il2CppObject*)yes; }
         if (m == NA.mForceDrop) { *exc = nullptr; dropped.push_back((FObj*)self); return nullptr; }
         return inv(m, self, a, exc);
     };
@@ -51,6 +53,10 @@ static void ClipsTest(const std::function<void(bool, const char*)>& check) {
     // CLIPSTAY_OFF: they've just pulled it out, and it's still at the socket here
     put(false, true, NK_WORLD); g_clipOuted.id = 1160; g_clipOuted.at = NowSec(); { auto trWas = H.mCompTransform; const int in = touch(); g_clipOuted.at = NowSec() - 1; const int later = touch(); H.mCompTransform = trWas;
     check(!in && later == 1, "3242: your friend pulls the clip out of your rifle: it doesn't slip straight back in, a second later it goes in again"); }
+    { // 5432: CLIPIN_OFF
+      auto insWas = CD.mInsert; CD.mInsert = MI(965); put(false, true, NK_WORLD); auto ask = [&](uint32_t id) { Wr w, o; w.u32(id); Rd r(w.s); uint8_t why = 0; return ClipInDo(g_net[1], r, 1, o, why); };
+      g_clipFits = false; const bool shut = ask(1160), none = ask(77); g_clipFits = true; const bool in = ask(1160) && FLD(c, 0x30, FObj*) == sock, again = ask(1160); put(false, true, NK_WORLD); clip->go->pos = {33, 1, 30}; const bool far = ask(1160);
+      check(!shut && !none && in && again && !far && WhatOf(kClipInWhat), "5432: your friend's clip touches the rifle in your hand: in at the first touch; not with the bolt shut, nor from three metres away (116, CLIPIN_OFF)"); CD.mInsert = insWas; }
     // CLIPPASS_OFF: theirs in their hand at your rifle: through each other, and solid again when it's gone
     { auto mmWas = MM; auto ctWas = U.colliderType; auto meetWas = g_magMeet; g_magMeet.clear(); MM.tried = true; MM.mIgnore = MI(963); MM.mTrigger = MI(964); U.colliderType = (Il2CppObject*)&kObj;
       put(false, true, NK_WORLD); g_net[1].heldLocal = true; ClipPasses(NowSec()); const size_t near = g_magMeet.size(); g_magMeet.clear(); clip->go->pos = {30, 1.1f, 32}; ClipPasses(NowSec()); const size_t far = g_magMeet.size(); g_magMeet = meetWas; MM = mmWas; U.colliderType = ctWas;

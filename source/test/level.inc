@@ -578,10 +578,11 @@ static int Level(bool host, double secs) {
             static int vfxBefore = -1; if (at(75, 12.95)) vfxBefore = g_grindVfx;
             if (at(76, 13.75)) check(vfxBefore >= 0 && g_grindVfx == vfxBefore, "the host arrives here out of a grinder: this grinder doesn't run as if they were leaving (61)");
             if (at(77, 13.7)) check(g_exVfx == 1 && g_exSounds == 1, "...but comes out of the dispenser at the top: its effects and sound play here, once (61)");
+            if (at(126, 13.72)) { uint64_t g[2]; memcpy(g, (char*)g_extruderL + 0x30, 16); check(DispenserSound(g[0], g[1]) && !DispenserSound(g[0] + 1, g[1]), "3818: the sound of the dispenser that presses you out isn't sent as well: their game plays it by itself (PRESSONCE_OFF)"); }
             static bool hidden = false, peeked = false; static float top = 0;
-            if (t > 13.3 && t < 16 && !away && PressLook() && !FriendInDispenser(NowSec()) && Pressing(NowSec())) { Pose q[3] = {g_remote.head, g_remote.left, g_remote.right}; PressOut(q, NowSec()); hidden = true; top = fmaxf(top, PressInside(q[0].py)); peeked |= PressInside(q[1].py) != q[1].py; }
+            if (t > 13.3 && t < 16 && !away && PressLook() && !FriendInDispenser(NowSec()) && Pressing(NowSec())) { Pose q[3] = {g_remote.head, g_remote.left, g_remote.right}; PressOut(q, NowSec()); hidden = true; if (PressLinks()) { top = fmaxf(top, q[0].py); for (Pose& s : q) peeked |= s.py > g_pressMouth.y + 0.31f; } else { top = fmaxf(top, PressInside(q[0].py)); peeked |= PressInside(q[1].py) != q[1].py; } }
             if (t > 13.3 && t < 15 && !away && !PressLook()) { bool in = FriendInDispenser(NowSec()); float y = g_remote.head.py + g_arriveFrom * (float)fmax(0.0, 1.0 - (NowSec() - g_arriveAt) / kArriveTime); hidden |= in; if (!in) { peeked |= y > 2.65f; top = fmaxf(top, y); } }
-            if (at(125, 15.0)) check(hidden && !peeked && top > 2.2f, "...hidden until their head is below the opening, then sliding down from it, never over its top (61)");
+            if (at(125, 15.0)) check(hidden && !peeked && top > 2.2f, "...hidden until their head is below the opening, then coming down out of it, never higher than inside the machine, 0.3 m over it (61)");
             if (at(121, 7.9)) check(g_grindSoundEnd > 0 && g_grindVfxEnd - g_grindSoundEnd > 0.2 && g_grindVfxEnd - g_grindSoundEnd < 0.45, "...its effects end 0.3 s after the sound is told to, as it fades out (61)");
             if (at(15, 6.7)) check(FLD(g_grind, 0x24, float) == 1 && g_grindVfx == 1, "the host goes through the grinder: it's at work here too");
             if (at(52, 6.75)) check(g_grindSounds == 1 && g_grindSoundRight && !g_grindStops, "...and its sound plays here, at the grinder (41)");

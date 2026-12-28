@@ -34,7 +34,7 @@ static struct {  // melee sounds on enemies
     size_t offProfile = 0, offStab = 0, offSlash = 0;  // a blade's own (0: not found)
 } ME;
 
-enum { FE_SHOT = 1, FE_SOUND = 2, FE_CASING = 3, FE_ENEMY_SOUND = 4, FE_SOUND_GOES = 5 };
+enum { FE_SHOT = 1, FE_SOUND = 2, FE_CASING = 3, FE_ENEMY_SOUND = 4, FE_SOUND_GOES = 5, FE_CASING_LIES = 6 };
 enum { SF_GUNSHOT = 1, SF_SUBSONIC = 2, SF_NOREVERB = 4, SF_SKIPDELAY = 8, SF_IMPACT = 16, SF_TEAR = 32 };
 static const int kMaxPellets = 24;
 
@@ -408,7 +408,7 @@ static void MeleeGuidsFrame(double now) {
     if (!ME.offProfile || !BL.type) return;
     for (int h = 0; h < 2; h++) {
         Il2CppObject* go = UAlive(g_held[h].vrb) ? KeyGo(KeyVrb(g_held[h].vrb)) : nullptr;
-        void* arr = UAlive(go) ? GetComponentsDeep(go, BL.type) : nullptr;
+        void* arr = UAlive(go) ? MeleeOf(KeyVrb(g_held[h].vrb), BL.type) : nullptr;
         for (uint32_t i = 0; arr && i < il2cpp_array_length(arr) && i < 8; i++) {
             Il2CppObject* b = (Il2CppObject*)ArrayAt(arr, i);
             Il2CppObject* prof = UAlive(b) ? RefAt(b, ME.offProfile) : nullptr;
@@ -541,6 +541,16 @@ static bool OwnClickTheirs(uint32_t id, const uint8_t* guid) {  // theirs of one
     }
     return false;
 }
+// The dispenser plays its sound where it presses you out
+static bool DispenserSound(uint64_t g0, uint64_t g1) {
+    if (!TB.offExSound || !PieceOn("PRESSONCE_OFF")) return false;
+    const uint64_t g[2] = {g0, g1};
+    for (GcHandle h : g_dispensers) {
+        Il2CppObject* x = il2cpp_gchandle_get_target(h);
+        if (UAlive(x) && !memcmp((char*)x + TB.offExSound, g, 16)) return true;
+    }
+    return false;
+}
 static void OnSoundPlayed(uint64_t g0, uint64_t g1, Il2CppObject* params, Il2CppObject* playing) {
     Il2CppObject* t = *(Il2CppObject**)((char*)params + FX.spTransform);
     uint32_t id = 0;
@@ -587,6 +597,11 @@ static void OnSoundPlayed(uint64_t g0, uint64_t g1, Il2CppObject* params, Il2Cpp
         if (!who && !ItemNear(pos, 0.35f)) return;
     }
     if (!g_cfg.shareSounds || !FxOn() || g_fxOut.size() > 120 || (!g0 && !g1)) return;
+    if (DispenserSound(g0, g1)) {
+        static int logs = 0;
+        if (LogMore(logs, 10)) LOG("the dispenser's sound isn't sent: your friend's game plays it for you by itself (127)");
+        return;
+    }
     if (impact && !MeleeToken()) return;
     bool gun = FX.Gunshot && IsKind(params, FX.Gunshot);
     if (ItemBoxes() && IsTearSound(NetById(id), g0, g1)) return;  // a box's tag: it sounds there as long as it tears, boxes.inc
@@ -760,6 +775,8 @@ static float FriendShotVolume(float d, float fmodMin, float fmodMax) {
         want /= own > 0.01f ? own : 0.01f;
     } else if (fmodMax > 0 && d > 2 * fmodMax)
         want *= 0.5f;
+    static const bool hear = !TEST_SWITCH("FARHEAR_OFF");
+    if (hear) want = fmaxf(want, d <= 60 ? 0.10f : d <= 250 ? 0.10f - 0.02f * (d - 60) / 190 : 0.08f * 250 / d);
     return want > 1 ? 1 : want < 0.03f ? 0.03f : want;
 }
 struct ShotFade { GcHandle h; float d; double until; uint32_t kind; };
@@ -1129,9 +1146,87 @@ static void PlayFriendShot(Rd& r) {
 
 typedef void (*RoundUpdateFn)(Il2CppObject*, const MethodInfo*);
 static RoundUpdateFn orig_RoundUpdate = nullptr;
-struct Casing { GcHandle h; uint32_t gun; int frames; double at; bool done; bool theirs = false, waits = false; };
+// But their copy of the gun is shown a moment later than the real one
+struct Casing {
+    GcHandle h; uint32_t gun; int frames; double at; bool done; bool theirs = false, waits = false;
+    uint16_t no = 0;         // the owner's number for it
+    uint8_t who = 0;         // theirs: whose
+    bool has = false, lies = false, free = false;  // measured; told where it lies; theirs: touches nothing yet
+    Pose rel = {}, from = {}, to = {};
+    Vec3 lin = {}, ang = {};
+    float born = 0;          // by the game's clock: slow motion counts
+    double look = 0, slides = 0;
+    int still = 0;
+};
 static std::vector<Casing> g_casings;  // spent rounds lying about; not done: still to be told to the friend
 
+static uint16_t g_casingNo = 0;
+static bool CasingSync() { return PieceOn("CASINGSYNC_OFF"); }
+static float CasingClock() { return ST.mTime && MethodPtr(ST.mTime) ? GameTime() : (float)NowSec(); }
+static Il2CppObject* RoundBody(Il2CppObject* round);
+static Vec3 CasingVec(Il2CppObject* rb, const MethodInfo* m) { return rb && m && MethodPtr(m) ? ((Vec3(*)(Il2CppObject*, const MethodInfo*))MethodPtr(m))(rb, m) : Vec3{0, 0, 0}; }
+static void CasingMeasure(Casing& c, Il2CppObject* o) {  // from the gun it came out of, or from the world
+    NetItem* g = c.gun ? NetById(c.gun) : nullptr;
+    if (NetItem* on = g ? HostOf(*g) : nullptr) c.gun = on->id, g = on;  // nearest was the magazine or the scope
+    if (!g || !UAlive(g->key)) c.gun = 0, g = nullptr;
+    const Pose base = g ? GoPose(KeyGo(g->key)) : Pose{0, 0, 0, 0, 0, 0, 1};
+    const Quat back = QInv({base.qx, base.qy, base.qz, base.qw});
+    Il2CppObject* rb = RoundBody(o);
+    c.rel = PoseRel(base, ReadPose(CompTransform(o))), c.lin = QRot(back, CasingVec(rb, FX.mGetLin)), c.ang = QRot(back, CasingVec(rb, FX.mGetAng));
+    c.born = CasingClock(), c.has = true;
+}
+static void PutShort(Wr& w, float v, float unit) { v = roundf(v / unit), w.u16((uint16_t)(int16_t)(std::isfinite(v) ? fmaxf(-32767, fminf(32767, v)) : 0)); }
+static float GetShort(Rd& r, float unit) { return (float)(int16_t)r.u16() * unit; }
+static void PutShorts(Wr& w, Vec3 v, float unit) { PutShort(w, v.x, unit), PutShort(w, v.y, unit), PutShort(w, v.z, unit); }
+static Vec3 GetShorts(Rd& r, float unit) { Vec3 v; v.x = GetShort(r, unit), v.y = GetShort(r, unit), v.z = GetShort(r, unit); return v; }
+static void PutTurn(Wr& w, const Pose& p) { PutShort(w, p.qx, 1 / 32767.f), PutShort(w, p.qy, 1 / 32767.f), PutShort(w, p.qz, 1 / 32767.f), PutShort(w, p.qw, 1 / 32767.f); }
+static bool GetTurn(Rd& r, Pose* p) {
+    Quat q; q.x = GetShort(r, 1 / 32767.f), q.y = GetShort(r, 1 / 32767.f), q.z = GetShort(r, 1 / 32767.f), q.w = GetShort(r, 1 / 32767.f);
+    const float l = sqrtf(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+    if (!(l > 0.5f)) return false;
+    p->qx = q.x / l, p->qy = q.y / l, p->qz = q.z / l, p->qw = q.w / l;
+    return true;
+}
+static void CasingTouches(Il2CppObject* o, bool on) {
+    Il2CppObject* rb = H.mRbDetect ? RoundBody(o) : nullptr;
+    if (rb) ((void (*)(Il2CppObject*, bool, const MethodInfo*))MethodPtr(H.mRbDetect))(rb, on, H.mRbDetect);
+}
+static void CasingSpeed(Il2CppObject* o, Vec3 lin, Vec3 ang) {
+    Il2CppObject* rb = RoundBody(o);
+    if (rb && H.mRbLinVel) ((void (*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(H.mRbLinVel))(rb, lin, H.mRbLinVel);
+    if (rb && H.mRbAngVel) ((void (*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(H.mRbAngVel))(rb, ang, H.mRbAngVel);
+}
+static bool CasingTaken(Il2CppObject* o) {  // somebody's thing by now
+    Il2CppObject *go = CallObj0(H.mCompGameObject, o), *v = UAlive(go) ? GetComponent(go, NA.vrbType) : nullptr;
+    return !UAlive(v) || KeyVrb(v) != v || NetByKey(v) || InAHand(v);
+}
+// One that was thrown, in every frame
+static void CasingLives(Casing& c, Il2CppObject* o, double now) {
+    if (c.theirs) {
+        if (c.free && (CasingClock() - c.born > 0.04f || CasingClock() < c.born)) c.free = false, CasingTouches(o, true);
+        if (!c.slides) return;
+        if (CasingTaken(o)) return void(c.slides = 0);
+        float k = (float)((now - c.slides) / 0.2);
+        k = k > 1 ? 1.f : k * k * (3 - 2 * k);
+        const Quat q = QNlerp({c.from.qx, c.from.qy, c.from.qz, c.from.qw}, {c.to.qx, c.to.qy, c.to.qz, c.to.qw}, k);
+        SetPosRot(CompTransform(o), {c.from.px + (c.to.px - c.from.px) * k, c.from.py + (c.to.py - c.from.py) * k, c.from.pz + (c.to.pz - c.from.pz) * k}, q);
+        CasingSpeed(o, {0, 0, 0}, {0, 0, 0});
+        if (k >= 1) c.slides = 0;
+        return;
+    }
+    if (!c.no || c.lies || now - c.look < 0.1 || !CasingSync()) return;
+    c.look = now;
+    const float v = VLen(CasingVec(RoundBody(o), FX.mGetLin));
+    c.still = v < 0.05f ? c.still + 1 : 0;
+    if (now - c.at > 20 || CasingTaken(o)) return void(c.lies = true);
+    if (c.still < 3 || CasingClock() - c.born < 0.3f) return;  // at the top of its way it's slow for a moment too
+    c.lies = true;
+    if (!FxOn()) return;
+    const Pose p = ReadPose(CompTransform(o));
+    Wr w;
+    w.u8(FE_CASING_LIES), w.u16(c.no), PutV(w, {p.px, p.py, p.pz}), PutTurn(w, p);
+    FxQueue(w.s);
+}
 static void NoteFreshHull(Il2CppObject* round);  // loading.inc (68/99)
 static bool IsSpentRound(Il2CppObject* storable) {
     if (!FX.casingOk || !UAlive(storable)) return false;
@@ -1151,6 +1246,7 @@ static void hk_RoundUpdate(Il2CppObject* self, const MethodInfo* mi) {
             if (!known) {
                 NetItem* gun = FxOn() ? ItemNear(GetPos(CompTransform(self)), 0.8f) : nullptr;
                 g_casings.push_back({il2cpp_gchandle_new(self, false), gun ? gun->id : 0, 0, NowSec(), !gun});
+                if (gun && CasingSync()) CasingMeasure(g_casings.back(), self);
                 NoteFreshHull(self);
             }
         }
@@ -1175,6 +1271,7 @@ static void SendCasings() {
             continue;
         }
         i++;
+        if (c.done) CasingLives(c, o, NowSec());
         if (c.done || ++c.frames < 3) continue;  // the gun throws it a moment after it appears
         c.done = true;
         Il2CppObject* rd = *(Il2CppObject**)((char*)o + FX.offRoundData);
@@ -1196,17 +1293,16 @@ static void SendCasings() {
             if (LogMore(logs, 20)) LOG("a spent hull is in your hand: shared as an item, not as a casing too (68/99)");
             continue;
         }
-        Il2CppObject* rb = RoundBody(o);
-        Vec3 lin = {0, 0, 0}, ang = {0, 0, 0};
-        if (rb && FX.mGetLin) lin = ((Vec3(*)(Il2CppObject*, const MethodInfo*))MethodPtr(FX.mGetLin))(rb, FX.mGetLin);
-        if (rb && FX.mGetAng) ang = ((Vec3(*)(Il2CppObject*, const MethodInfo*))MethodPtr(FX.mGetAng))(rb, FX.mGetAng);
+        // one that was held back, or had no speed yet when it was first seen: as it is now
+        if (!c.has || c.waits || VLen(c.lin) < 0.05f) CasingMeasure(c, o);
+        if (!++g_casingNo) ++g_casingNo;
+        c.no = g_casingNo;
+        const float age = CasingClock() - c.born;
         Wr w;
-        w.u8(FE_CASING);
-        w.u32(c.gun);
+        w.u8(FE_CASING), w.u16(c.no), w.u32(c.gun);
         w.u32(DefHashCached(*(Il2CppObject**)((char*)rd + NA.offRoundDef)));
-        w.pose(ReadPose(CompTransform(o)));
-        PutV(w, lin);
-        PutV(w, ang);
+        w.u8((uint8_t)(age > 0 && age < 0.1f ? age * 1000 : 0));
+        PutV(w, {c.rel.px, c.rel.py, c.rel.pz}), PutTurn(w, c.rel), PutShorts(w, c.lin, 0.001f), PutShorts(w, c.ang, 0.01f);
         FxQueue(w.s);
         FXLOG("casing sent");
     }
@@ -1214,15 +1310,27 @@ static void SendCasings() {
 
 static void FlyBecomes(uint32_t gun, uint32_t def, Pose* at, Vec3* v, Vec3* turn);  // rackrounds.inc
 static void DropFriendCasing(Rd& r) {
-    const uint32_t gun = r.u32();
-    uint32_t def = r.u32();
-    Pose p = r.pose();
-    Vec3 lin, ang;
-    if (!GetV(r, &lin) || !GetV(r, &ang) || !FX.casingOk) return;
+    const uint16_t no = r.u16();
+    const uint32_t gun = r.u32(), def = r.u32();
+    const float age = r.u8() * 0.001f;
+    Pose p = {};
+    Vec3 at;
+    if (!GetV(r, &at) || !GetTurn(r, &p)) return;
+    p.px = at.x, p.py = at.y, p.pz = at.z;
+    Vec3 lin = GetShorts(r, 0.001f), ang = GetShorts(r, 0.01f);
+    if (r.bad || !FX.casingOk) return;
+    if (gun) {  // out of their gun, as it's shown here now
+        NetItem* g = NetById(gun);
+        if (!g || !UAlive(g->key)) return;
+        const Pose base = GoPose(KeyGo(g->key));
+        const Quat q = {base.qx, base.qy, base.qz, base.qw};
+        p = PoseMul(base, p), lin = QRot(q, lin), ang = QRot(q, ang);
+    }
+    p.px += lin.x * age, p.py += lin.y * age - 4.9f * age * age, p.pz += lin.z * age, lin.y -= 9.8f * age;
     FlyBecomes(gun, def, &p, &lin, &ang);  // your own hand racked it out: it flies here already
     Il2CppObject* rd = MakeRound(def, true);
     if (!rd) return;
-    Vec3 at = {p.px, p.py, p.pz};
+    at = {p.px, p.py, p.pz};
     Quat q = {p.qx, p.qy, p.qz, p.qw};
     void* a[3] = {rd, &at, &q};
     g_fxReplay = true;
@@ -1230,14 +1338,62 @@ static void DropFriendCasing(Rd& r) {
     g_fxReplay = false;
     if (!UAlive(o)) return;
     g_casings.push_back({il2cpp_gchandle_new(o, false), 0, 0, NowSec(), true, true});
-    Il2CppObject* rb = RoundBody(o);
-    if (rb && H.mRbLinVel) ((void (*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(H.mRbLinVel))(rb, lin, H.mRbLinVel);
-    if (rb && H.mRbAngVel) ((void (*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(H.mRbAngVel))(rb, ang, H.mRbAngVel);
+    Casing& c = g_casings.back();
+    c.no = no, c.who = (uint8_t)g_who, c.born = CasingClock();
+    CasingSpeed(o, lin, ang);
+    if (CasingSync() && H.mRbDetect) c.free = true, CasingTouches(o, false);
     FXLOG("your friend's casing dropped here");
+}
+static void FriendCasingLies(Rd& r) {
+    const uint16_t no = r.u16();
+    Vec3 at;
+    Pose p = {};
+    if (!GetV(r, &at) || !GetTurn(r, &p) || r.bad || !CasingSync()) return;
+    p.px = at.x, p.py = at.y, p.pz = at.z;
+    for (size_t i = g_casings.size(); i-- > 0;) {  // the newest: numbers come again
+        Casing& c = g_casings[i];
+        if (!c.theirs || c.no != no || c.who != (uint8_t)g_who) continue;
+        Il2CppObject* o = il2cpp_gchandle_get_target(c.h);
+        if (!UAlive(o) || CasingTaken(o)) return;
+        const Pose is = ReadPose(CompTransform(o));
+        const float off = VLen({is.px - p.px, is.py - p.py, is.pz - p.pz});
+        static int logs = 0;
+        if (LogMore(logs, 20)) NLOG("your friend's casing lies still: %.0f cm from where it lies here%s (68)", off * 100, off < 0.02f ? "" : ", it goes there");
+        if (off < 0.02f) return;
+        if (c.free) c.free = false, CasingTouches(o, true);
+        if (off > 1.0f) return SetPosRot(CompTransform(o), at, {p.qx, p.qy, p.qz, p.qw}), CasingSpeed(o, {0, 0, 0}, {0, 0, 0});
+        c.from = is, c.to = p, c.slides = NowSec();
+        return;
+    }
 }
 
 // 68: the friend picked up a spent hull
-static void TakeCasing(uint32_t def, Vec3 at) {
+static uint16_t CasingNoOf(Il2CppObject* storable, int* thrower) {
+    Il2CppObject* go = PieceOn("CASINGPICK_OFF") && UAlive(storable) ? CallObj0(H.mCompGameObject, storable) : nullptr;
+    for (auto& c : g_casings) {
+        Il2CppObject* o = go && c.no ? il2cpp_gchandle_get_target(c.h) : nullptr;
+        if (!UAlive(o) || CallObj0(H.mCompGameObject, o) != go) continue;
+        *thrower = c.theirs ? NumberOf(c.who) : MyNumber();
+        return c.no;
+    }
+    return 0;
+}
+static void TakeCasing(uint32_t def, Vec3 at, int thrower, uint16_t no) {
+    if (no && thrower >= 0 && PieceOn("CASINGPICK_OFF")) {
+        for (size_t i = 0; i < g_casings.size(); i++) {
+            Casing& c = g_casings[i];
+            if (c.no != no || (c.theirs ? NumberOf(c.who) : MyNumber()) != thrower) continue;
+            Il2CppObject* o = il2cpp_gchandle_get_target(c.h);
+            if (UAlive(o) && CasingTaken(o)) return;  // yours by now
+            if (UAlive(o)) DestroyLater(CallObj0(H.mCompGameObject, o));
+            il2cpp_gchandle_free(c.h);
+            g_casings.erase(g_casings.begin() + i);
+            static int logs = 0;
+            if (LogMore(logs, 20)) LOG("your friend picked up a casing: the very same one went here (68)");
+            return;
+        }
+        return;
+    }
     static const bool heightOff = TEST_SWITCH("HULLHEIGHT_OFF");
     size_t best = g_casings.size();
     float bestD = 2.0f * 2.0f;
@@ -1300,6 +1456,7 @@ static void OnFxPacket(const char* buf, size_t len) {
             case FE_SOUND_GOES: FriendSoundGoes(r); break;
             case FE_SOUND: PlayFriendSound(r); break;
             case FE_CASING: DropFriendCasing(r); break;
+            case FE_CASING_LIES: FriendCasingLies(r); break;
             case FE_ENEMY_SOUND: PlayFriendEnemySound(r); break;
         }
     }
@@ -1455,6 +1612,7 @@ typedef void (*HapticBuzzFn)(Il2CppObject*, float, float, int, const MethodInfo*
 static HapticClipFn orig_HapticClip = nullptr;
 static HapticBuzzFn orig_HapticBuzz = nullptr;
 static double g_handBusy[2] = {-1e9, -1e9};  // when each hand last had something
+static bool g_buzzMine = false;  // the mod shakes your own hand for you: nothing keeps that off (headradio.inc)
 static struct { double at = 0; int asked[2] = {}, kept = 0; } g_buzzSum;  // what was asked for since the last line
 
 static bool HandFull(int h) {
@@ -1581,6 +1739,7 @@ static void hk_HapticClip(Il2CppObject* self, Il2CppObject* clip, int hands, con
     if (!ForeignBuzz(hands, true)) orig_HapticClip(self, clip, hands, mi);
 }
 static void hk_HapticBuzz(Il2CppObject* self, float strength, float secs, int hands, const MethodInfo* mi) {
+    if (g_buzzMine) return orig_HapticBuzz(self, strength, secs, hands, mi);
     if (PuppetBuzz(hands, strength, secs, __builtin_return_address(0))) return;
     NoteBuzz(nullptr, strength, secs, hands, __builtin_return_address(0));
     if (HoverFlaps(strength, hands, NowSec())) return void(g_buzzSum.kept++);

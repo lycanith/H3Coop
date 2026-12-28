@@ -213,6 +213,13 @@ static int Stores(bool host, double secs) {
         if (at(23, 11.3)) g_discount = 0.7f;  // the joiner's Item_A was just taken away once more
         if (at(24, 11.5)) check(g_priceErrors == 0 && g_oldDiscount == g_discount, "...and again, after one was opened and the host's stock came anew");
         if (host) {
+            if (at(31, 4.8)) {  // 3456: TILLTWICE_OFF: the till on the counter, both boxes at it
+                static FClass kTill{"StoreCheckOut"}; FObj* till = New(&kTill); static int scans; scans = 0; FLD(till, 0x20, char*) = BoxList({BoxWith("Item_B"), BoxWith("Item_C")}); g_tillNear = 0x20, g_tillType = 0x30;
+                const auto was = orig_TillUpdate; orig_TillUpdate = [](Il2CppObject* t, const MethodInfo*) { char* l = FLD((FObj*)t, 0x20, char*); for (int i = 0; i < 2; i++) scans += (FLD(((FObj**)(*(char**)(l + 0x10) + 0x20))[i], O_BX_SALE, bool) && !FLD(((FObj**)(*(char**)(l + 0x10) + 0x20))[i], O_BX_SOLD, bool)) << i; };
+                if (TEST_SWITCH("TILLTWICE_OFF")) orig_TillUpdate((Il2CppObject*)till, nullptr); else hk_TillUpdate((Il2CppObject*)till, nullptr);
+                const int first = scans; FLD(till, 0x30, int) = 1; scans = 0; hk_TillUpdate((Il2CppObject*)till, nullptr); orig_TillUpdate = was;
+                check(first == 2 && scans == 3 && FLD(BoxWith("Item_B"), O_BX_SALE, bool), "3456: the box your friend carries past the till isn't sold here too (their game takes the money, once); others are, and a scanner in your hand scans any (74)");
+            }
             if (at(1, 4.9)) check(near(BoxWith("Item_B"), inHand) && !GrabAllowed(item(BoxWith("Item_B"))), "the box the friend took is in their hand here too, and can't be grabbed");
             if (at(2, 5.3)) buy("Item_C");
             if (at(3, 5.9)) check(sold("Item_B") && g_thanks == 1 && g_refund == 0, "the friend bought a box: sold here too, nobody here paid for it");

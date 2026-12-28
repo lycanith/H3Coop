@@ -395,6 +395,12 @@ static const char* CoopLobbyWhy(uint8_t say) {
 }
 static CoopWords CoopCodeWords();
 static CoopWords CoopWordsNow() {
+    if (g_out.why) {
+        const std::string who = g_out.who.empty() ? TX("The host") : g_out.who;
+        if (g_out.why == OUT_LOST) return {TF("The connection to {1} is lost.", {g_out.who.empty() ? TX("the host") : g_out.who}), TX("Connection Lost"), TX("You're back in singleplayer, with your own save. \"Back to Last Lobby\" takes you to them again."), TX("connection lost")};
+        if (g_out.why == OUT_BANNED) return {TF("{1} has banned you.", {who}), TX("Banned"), TX("You're back in singleplayer, with your own save. You can't join this host any more."), TX("banned")};
+        return {TF("{1} has kicked you.", {who}), TX("Kicked"), TX("You're back in singleplayer, with your own save."), TX("kicked")};
+    }
     if (CoopOpen()) {
         const bool in = LobbyIsPublic();
         const std::string code = g_lm.showCode && M_.code.size() == 6 && !M_.token.empty() ? CoopCode(M_.code) : TX("Public Lobby");
@@ -623,7 +629,7 @@ static void CoopWrite() {
         put(CB_BIG, w.big.empty() ? " " : w.big);
         put(CB_WHY, w.why.empty() ? " " : w.why);
         put(CB_AGAIN, M_.stopped ? TX("Try Again") : TX("Go On"));
-        put(CB_STOP, M_.stopped ? TX("OK") : TX("Stop"));
+        put(CB_STOP, M_.stopped || g_out.why ? TX("OK") : TX("Stop"));
         put(CB_SWITCH, LobbyIsPublic() ? TX("Make It Private") : LobbyWantsPublic() ? TX("Keep It Private") : TX("Make It Public"));
         put(CB_CODE, g_lm.showCode ? TX("Hide the Code") : TX("Show the Code"));
         CoopStatusLayOut();
@@ -716,6 +722,11 @@ static void CoopPressed(int i) {
         if (g_cm.typed.size() < 6 && strchr(kCodeLetters, key)) g_cm.typed += key;
         return;
     }
+    if (g_out.why && g_cm.page == CP_STATUS && (i == CB_STOP || i == CB_MAIN)) {  // read: on with your own save
+        g_out = {}, g_lm.byList = g_lm.open = g_lm.showCode = false;
+        if (M_.role != MEET_NOBODY) MeetDismiss();
+        return CoopPage(CP_CLOSED);
+    }
     switch (i) {
         case CB_MAIN:
             if (g_cm.page == CP_CLOSED) CoopPage(M_.role ? CP_STATUS : CP_CHOOSE);
@@ -779,6 +790,7 @@ static bool CoopWant(int i, bool friends) {
     if (i == CB_NEXT) return CoopMore(1);
     if (i == CB_SWITCH) return CoopLobbies() && M_.role == MEET_HOST && !M_.stopped;
     if (i == CB_CODE) return CoopOpen() && !M_.stopped;
+    if (i == CB_AGAIN && g_out.why) return false;
     if (i == CB_AGAIN) return M_.stopped || (CoopCanEnter() && CoopWent());
     return true;
 }
@@ -849,6 +861,7 @@ static void CoopMenuFrame(bool menu, double now) {
     }
     if (g_cm.anim == CA_SMALLER) CoopAnim(now, false);
     if (g_cm.anim == CA_SMALLER) return;  // it leaves as it was: nothing on it changes any more
+    if (g_out.why && g_cm.page != CP_STATUS) CoopPage(CP_STATUS);  // you were kicked: said here until you press OK
     CoopRun(now);
     if (g_cm.page != CP_STATUS || !CoopOpen()) g_lm.showCode = false;  // never still there when you come back to it
     CoopListFrame(now);

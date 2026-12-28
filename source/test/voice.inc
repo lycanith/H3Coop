@@ -1,4 +1,4 @@
-// Part of "units" (ONLY=voice): voice chat and the radio (src/voice.inc, src/voice_rules.h, 157)
+// Part of "units" (ONLY=voice): voice chat and the radio (src/voice.inc, src/voice_rules.h, src/headradio.inc, 157)
 static std::vector<int16_t> VoSpeech(double secs, float loud, uint32_t seed = 7) {
     std::vector<int16_t> v((size_t)(secs * kVoRate));
     double ph[3] = {};
@@ -46,14 +46,22 @@ static int VoUser(void**, void** u) { *u = g_vof.user; return 0; }
 static void VoiceTest(const std::function<void(bool, const char*)>& check) {
     check(!VoiceOff(), "3370: voice chat is built in (VOICE_OFF: none of it)");
     if (VoiceOff()) return;
-    {   // four bits a sample
+    {   // five bits a sample
         const auto s = VoSpeech(2, 5000);
         VoiceCode a, b;
         double err = 0, all = 0;
         for (int16_t x : s) { const int y = VoiceStep(b, VoiceEncode(a, x)); err += (double)(x - y) * (x - y), all += (double)x * x; }
         const double db = 10 * log10(all / err);
         printf("  (%.1f dB above its own noise)\n", db);
-        check(db > 18, "3371: packed to a quarter, a voice stays a voice");
+        check(db > 25, "3371: packed to a third, a voice stays a voice");
+        // 3460: a microphone with another rate
+        double worst = 0;
+        for (int from : {48000, 16000}) {
+            VoiceTurn t; t.from = from; std::vector<int16_t> out; int16_t y[320];
+            for (int k = 0; k < from; k += 160) { int16_t x[160]; for (int i = 0; i < 160; i++) x[i] = (int16_t)(8000 * sin(6.28318 * 440 * (k + i) / from)); const int n = t.run(x, 160, y); out.insert(out.end(), y, y + n); }
+            std::vector<float> f; for (int16_t v : out) f.push_back(v / 8000.f); worst = fmax(worst, fabs(VoTone(f, kVoRate, 440) - 1) + fabs((double)out.size() - kVoRate) / kVoRate);
+        }
+        check(worst < 0.03, "3460: a microphone that only has 48,000 or 16,000 samples a second sounds the same");
     }
     {   // only while somebody speaks
         VoiceOut o;
@@ -62,7 +70,7 @@ static void VoiceTest(const std::function<void(bool, const char*)>& check) {
         size_t bytes = 0;
         for (auto& x : said) bytes += x.n;
         printf("  (%zu packets of a quiet room, %zu of 3 s of speech, %.1f KB a second, %zu after it)\n", room.size(), said.size(), bytes / 3e3, after.size());
-        check(room.empty() && said.size() > 60 && bytes / 3 < 9500, "3372: a quiet room sends nothing, a voice 8 KB a second");
+        check(room.empty() && said.size() > 60 && bytes / 3 < 17000, "3372: a quiet room sends nothing, a voice 15 KB a second");
         check(said[0].p.flags == VF_FIRST && said[0].at < 0.15 && !after.empty() && after.size() < 16 && after.back().p.flags == VF_LAST, "3373: its first word at once; it ends within half a second");
         VoiceOut l;
         VoSay(l, VoSpeech(20, 400), false);
@@ -98,10 +106,10 @@ static void VoiceTest(const std::function<void(bool, const char*)>& check) {
         auto jumps = [](const std::vector<float>& s) { int n = 0; for (size_t i = 1; i < s.size(); i++) n += fabsf(s[i] - s[i - 1]) > 0.35f; return n; };
         double e = 0;
         for (float x : good) e += x * x;
-        printf("  (first heard after %.0f ms, loudness %.3f; %u gaps; a bad line: %u lost, %u gaps, %u ms collected; a far one: %u gaps, %u ms)\n", starts(good, 48000) * 1000, sqrt(e / good.size()), a.gaps.load(), b.lost, b.gaps.load(), b.need / 16, c.gaps.load(), c.need / 16);
+        printf("  (first heard after %.0f ms, loudness %.3f; %u gaps; a bad line: %u lost, %u gaps, %u ms collected; a far one: %u gaps, %u ms)\n", starts(good, 48000) * 1000, sqrt(e / good.size()), a.gaps.load(), b.lost, b.gaps.load(), b.need / kVoMs, c.gaps.load(), c.need / kVoMs);
         check(starts(good, 48000) < 0.25 && a.gaps == 0 && a.lost == 0 && jumps(good) == 0, "3376: heard a quarter of a second later at most, in one piece");
-        check(b.lost > 5 && b.need > 1120 && b.need <= 4000 && jumps(bad) < 40, "3377: a bad line: what's lost is a short hole, and more is collected first");
-        check(a.ring.here() == 0 && b.ring.here() < 4000, "3378: nothing piles up");
+        check(b.lost > 5 && b.need > 70 * kVoMs && b.need <= 250 * kVoMs && jumps(bad) < 40, "3377: a bad line: what's lost is a short hole, and more is collected first");
+        check(a.ring.here() == 0 && b.ring.here() < 250 * kVoMs, "3378: nothing piles up");
         const auto again = a.came;
         VoicePacket p = v[v.size() - 9].p;
         a.packet(p, sizeof(p));
@@ -110,14 +118,22 @@ static void VoiceTest(const std::function<void(bool, const char*)>& check) {
         const bool wrong = a.packet(p, sizeof(p)) || a.packet(p, 3) || a.packet(p, sizeof(p) + 1);
         check(a.came == again && !wrong, "3379: late, twice or nonsense: left out");
         uint32_t seed = 5;
-        for (int i = 0; i < 20000; i++) { for (size_t k = 4; k < sizeof(p); k++) seed = seed * 1664525u + 1013904223u, ((uint8_t*)&p)[k] = seed >> 24; c.packet(p, kVoHead + seed % 321); if (i % 3 == 0) { float o2[512]; c.render(o2, 256, 48000, 2); for (float x : o2) if (!(fabsf(x) < 4)) wrong ? (void)0 : check(false, "3379: a number that isn't one"); } }
+        for (int i = 0; i < 20000; i++) { for (size_t k = 4; k < sizeof(p); k++) seed = seed * 1664525u + 1013904223u, ((uint8_t*)&p)[k] = seed >> 24; c.packet(p, kVoHead + seed % (sizeof(p) - kVoHead + 1)); if (i % 3 == 0) { float o2[512]; c.render(o2, 256, 48000, 2); for (float x : o2) if (!(fabsf(x) < 4)) wrong ? (void)0 : check(false, "3379: a number that isn't one"); } }
         static VoiceIn far2;
         VoiceOut o2;
         const auto w = VoSay(o2, VoSpeech(3, 3000), false);
         for (auto& x : w) far2.packet(x.p, x.n);  // nobody listens meanwhile
         std::vector<float> out(48000);
         far2.render(out.data(), 512, 48000, 1);
-        check(far2.ring.here() < 1500, "3380: out of hearing and back: what's old isn't heard any more");
+        check(far2.ring.here() < 94 * kVoMs, "3380: out of hearing and back: what's old isn't heard any more");
+    }
+    {   // 5412, 5413: how loud others are here
+        auto level = [&](float mic, float want) { VoiceOut o; static VoiceIn in[8]; static int k = 0; VoiceIn& i = in[k++]; i.want = want; const auto h = hear(i, VoSay(o, VoSpeech(6, mic), false), 48000, 6, 1, 0, 0);
+            double e = 0; float top = 0; size_t n = 0; for (size_t j = h.size() / 2; j < h.size(); j++) if (fabsf(h[j]) > 0.004f) e += h[j] * h[j], n++, top = fmaxf(top, fabsf(h[j])); return std::make_pair((float)sqrt(e / std::max<size_t>(n, 1)), top); };
+        const auto was = level(400, 0), now = level(400, 7000), more = level(400, 11000), shout = level(9000, 11000);
+        printf("  (a quiet friend: %.3f as it came, %.3f normal, %.3f louder; one who shouts %.3f, at most %.2f)\n", was.first, now.first, more.first, shout.first, shout.second);
+        check(now.first > was.first * 1.5f && more.first > now.first * 1.15f, "5412: a quiet friend is brought up, more with the setting");
+        check(shout.first < more.first * 1.6f && shout.second < 1, "5413: one who shouts isn't much louder than that, and nothing is cut off");
     }
     {   // the radio
         VoiceOut o;
@@ -236,7 +252,74 @@ static void VoiceTest(const std::function<void(bool, const char*)>& check) {
     check(!g_mic.want, "3398: nobody there any more: closed");
     g_haveRemote = true; frame(); g_cfg.mode = Config::OFF; frame();
     check(!g_mic.want, "3399: co-op is over: closed");
+    {   // the radio at your head
+        const Vec3 ear = {0.10f, -0.02f, -0.04f}, chest = {0.1f, -0.45f, 0.2f}, back = {0.14f, -0.24f, -0.14f}, left = {-0.11f, -0.02f, -0.05f};
+        auto go = [](HeadHand& h, Vec3 at, bool trig, bool grip, bool busy, double from, double secs) { int b = 0; for (double k = 0; k < secs; k += 0.011) b += HeadHandStep(h, at, trig, grip, busy, from + k); return b; };
+        HeadHand h;
+        const int far = go(h, chest, false, false, false, 1, 0.5) + go(h, back, false, false, false, 2, 0.5) + go(h, left, false, false, false, 3, 0.5), in = go(h, ear, false, false, false, 4, 2);
+        check(!far && in == 1 && h.in && !h.talks, "3720: a hand at your right ear: one short buzz; not at your chest, your shoulder's holster or your left ear");
+        go(h, chest, false, false, false, 6, 0.5);
+        const int by = go(h, ear, false, false, false, 7, 0.03); go(h, chest, false, false, false, 7.05, 0.5);
+        check(!by, "3721: only passing by on its way to your back: no buzz");
+        go(h, ear, false, false, false, 8, 0.2), go(h, ear, true, false, false, 8.2, 0.1);
+        const bool on = h.talks; go(h, chest, true, false, false, 8.3, 0.5);
+        const bool still = h.talks; go(h, chest, false, false, false, 8.8, 0.02);
+        check(on && still && !h.talks, "3722: the trigger talks for as long as it's held, also when the hand sinks; let go: over");
+        go(h, ear, false, true, false, 10, 0.2), go(h, ear, true, true, false, 10.2, 0.1);
+        const bool grip = h.talks; go(h, chest, true, false, false, 10.4, 0.2), go(h, ear, true, false, false, 10.7, 0.2);
+        check(!grip && !h.talks, "3723: not by the grip, and not by a trigger that was pulled before it got there");
+        go(h, chest, false, false, true, 11, 0.2);
+        const int held = go(h, ear, true, false, true, 11.2, 0.3);
+        check(!held && !h.in && !h.talks, "3724: a hand with a gun in it: nothing, the trigger is the gun's");
+        go(h, ear, false, false, false, 12, 0.2), go(h, ear, true, false, false, 12.2, 0.1), go(h, ear, true, false, true, 12.3, 0.03);
+        check(!h.talks, "3725: it takes something meanwhile: the radio is off");
+        HeadHand n; const float bad = NAN;
+        check(!HeadHandStep(n, {bad, bad, bad}, true, false, false, 1) && !n.in && !n.talks, "3726: a place that's no number: not there");
+        // the trigger is hidden from the game's own grab, and only that hand's
+        const auto hrWas = HR; const auto updWas = orig_HandUpdate;
+        static uint8_t hands[2][64], ins[2][64]; memset(hands, 0, sizeof(hands)), memset(ins, 0, sizeof(ins));
+        HR.input = 0x20, HR.down[0] = 0x20, HR.down[1] = 0x21, HR.state[0] = 0x24, HR.state[1] = 0x25, HR.kept = 0;
+        for (int k = 0; k < 2; k++) *(void**)(hands[k] + 0x20) = ins[k], ins[k][0x20 + k] = ins[k][0x24 + k] = 1;
+        static int ran; static bool saw[2]; ran = 0;
+        orig_HandUpdate = [](Il2CppObject* s, const MethodInfo*) { const int k = (uint8_t*)s == hands[1]; saw[k] = ins[k][0x20 + k] || ins[k][0x24 + k], ran++; };
+        HR.quiet[0] = nullptr, HR.quiet[1] = (Il2CppObject*)hands[1];
+        for (auto& x : hands) hk_HandUpdate((Il2CppObject*)x, nullptr);
+        check(ran == 2 && saw[0] && !saw[1] && HR.kept == 1, "3727: the trigger at your ear doesn't take your hat off; the other hand's does what it always did");
+        HR = hrWas, orig_HandUpdate = updWas;
+        // what you hear of it
+        auto play = [&](double dt = 0.011) { frame(dt); static float o[264]; g_ear.in.render(o, 264, kVoRate, 1); };  // the sound engine
+        g_cfg.mode = Config::HOST, g_vo.on = false, g_mic.runs = false, g_mic.state = MIC_SHUT; play(1.1), play(1.1); EarShut();
+        const int b0 = g_ear.bloops, p0 = g_vof.plays;
+        g_vo.head = true; play(), play();
+        const bool up = g_ear.bloops == b0 + 1 && g_ear.air && g_vof.plays == p0 + 1 && g_vof.mode == 0x8 && g_mic.want;
+        for (int i = 0; i < 100; i++) play();
+        const bool once = g_ear.bloops == b0 + 1;
+        g_vo.head = false; play();
+        check(up && once && g_ear.bloops == b0 + 2 && !g_ear.air && !g_mic.want, "3728: you hear it when it starts and when it ends, once each, also while you're muted");
+        play(1.2); play();
+        check(!g_ear.ch, "3729: ...and the channel is given back");
+        const auto start = g_micStart; g_micStart = [] { g_mic.runs = false, g_mic.state = MIC_FAILED; }; g_mic.runs = false, g_mic.state = MIC_SHUT;
+        g_vo.head = true; for (int i = 0; i < 300; i++) play();
+        check(g_ear.bloops == b0 + 3 && !g_ear.air && g_ear.told, "3730: no microphone: another sound, once, and never the one that says they hear you");
+        g_vo.head = false; play(); g_micStart = start; g_mic.state = MIC_SHUT, g_ear.dsp = nullptr, g_ear.ch = nullptr;
+        // how it sounds
+        VoiceRadio fx; std::vector<float> all; float most = 0, part[3][4], tone = 0; int16_t s[130 * kVoMs]; const bool notes = TEST_SWITCH("RADIOSTATIC_OFF");
+        for (int k = 0; k < 3; k++) {
+            const int c = notes ? fx.bloop(s, k) : fx.keyed(s, k); std::vector<float> f; for (int i = 0; i < c; i++) f.push_back(s[i] / 32768.f), most = fmaxf(most, fabsf(f.back()));
+            const float at[4][2] = {{2, 34}, {38, 62}, {68, 94}, {104, 128}};  // ms
+            for (int p = 0; p < 4; p++) { double e = 0; int m = 0; for (int i = (int)(at[p][0] * kVoMs); i < (int)(at[p][1] * kVoMs); i++) e += f[i] * f[i], m++; part[k][p] = (float)sqrt(e / m); }
+            for (int lag = kVoMs; lag < 3 * kVoMs; lag++) { double x = 0, y = 0, z = 0; for (int i = 12 * kVoMs; i < 30 * kVoMs; i++) x += f[i] * f[i + lag], y += f[i] * f[i], z += f[i + lag] * f[i + lag]; tone = fmaxf(tone, (float)(x / sqrt(y * z + 1e-12))); }
+            all.insert(all.end(), f.begin(), f.end()), all.insert(all.end(), kVoRate / 3, 0.f);
+        }
+        VoWav("bloops", all, kVoRate);
+        printf("  (loudest %.2f, like a tone %.2f; on %.3f %.3f %.3f %.3f, off %.3f %.3f %.3f %.3f, none %.3f %.3f %.3f %.3f)\n", most, tone, part[0][0], part[0][1], part[0][2], part[0][3], part[1][0], part[1][1], part[1][2], part[1][3], part[2][0], part[2][1], part[2][2], part[2][3]);
+        check(most > 0.08f && most < 0.5f && tone < 0.7f, "3731: the radio's own sounds are noise and clicks, no notes, and never too loud (RADIOSTATIC_OFF)");
+        check(part[0][0] > 4 * part[0][2] && part[1][2] > 0.5f * part[1][0] && part[2][0] > 4 * part[2][1] && part[2][2] > 4 * part[2][1], "3815: a short one when it starts, a long one when it ends, two scratches without a microphone");
+        check(VoiceWant() == (TEST_SWITCH("VOICELOUD_OFF") ? 0 : 5250), "3816: others are a little quieter than in 0.63 (VOICESOFT_OFF)");
+        g_cfg.mode = Config::OFF;
+    }
     VoiceShut(); g_mouth.dsp = nullptr, g_mouth.heardAt = -1e9;
+    EarShut(); g_vo.head = false;
     VS = vsWas, g_cfg.mode = cfgWas, g_remote = remoteWas, g_lastRecv = recvWas, g_haveRemote = haveWas, g_fairOn = fairWas, g_myScene = sceneWas, g_inLobby = lobbyWas, il2cpp_runtime_invoke = invokeWas, g_micStart = startWas, g_smooth[0] = smoothWas;
     g_vo.on = false, g_vo.looked = false, g_vo.allowed = g_vo.asked = false, g_mic.runs = false, g_mic.state = MIC_SHUT, g_mic.want = false;
 }

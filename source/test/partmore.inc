@@ -1,6 +1,7 @@
 // Part of "units": the cylinder of the friend's revolver, swung open and shut by your hand (120, src/partmore.inc)
 static FClass kRevC{"Revolver"}, kRevInputC{"Input"};
-enum { MC_HELD = 2201, MC_GRIP, MC_POSE, MC_TIMER, MC_PARENT, MC_BUTTON, MC_BLEND };
+enum { MC_HELD = 2201, MC_GRIP, MC_POSE, MC_TIMER, MC_PARENT, MC_BUTTON, MC_BLEND, MC_ROD };
+static float g_rod = -1;
 static float g_revBlend = -1;
 enum { MR_CYL = 0x20, MR_HAMMER = 0x28, MK_TYPE = 0x18, MK_TR = 0x20, MK_CRANE = 0x28, MK_AXIS = 0x30, MK_ROT = 0x3c, MK_OPEN = 0x40, MK_GP = 0x48, MK_POS = 0x50, MK_VEL = 0x54, MK_STOP = 0x58, MK_STOPAT = 0x5c, MK_FREE = 0x60, MK_LATCH = 0x64, MK_LATCHAT = 0x68 };
 static void PartMoreTest(const std::function<void(bool, const char*)>& check) {
@@ -8,7 +9,7 @@ static void PartMoreTest(const std::function<void(bool, const char*)>& check) {
     FObj *hand = g_hand[1], *hp = New(&kTr), *an = New(&kObj), *goWas = hand->go; Vec3 handWas = hand->pos, htWas = g_handT[1]->pos; uint32_t levelWas = g_netLevel; auto held0 = g_held[0], held1 = g_held[1]; static bool grip, theirs; static FObj* his; grip = theirs = false; static bool button; button = false;
     PT.tried = PT.ok = true; PT.offHover = 0x30; PT.offAnimator = 0x38; PT.offOnGp = 0x20; PT.offNoGrab = 0x60; PT.mGrip = MI(MC_GRIP); PT.mTrigger = nullptr; PT.mSetGrab = MI(MC_POSE); PT.mTimerSet = MI(MC_TIMER);
     IT.offHoldInteractable = O_HOLD_IN; g_netPlayer = (Il2CppObject*)g_player; hand->go = nullptr; hand->rot = g_handT[1]->rot = {0, 0, 0, 1}; FLD(hand, 0x30, FObj*) = hp; FLD(hand, 0x38, FObj*) = an; Drop(0); Drop(1); AC = ActApi(); AC.tried = true;
-    CY.tried = CY.ok = true; CY.gunType = (Il2CppObject*)&kRevC; CY.gCyl = MR_CYL; CY.hammer = MR_HAMMER; CY.type = MK_TYPE; CY.tr = MK_TR; CY.crane = MK_CRANE; CY.axis = MK_AXIS; CY.rot = MK_ROT; CY.open = MK_OPEN; CY.gp = MK_GP; CY.pos = MK_POS; CY.vel = MK_VEL; CY.latchStop = MK_STOP; CY.latchStopAt = MK_STOPAT; CY.unlocked = MK_FREE; CY.latch = MK_LATCH; CY.latchAt = MK_LATCHAT; CY.mHeld = MI(MC_HELD); CY.mButton = MI(MC_BUTTON); CY.input = (Il2CppObject*)&kRevInputC; CY.xr = 0x40; FLD(hand, 0x40, int) = 1;
+    CYR.tried = true; CY.tried = CY.ok = true; CY.gunType = (Il2CppObject*)&kRevC; CY.gCyl = MR_CYL; CY.hammer = MR_HAMMER; CY.type = MK_TYPE; CY.tr = MK_TR; CY.crane = MK_CRANE; CY.axis = MK_AXIS; CY.rot = MK_ROT; CY.open = MK_OPEN; CY.gp = MK_GP; CY.pos = MK_POS; CY.vel = MK_VEL; CY.latchStop = MK_STOP; CY.latchStopAt = MK_STOPAT; CY.unlocked = MK_FREE; CY.latch = MK_LATCH; CY.latchAt = MK_LATCHAT; CY.mHeld = MI(MC_HELD); CY.mButton = MI(MC_BUTTON); CY.input = (Il2CppObject*)&kRevInputC; CY.xr = 0x40; FLD(hand, 0x40, int) = 1;
     H.mGetParent = MI(+[](Il2CppObject* t, const MethodInfo*) { return (Il2CppObject*)((FObj*)t)->go; });  // a crane's: the gun
     il2cpp_runtime_invoke = [](const MethodInfo* m, void* self, void** a, Il2CppObject** exc) -> Il2CppObject* {
         static struct { void* k; void* mon; bool v; } box = {}; FObj* o = (FObj*)self; *exc = nullptr;
@@ -16,6 +17,7 @@ static void PartMoreTest(const std::function<void(bool, const char*)>& check) {
         if (m == CY.mButton) { box.v = button && *(int*)a[0] == 1 && *(int*)a[1] == 1; return (Il2CppObject*)&box; }
         if (m == PT.mGrip) { box.v = grip && o == g_hand[1]; return (Il2CppObject*)&box; }
         if (m == PT.mSetGrab || m == PT.mTimerSet) return nullptr;
+        if (CYR.mSet && m == CYR.mSet) return g_rod = *(float*)a[0], nullptr;
         if (CY.mBlend && m == CY.mBlend) return g_revBlend = *(float*)a[1], nullptr;
         return was(m, self, a, exc);
     };
@@ -59,6 +61,17 @@ static void PartMoreTest(const std::function<void(bool, const char*)>& check) {
       grip = false; frame(O); const float none = late(); grab(O); const float shut = late(); auto turn = [&](float deg) { const float a = deg * 0.0087266f; cr->rot = QMul(wasQ, {0, 0, sinf(a), cosf(a)}); }; turn(90); const float open = late(); turn(45); const float half = late(); cr->rot = wasQ; grip = false; frame(O);
       printf("  (the shut one's pose: %.2f no hand, %.2f shut, %.2f half, %.2f open)\n", none, shut, half, open);
       check(none == 1 && shut > 0.99f && open < 0.01f && fabsf(half - 0.5f) < 0.02f, "your hand on their revolver's cylinder goes out to the side with it (120, 4830)"); }
+    { // 5422: your finger on the ejector of their revolver: seen at once, and the rod with it (CYLPRESS_OFF)
+      const auto cpWas = CYR; const auto mgWas = MG; CYR = {}; CYR.tried = CYR.ok = true; CYR.arr[0] = 0x100; CYR.arr[1] = 0x108; CYR.tr[0] = 0x110; CYR.tr[1] = 0x118; CYR.gp = 0x10; CYR.keys = 0x20; CYR.all = 0x28; CYR.grips = 0x29; CYR.lock = 0x2a; CYR.pressId = 0x30; CYR.pressTime = 0x38; CYR.reach = 0x3c; CYR.reachId = 0x40; CYR.reachR = 0x48; CYR.reachL = 0x4c; CYR.mid = 0x50; CYR.midId = 0x58; CYR.midAt = 0x60; CYR.mSet = MI(MC_ROD);
+      MG.tried = true; MG.inputType = (Il2CppObject*)&kRevInputC; MG.mButton = CY.mButton; FObj* input = New(&kRevInputC); MG.input = il2cpp_gchandle_new((Il2CppObject*)input, false); (void)0;
+      FObj *c1 = s[0].cyl, *gun = CompOf(s[0].gun->go, &kRevC), *o = New(&kObj), *id = New(&kObj), *rod = New(&kObj), *keys = (FObj*)MkArray({nullptr}); ((int*)((char*)keys + 0x20))[0] = 1;
+      FLD(c1, 0x100, FObj*) = (FObj*)MkArray({o}); FLD(c1, 0x110, FObj*) = (FObj*)MkArray({rod}); FLD(o, 0x20, FObj*) = keys; FLD(o, 0x2a, bool) = true; FLD(o, 0x30, FObj*) = id; FLD(o, 0x38, float) = 0.05f;
+      grip = false; frame(O); grab(O); FObj* at1 = (FObj*)il2cpp_gchandle_get_target(g_partHold[1].gp); FLD(o, 0x10, FObj*) = at1; g_rod = -1;
+      auto look = [&](bool b, double secs) { button = b; const double t0 = NowSec(); float v = 0; do { g_revBlend = -1; CylPress((Il2CppObject*)gun, (Il2CppObject*)c1); v = g_revBlend; usleep(4000); } while (NowSec() - t0 < secs); return v; };
+      const float held = look(true, 0.1), up = look(false, 0.03), down = look(true, 0.12), rodIn = g_rod, off = look(false, 0.12), rodOut = g_rod; const int hand1 = CylHandAt((Il2CppObject*)gun, (Il2CppObject*)at1);
+      printf("  (the ejector, hand %d: the button was down already %.2f, up %.2f, pressed %.2f with the rod at %.2f, let go %.2f, rod %.2f)\n", hand1, held, up, down, rodIn, off, rodOut);
+      check(at1 && hand1 == 1 && held == 0 && up == 0 && down == 1 && rodIn == 1 && off == 0 && rodOut == 0, "5422: you press the ejector of your friend's revolver: your finger and the rod go down in your own game, and up again (120)");
+      button = false; grip = false; frame(O); FreeHandle(MG.input); MG = mgWas; CYR = cpWas; g_cylFinger[0] = g_cylFinger[1] = CylFinger(); }
     { theirs = true; grab(O); run(0.3, O, L); run(0.3, L, L); check(on && pos == 0, "their own hand is on it: yours can't swing it (120)"); theirs = false; run(0.3, L, L); check(on && pos == 0, "...nor afterwards by itself (120)"); grip = false; frame(O); }
     { FLD(CompOf(s[1].gun->go, &kRevC), MR_HAMMER, float) = 1; grab(O); run(0.3, O, L); run(0.3, L, L); check(on && pos == 0, "the hammer is cocked and holds the latch: it stays shut, as for them (120)"); FLD(CompOf(s[1].gun->go, &kRevC), MR_HAMMER, float) = 0; grip = false; frame(O); }
     { grab(O); run(0.2, O, L); run(0.4, L, L); bool open = pos == 1; sticks = true; run(0.2, L, O); run(1.4, O, O); check(open && pos >= 0.8f && g_swings.empty(), "a round sticks out: it doesn't shut over it, and isn't pushed at for ever (120)"); sticks = false; grip = false; run(0.2, O, O); check(open && pos >= 0.8f, "...nor by itself later (120)");
@@ -78,6 +91,7 @@ static void PartMoreTest(const std::function<void(bool, const char*)>& check) {
       press(Q); const bool one = PartnerHolding(1) && t1 == 1 && asked == 1; press(Q); const float two = t1; press(Q); printf("  (safety: %d, then %.0f, then %.0f, asked %d)\n", one, two, t1, asked);
       check(one && two == 2 && t1 == 0 && nexts == 3 && !g_net[0].mine && !FLD(sel[0], 0x34, float), "your hand closes on the safety of your friend's gun: it goes one on in their game, each time (120, 1204)");
       wont = true; asked = 0; press(Q); check(asked == 1 && t1 == 0, "...their gun won't be made safe now: it stays, asked once (120, 1205)"); wont = false; asked = 0; press(P); check(!asked, "...a hand elsewhere on the gun doesn't move it (120, 1206)");
+      asked = 0; t1 = 0; press({Q.x, Q.y - 0.06f, Q.z}); check(!asked && t1 == 0, "5410: ...nor one that takes the grip 6 cm below it (120)"); asked = 0; press({Q.x, Q.y - 0.02f, Q.z}); check(asked == 1 && t1 == 1, "5411: ...a hand 2 cm from it does (120)"); t1 = 0;
       {   // 3251, 3252: SAFETYNOW_OFF
           static auto inner = il2cpp_runtime_invoke; inner = il2cpp_runtime_invoke; SF.mPeek = MI(2208); g_myLead[0] = g_myLead[1] = MyLead(); t1 = 0; wont = false;
           il2cpp_runtime_invoke = [](const MethodInfo* m, void* self, void** a, Il2CppObject** exc) -> Il2CppObject* { static struct { void* k; void* mon; float v; } f = {}; if (m != SF.mPeek) return inner(m, self, a, exc); *exc = nullptr; const float v = *(float*)a[0]; f.v = v >= 2 ? 0 : v + 1; return (Il2CppObject*)&f; };
@@ -94,6 +108,30 @@ static void PartMoreTest(const std::function<void(bool, const char*)>& check) {
       for (int i = 0; i < 2; i++) { FObj *go = s[i].gun->go, *b = New(&kBoltG), *sa = New(&kObj), *l = New(&kObj); b->go = go; go->comps.push_back(b); FLD(b, 0x20, bool) = true; FLD(b, 0x28, FObj*) = sa; FLD(l, 0x20, FObj*) = lever[i]; FLD(sa, 0x20, void*) = MkArray({l}); bolt[i] = sa; }
       press(Q); const float on1 = FLD(bolt[1], 0x5c, float); press(Q); check(on1 == 1 && FLD(bolt[1], 0x5c, float) == 0 && !FLD(bolt[0], 0x5c, float), "...a bolt action's: on, and off again (120, 1207)");
       grip = false; frame({0, 0, 5}); il2cpp_runtime_invoke = before; SF = sfWas; }
+    { // ---- 3863-3866: the bolt catch (CATCHHAND_OFF)
+      const auto bcWas = BC; static FClass kSelfG{"SelfLoadingFirearm"}; static FObj* cat[2]; static int freed; freed = 0; CY.ok = false; static decltype(il2cpp_runtime_invoke) before; before = il2cpp_runtime_invoke; FObj* piece[2];
+      BC = {}; BC.tried = BC.ok = true; BC.gun = (Il2CppObject*)&kSelfG; BC.all = 0x20; BC.anims = 0x20; BC.done = 0x50; BC.tr = 0x20; BC.pos = 0x28; BC.rot = 0x34; BC.mFree = MI(3863);
+      il2cpp_runtime_invoke = [](const MethodInfo* m, void* self, void** a, Il2CppObject** exc) -> Il2CppObject* { if (m != BC.mFree) return before(m, self, a, exc); *exc = nullptr; if (FLD((FObj*)self, 0x36, bool)) FLD((FObj*)self, 0x50, bool) = true, freed += self == cat[1] ? 1 : 100; return nullptr; };
+      for (int i = 0; i < 2; i++) { FObj *go = s[i].gun->go, *g = New(&kSelfG), *an = New(&kObj), *t = New(&kGO); cat[i] = New(&kObj); g->go = go; go->comps.push_back(g); t->pos = VAdd(go->pos, {0, 0.05f, -0.1f}); piece[i] = t; FLD(g, 0x20, void*) = MkArray({cat[i]}); FLD(cat[i], 0x20, void*) = MkArray({an}); FLD(an, 0x20, FObj*) = t; }
+      auto stands = [&](bool up) { FObj* an = (FObj*)ArrayAt(FLD(cat[0], 0x20, void*), 0); Quat q = LocalRot((Il2CppObject*)piece[0]); Vec3 p = LocalPos((Il2CppObject*)piece[0]); if (up) p.y -= 0.002f; FLD(an, 0x28, Vec3) = p; FLD(an, 0x34, Quat) = q; };
+      const Vec3 Q = {0.02f, 0.04f, -0.1f}; auto press = [&](Vec3 d) { grip = false; run(0.1, d, d); grip = true; frame(d); run(0.2, d, d); };
+      asked = 0; stands(true); FLD(cat[1], 0x36, bool) = true; press(Q); check(asked == 1 && freed == 1, "3863: your hand closes on the bolt catch of your friend's gun, its bolt held back: their game lets it go, once (120)");
+      FLD(cat[1], 0x36, bool) = FLD(cat[1], 0x50, bool) = false; press(Q); check(asked == 2 && freed == 1, "3864: ...it holds nothing there: nothing happens (120)");
+      stands(false); press(Q); check(asked == 2, "3865: ...a catch that's down isn't in the way of your grip (120)"); stands(true); press({Q.x, Q.y - 0.06f, Q.z}); check(asked == 2, "3866: ...nor is one 5 cm from your hand (120)");
+      { // ---- 5931-5935 (CATCHSLAP_OFF): slapped
+        const auto csWas = CS; const auto slapWas = orig_CatchSlap; static float speed; FObj *hold[2], *tr[2];
+        CS.ok = true; CS.gun = 0x20; CS.index = 0x28; CS.hold = 0x58; CS.hangs = 0x36;
+        orig_CatchSlap = [](Il2CppObject* self, Il2CppObject*, const MethodInfo*) { FObj *g = FLD((FObj*)self, 0x20, FObj*), *c = (FObj*)ArrayAt(FLD(g, 0x20, void*), 0); if (FLD(FLD(c, 0x58, FObj*), 0x36, bool) && speed > 1) FLD(c, 0x50, bool) = true; };
+        for (int i = 0; i < 2; i++) { hold[i] = New(&kObj); tr[i] = New(&kObj); FLD(cat[i], 0x58, FObj*) = hold[i]; FLD(tr[i], 0x20, FObj*) = CompOf(s[i].gun->go, &kSelfG); FLD(cat[i], 0x50, bool) = false; FLD(cat[i], 0x36, bool) = true; }
+        grip = false; frame({0, 0, 5}); asked = 0; freed = 0; auto slap = [&](int i, float v) { speed = v; hk_CatchSlap((Il2CppObject*)tr[i], (Il2CppObject*)tr[i], nullptr); run(0.2, {0, 0, 5}, {0, 0, 5}); };
+        slap(0, 2); check(asked == 1 && freed == 1, "5931: you slap the bolt catch of your friend's M4: their game lets the bolt go, once (120)");
+        check(!FLD(cat[0], 0x50, bool) && !FLD(hold[0], 0x36, bool), "5932: ...and nothing stays behind in your copy of it (120)");
+        slap(0, 0.3f); check(freed == 1 && asked <= 1, "5933: ...only laid a hand on, it does nothing, as on your own (120)");
+        stands(true); press(Q); check(freed == 1 && asked <= 1, "5934: ...a hand that closes there does nothing either (120)"); grip = false; frame({0, 0, 5});
+        speed = 2; FLD(hold[1], 0x36, bool) = true; slap(1, 2); check(FLD(cat[1], 0x50, bool) && FLD(hold[1], 0x36, bool), "5935: your own gun's: the game's own, untouched (120)");
+        CS = csWas; orig_CatchSlap = slapWas; }
+      grip = false; frame({0, 0, 5}); il2cpp_runtime_invoke = before; BC = bcWas;
+      for (int i = 0; i < 2; i++) { auto& cs = s[i].gun->go->comps; for (size_t k = cs.size(); k--;) if (cs[k]->k == &kSelfG) cs.erase(cs.begin() + k); } }
     { // ---- 1220: a trapdoor (TRAPDOORHAND_OFF)
       auto tdWas = TD; auto heldWas = NA.mIsHeld; static FClass kTrapG{"BreachLoadingFirearm"}; static bool cocked, own; cocked = own = false; CY.ok = false; static decltype(il2cpp_runtime_invoke) before; before = il2cpp_runtime_invoke;
       TD = {}; TD.tried = TD.ok = true; TD.gun = (Il2CppObject*)&kTrapG; TD.gDoor = 0x20; TD.gHammers = 0x28; TD.one = 0x20; TD.inter = 0x20; TD.tr = 0x28; TD.end = 0x30; TD.open = 0x38; TD.lever = 0x3c; TD.spin = 0x40; TD.range = 0x48; TD.eject = 0x4c; TD.latch = 0x50; TD.pos = 0x20; TD.vel = 0x24; TD.mHalf = MI(2208); TD.mCocked = MI(2209);

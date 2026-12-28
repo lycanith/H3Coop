@@ -41,7 +41,7 @@ static TheirsAndMine<SolidBody> g_solid;
 static TheirsAndMine<HopSeen> g_hop;
 // What the game looks at with a saved mask: none of the ones read has a layer above 19, but not all were read
 static const struct { const char *space, *cls, *field[3]; } kMasks[] = {
-    {"Footlong", "InteractionHand", {"hoverMask", "storageHoverMask", "distanceGrabBlockingMask"}}, {"Footlong", "HandCollider", {"collisionMask"}},
+    {"Footlong", "InteractionHand", {"hoverMask", "storageHoverMask", "distanceGrabBlockingMask"}}, {"Footlong", "HandCollider", {}},  // its own: HandMask
     {"Footlong", "Player", {"_lookAtLayers"}}, {"Footlong", "TeleportArc", {"teleportMask", "blockingMask", "hitMask"}},
     {"Footlong", "AIManager", {"environmentLayerMask", "friendlyFireLayerMask"}}, {"", "Audio", {"_occlusionLayerMask"}}};
 static const int kMaskKinds = sizeof(kMasks) / sizeof(kMasks[0]);
@@ -53,7 +53,7 @@ static struct {
     Il2CppObject *rbType = nullptr, *laserType = nullptr;
     Il2CppClass* laser = nullptr;
     Il2CppClass* maskClass[kMaskKinds] = {};
-    size_t offPalm = 0, offFinger = 0, offHolding = 0, offClear = 0, offWrist = 0, offChar = 0, offMotor = 0, offMeets = 0, offLinkCol = 0;
+    size_t offMask = 0, offPalm = 0, offFinger = 0, offHolding = 0, offClear = 0, offWrist = 0, offChar = 0, offMotor = 0, offMeets = 0, offLinkCol = 0;
     Pose rel[2] = {};         // the palm's middle, as the hand is drawn
     double tryAt = 0;
 } HB;
@@ -71,7 +71,7 @@ static void ResolveHandBody() {
     if (HB.tried) return;
     HB.tried = true;
     if (Il2CppClass* C = FindClass("Footlong", "HandCollider")) {
-        HB.offPalm = FieldOff(C, "palmCol"), HB.offFinger = FieldOff(C, "fingerCol");
+        HB.offMask = FieldOff(C, "collisionMask"), HB.offPalm = FieldOff(C, "palmCol"), HB.offFinger = FieldOff(C, "fingerCol");
         HB.offHolding = FieldOff(C, "isHoldingObject"), HB.offClear = FieldOff(C, "waitingForClear"), HB.offWrist = FieldOff(C, "isUsingWristMenu");
     }
     if (Il2CppClass* B = FindClass("UnityEngine", "BoxCollider")) HB.mSize = FindMethod(B, "get_size", 0), HB.mCenter = FindMethod(B, "get_center", 0);
@@ -222,9 +222,7 @@ static bool InShapes(const std::vector<GcHandle>& shapes, Vec3 p, float by) {
     for (GcHandle g : shapes) {
         Il2CppObject* s = il2cpp_gchandle_get_target(g);
         if (!UAlive(s) || !BL.mClosest) continue;
-        void* a[1] = {&p};
-        Il2CppObject* r = SafeInvoke(BL.mClosest, s, a, "is their hand out of it");
-        if (r && Dist2(*(Vec3*)((char*)r + 0x10), p) < by * by) return true;
+        if (Vec3 at; ShapeNear(s, p, &at, "is their hand out of it") && Dist2(at, p) < by * by) return true;
     }
     return false;
 }
@@ -234,6 +232,7 @@ static bool InWhatYouHold(Vec3 p, float by) { return InShapes(g_heldMeets[0].sha
 static bool PieceOn(const char* off);     // partner.inc
 static uint32_t PupPassGun(int h);        // puppet.inc: the gun your other hand is on
 static uint32_t PuppetGunOf(int h);       // puppet.inc: what the friend's hand is a real one on
+static bool ClipNatShape(uint32_t gun, Il2CppObject* shape);  // clipnat.inc
 static bool HandPassOn() { return HB.ok && HB.offPalm && MM.mIgnore && MM.mTrigger && U.colliderType && BL.mClosest && PieceOn("HANDPASS_OFF"); }
 static void HandPassSay(const std::vector<GcHandle>& a, const std::vector<GcHandle>& b, bool pass) {
     for (GcHandle x : a) for (GcHandle y : b) {
@@ -264,7 +263,7 @@ static void HandPassFrame(HandPass& m, uint32_t id, Il2CppObject* a, Il2CppObjec
     m.at = now, m.id = id, m.finger = finger;
     std::vector<GcHandle> mine, its, gone;  // made anew now and then: magazines and scopes come and go, and Unity forgets a pair when one of them was switched off
     for (Il2CppObject* c : {a, b}) if (UAlive(c)) mine.push_back(il2cpp_gchandle_new(c, false));
-    for (Il2CppObject* s : SolidsOf(n->key, 60)) its.push_back(il2cpp_gchandle_new(s, false));
+    for (Il2CppObject* s : SolidsOf(n->key, 60)) if (!n->mine && ClipNatShape(n->id, s)) continue; else its.push_back(il2cpp_gchandle_new(s, false));
     for (GcHandle g : m.its) {  // a magazine that dropped out of it is solid to the hand again
         bool in = false;
         for (GcHandle x : its) in |= il2cpp_gchandle_get_target(x) == il2cpp_gchandle_get_target(g);
@@ -331,6 +330,17 @@ static void HeldMeets(double now) {
         m.id = id;
     }
 }
+// "your hands just phase right through other players, while your gun does not"
+static const uint32_t kHandStops = 1u << kDogSolid | 1u << kDogHands | 1u << kHitLayer | 1u << kFleshLayer;
+static void HandMask(Il2CppObject* hc) {
+    if (!HB.offMask || !UAlive(hc) || !PieceOn("HANDMASK_OFF")) return;
+    uint32_t& mask = *(uint32_t*)((char*)hc + HB.offMask);
+    const uint32_t to = (mask & ~(1u << kMyBodyLayer | 1u << kDogLayer)) | kHandStops;
+    if (mask == to) return;
+    static int logs = 0;
+    if (LogMore(logs, 10)) LOG("your hand looks for your friends' bodies now, as it does for Sosigs and walls (%08x, was %08x): they stop it (133)", to, mask);
+    mask = to;
+}
 static void MeetsFrame(double now) {
     static Pin mine[4];  // your hands' shapes that were told
     static double at = 0;
@@ -338,9 +348,10 @@ static void MeetsFrame(double now) {
     at = now;
     for (int h = 0; h < 2 && g_netPlayer; h++) {
         Il2CppObject *ih = HandOf(g_netPlayer, h), *hc = UAlive(ih) ? RefAt(ih, NU.offHandCol) : nullptr;
+        HandMask(hc);
         for (int f = 0; f < 2; f++) {
             Il2CppObject* c = UAlive(hc) ? RefAt(hc, f ? HB.offFinger : HB.offPalm) : nullptr;
-            if (UAlive(c) && !(mine[h * 2 + f] == c) && MeetsSet(c, kMeetsTheirs | 1u << kDogHands | 1u << kHitLayer | 1u << kFleshLayer)) mine[h * 2 + f] = c;
+            if (UAlive(c) && !(mine[h * 2 + f] == c) && MeetsSet(c, kHandStops)) mine[h * 2 + f] = c;
         }
     }
     static const bool off = TEST_SWITCH("BODYSOSIG_OFF");
@@ -583,7 +594,7 @@ static void BodiesStep(double at, float step, bool own) {  // own: yours too
         return;
     }
     Pose p[3];
-    TrackLook(g_track, g_track.play + (FrameClock(at) - g_time.frames) + step, p);
+    TrackEven(g_track, g_track.play + (FrameClock(at) - g_time.frames) + step, p);
     const int hop = HopStep(g_hop[0], p[0], p + 1, step);
     for (int h = 0; h < 2; h++) {
         HandBody& b = g_handBody[h];

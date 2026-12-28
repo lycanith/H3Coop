@@ -127,9 +127,7 @@ static bool HandTouches(const std::vector<Il2CppObject*>& bodies, Vec3 hand) {
         for (uint32_t i = 0, c = arr ? il2cpp_array_length(arr) : 0; i < c && i < 60; i++) {
             Il2CppObject* s = (Il2CppObject*)ArrayAt(arr, i);
             if (!UAlive(s) || BoxedTrue(SafeInvoke(MM.mTrigger, s, nullptr, "looking at a collider"))) continue;
-            void* a[1] = {&hand};
-            Il2CppObject* r = SafeInvoke(BL.mClosest, s, a, "does a hand touch a gun");
-            if (r && Dist2(*(Vec3*)((char*)r + 0x10), hand) < kHoverRadius * kHoverRadius) return true;
+            if (Vec3 at; ShapeNear(s, hand, &at, "does a hand touch a gun") && Dist2(at, hand) < kHoverRadius * kHoverRadius) return true;
         }
     }
     return false;
@@ -232,11 +230,59 @@ static void GripTake(uint32_t id, int hand, Il2CppObject* in, Il2CppObject* gp, 
     SafeInvoke(GG.mGrab, ih, a, "a gun your friend let go of into your hand");
     NLOG(why, NN(*gun));
 }
+// Only a hand on a grip got the gun
+static Il2CppObject* GunByPlace(NetItem& gun, Il2CppObject* gp) {  // the Interactable of that gun (or of what's in it, or on it) this place belongs to
+    const std::vector<Il2CppObject*> bodies = GripBodies(gun);
+    for (Il2CppObject* b : bodies) if (Il2CppObject* in = nullptr; GripOfBody(gp, b, &in)) return in;
+    for (auto& n : g_net) if (Il2CppObject* in = nullptr; n.id != gun.id && UAlive(n.key) && KeyVrb(n.key) == KeyVrb(gun.key) && GripOfBody(gp, n.key, &in)) return in;
+    return nullptr;
+}
+static bool HoldStays(NetItem* gun, const PartHold& p, int hand) {
+    if (g_partnerParts[p.entry].kind == PH_FOREGRIP || p.byGame || !GG.ok || !PieceOn("HOLDSTAY_OFF") || !gun || gun->lookalike || !UAlive(gun->key)) return false;
+    if (p.entry == kMagPart && g_magPull[hand].rel) return false;  // its release is pushed: it comes out by itself
+    Il2CppObject *ih = g_netPlayer ? HandOf(g_netPlayer, hand) : nullptr, *gp = p.gp ? il2cpp_gchandle_get_target(p.gp) : p.look ? il2cpp_gchandle_get_target(p.look) : nullptr;
+    if (!UAlive(ih) || !UAlive(gp) || UAlive(RefAt(ih, IT.offHoldInteractable))) return false;
+    if (gun->mine ? !YourGrip(*gun, 1 - hand) : gun->kind != NK_WORLD) return false;  // your other hand has it by now: this one stays on as well
+    Il2CppObject* in = GunByPlace(*gun, gp);
+    static int logs = 0;
+    if (!in && LogMore(logs, 20)) NLOG("...and %s can't be held by its %s: it falls (120)", NN(*gun), g_partnerParts[p.entry].name);
+    if (!in) return false;
+    const uint32_t id = gun->id;
+    NLOG("your friend let go of %s while your hand was on its %s: it hangs from that hand now (120)", NN(*gun), g_partnerParts[p.entry].name);
+    GripTake(id, hand, in, gp, "%s is yours, by the place you had hold of (120)");
+    gun = NetById(id);
+    return gun && gun->mine;
+}
+// ==== a magazine seated in their gun that lies there: the gun comes with it (SeatedInLying, shareditems.inc) ====
+
+static bool GunInstead(int hand, NetItem& mag, NetItem& gun) {  // your hand has just closed on the magazine
+    Il2CppObject *ih = g_netPlayer ? HandOf(g_netPlayer, hand) : nullptr, *in = UAlive(ih) && IT.offHoldInteractable ? RefAt(ih, IT.offHoldInteractable) : nullptr;
+    Il2CppObject* gp = UAlive(in) && NA.offGrabPoint ? RefAt(ih, NA.offGrabPoint) : nullptr;
+    if (!GG.ok || !NA.mHandDrop || !UAlive(gp)) return false;
+    const uint32_t id = gun.id;
+    NLOG("your hand is at %s, seated in %s that lies there: you take the gun, with it in (120)", NN(mag), NN(gun));
+    SafeInvoke(NA.mHandDrop, ih, nullptr, "a magazine that sits in a gun");  // the well takes none that is held
+    GripTake(id, hand, in, gp, "you took %s by its magazine");
+    return true;
+}
+static void (*orig_DistanceGrab)(Il2CppObject*, Il2CppObject*, int, bool, const MethodInfo*);
+static Il2CppObject* FetchInstead(Il2CppObject* target) {  // what the beam gets for this Throwable
+    Il2CppObject *go = UAlive(target) ? CallObj0(H.mCompGameObject, target) : nullptr, *v = UAlive(go) && NA.vrbType ? GetComponent(go, NA.vrbType) : nullptr;
+    NetItem *n = UAlive(v) ? NetByKey(v) : nullptr, *g = n ? SeatedInLying(*n) : nullptr;
+    Il2CppObject* of = g && NA.throwType ? GetComponent(KeyGo(KeyVrb(g->key)), NA.throwType) : nullptr;
+    if (g && !UAlive(of)) of = GetComponent(KeyGo(g->key), NA.throwType);
+    if (!UAlive(of)) return target;
+    NLOG("your beam is at %s, seated in %s that lies there: it fetches the gun (120)", NN(*n), NN(*g));
+    return of;
+}
+static void hk_DistanceGrab(Il2CppObject* self, Il2CppObject* target, int input, bool multi, const MethodInfo* m) {
+    orig_DistanceGrab(self, NetOn() ? FetchInstead(target) : target, input, multi, m);
+}
 static const int kGripPart = PartnerAddPart({PH_FOREGRIP, "grip", "GRIPS_OFF", GripReach, nullptr, GripHeld, GripLetGo, 0.10f, 0.25f});
 
 // ==== handing over: their hand on the main grip, yours only on others ====
 
-struct GripGiftT { uint32_t id = 0; double until = 0; bool on[2] = {}; };
+struct GripGiftT { uint32_t id = 0; double until = 0; bool on[2] = {}; Pin gp[2]; };  // gp: where each hand was
 static PerFriend<GripGiftT> g_gripGiftOf;
 #define g_gripGift g_gripGiftOf[g_who]  // owner (one friend; a row per player when there are more)
 static bool GripGiveDo(NetItem& gun, Rd& in, int, Wr&, uint8_t& why) {
@@ -254,7 +300,7 @@ static bool GripGiveDo(NetItem& gun, Rd& in, int, Wr&, uint8_t& why) {
         }
     if (in.bad || !main || yours[0] == main || yours[1] == main || (!yours[0] && !yours[1])) return false;
     g_gripGift.id = gun.id, g_gripGift.until = NowSec() + 2.0;
-    for (int h = 0; h < 2; h++) g_gripGift.on[h] = yours[h] != nullptr;
+    for (int h = 0; h < 2; h++) g_gripGift.on[h] = yours[h] != nullptr, g_gripGift.gp[h] = yours[h];
     return true;
 }
 static bool GripGiven(NetItem& n) {  // their claim on it, or on what's in it: let through
@@ -281,7 +327,7 @@ static void GripGiftFrame(double now) {  // you handed it over: your closed hand
     auto& g = g_gripGift;
     if (!g.id) return;
     NetItem* n = NetById(g.id);
-    if (now > g.until || !n) return void(g = {});
+    if (now > g.until || !n) return g.gp[0] = nullptr, g.gp[1] = nullptr, void(g = {});
     if (n->mine) return;  // their claim is on its way
     for (int h = 0; h < 2; h++) {
         Il2CppObject* ih = g.on[h] && g_netPlayer ? HandOf(g_netPlayer, h) : nullptr;
@@ -301,7 +347,15 @@ static void GripGiftFrame(double now) {  // you handed it over: your closed hand
         g.on[h] = false;
         Il2CppObject* hp = RefAt(ih, PT.offHover);
         Vec3 at = UAlive(hp) ? GetPos(hp) : PosOf(PartnerHandPose(h));
-        if (GripReach(*n, at, s) && Dist2(s.where, at) < 0.15f * 0.15f) BeginHold(h, kGripPart, *n, s, false, !grip, now);
+        // 0.66: it was on the slide, the bolt...: it stays there, and doesn't look for a grip
+        int part = -1;
+        for (size_t k = 0; k < g_partnerParts.size() && part < 0 && UAlive(g.gp[h]) && PieceOn("HOLDSTAY_OFF"); k++) {
+            PartnerPart& e = g_partnerParts[k];
+            PartSpot t;
+            if ((int)k != kGripPart && e.reach && PieceOn(e.off) && e.reach(*n, at, t) && UAlive(t.part) && UAlive(t.at) && g.gp[h] == t.gp) part = (int)k, s = t;
+        }
+        if (part >= 0) BeginHold(h, part, *n, s, false, !grip, now);
+        else if (GripReach(*n, at, s) && Dist2(s.where, at) < 0.15f * 0.15f) BeginHold(h, kGripPart, *n, s, false, !grip, now);
     }
 }
 

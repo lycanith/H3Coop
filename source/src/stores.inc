@@ -35,6 +35,7 @@ static void hk_StoreStart(Il2CppObject* self, const MethodInfo* mi) {
     orig_StoreStart(self, mi);
 }
 
+static void InstallTill();
 static void ResolveStores() {
     SH.tried = true;
     Il2CppClass *St = FindClass("Footlong", "Store"), *B = FindClass("Footlong", "StoreBox"), *Sf = FindClass("Footlong", "StoreShelf"),
@@ -88,7 +89,8 @@ static void ResolveStores() {
     IB.mEnableTag = FindMethod(B, "EnablePullTag", 0);
     IB.ok = SH.tagOk && SH.offTag && IB.offSale && IB.mEnableTag;
     IB.mOpen = FindMethod(B, "Open", 0);
-    LOG("shops: a friend can pull the tag of a box you hold: %s", SH.tagOk && IB.mOpen && PT.mGrip ? "available" : "missing");
+    InstallTill();
+    LOG("shops: a friend can pull the tag of a box you hold: %s", SH.tagOk && IB.mOpen ? "available" : "missing");
     LOG("shops: the boxes' tags: %s, their opening: %s", SH.tagOk ? "the same for both" : "each game's own",
         SH.tagOk && SH.offVfx && SH.mVfx ? "shown to both" : "each game's own");
 }
@@ -118,6 +120,7 @@ struct ShopBox {
     double moved = 0, toldAt = 0;
     Pose told = {};          // where the friend has it from you (in your hand: relative to that)
     bool follows = false;    // the friend moves it
+    bool theirs = false;     // a friend was the last to carry it: they pay for it (TillUpdate)
     int who = 1;             // which friend
     int hand = -1;           // in which hand of theirs (-1: it's on its way to lying still)
     Pose target = {}, cur = {};
@@ -267,13 +270,44 @@ static void FriendMoves(ShopBox& b, bool on) {  // the friend moves it from now 
     if (b.follows == on) return;
     b.follows = on;
     BoxGrabbable(b, !on);
-    if (on) b.settling = false, b.myHand = -1, b.pulls = false;
+    if (on) b.settling = false, b.myHand = -1, b.pulls = false, b.theirs = true;
     Il2CppObject* go = BoxGo(b);
     if (!UAlive(go)) return;
     BoxKinematic(go, on);
     // left outside the shop, the game puts it back: the one who moves it does that
     SwitchBehaviour(RefAt(il2cpp_gchandle_get_target(b.h), SH.offHome), !on && !b.sold);
     if (on) b.cur = GoPose(go);
+}
+// "an item bought at the shop duped the money spent" (0.59, 74)
+typedef void (*TillFn)(Il2CppObject*, const MethodInfo*);
+static TillFn orig_TillUpdate = nullptr;
+static size_t g_tillNear = 0, g_tillType = 0;
+static void hk_TillUpdate(Il2CppObject* self, const MethodInfo* mi) {
+    std::vector<bool*> held;
+    if (PeerLive() && *(int32_t*)((char*)self + g_tillType) == 0) {
+        Il2CppObject* list = RefAt(self, g_tillNear);
+        int n = 0, m = 0;
+        ListAt(list, 0, &m);
+        for (int i = 0; i < m && i < 32; i++) {
+            Il2CppObject* box = ListAt(list, i, &n);
+            if (!UAlive(box)) continue;
+            for (auto& b : g_shopBoxes) {
+                bool* sale = (bool*)((char*)box + IB.offSale);
+                if (il2cpp_gchandle_get_target(b.h) != box || !b.theirs || !SlotHere(b.who) || !*sale) continue;
+                *sale = false, held.push_back(sale);
+            }
+        }
+    }
+    orig_TillUpdate(self, mi);
+    for (bool* s : held) *s = true;  // nothing of the game's is freed in between
+}
+static void InstallTill() {
+    Il2CppClass* C = FindClass("Footlong", "StoreCheckOut");
+    const MethodInfo* u = C ? FindMethod(C, "Update", 0) : nullptr;
+    if (C) g_tillNear = FieldOff(C, "nearbyBoxes"), g_tillType = FieldOff(C, "type");
+    const bool ok = SH.ok && IB.offSale && g_tillNear && g_tillType && u && MethodPtr(u) && !TEST_SWITCH("TILLTWICE_OFF");
+    if (ok) SwapMethodPtr(u, (void*)hk_TillUpdate, (void**)&orig_TillUpdate);
+    LOG("shops: a box your friend carries is paid once, in their game: %s (74)", ok ? "available" : "missing");
 }
 static void PlaceBox(Il2CppObject* go, const Pose& p) {
     SetPosRot(CallObj0(U.mGoGetTransform, go), {p.px, p.py, p.pz}, {p.qx, p.qy, p.qz, p.qw});
@@ -1025,6 +1059,7 @@ static void MoveBoxes(Il2CppObject* player, double now, float dt) {
         for (int h = 1; h >= 0; h--)
             if (HoldsBox(h, box)) hand = h;
         int tagHand = b.sold && BoxTags() ? TagHand(player, box) : -1;
+        if (hand >= 0 && !b.follows) b.theirs = false;
         if (b.follows && b.hand >= 0 && b.sold && BoxTags() && TagPullOn()) {  // in their hand: you can pull its tag
             if (tagHand >= 0) TagPullBegin(b, box, tagHand, now), tagHand = -1;
             TagPullFrame(b, box, now);

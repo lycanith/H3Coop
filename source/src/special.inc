@@ -3,6 +3,7 @@
 struct SpecialName { const char *name, *key; };              // key: the public half, 64 hex digits
 static SpecialName g_special[8] = {
     {"Admin", "6c3005f23dc5718b76976ee90a0b92c63035689a83c335a78fa7059fd9019549"},
+    {"MrPanda", "252965f907c992ad0c6bde583f816c75a2aef911bee157422ca475d33b03f481"},
 };
 static struct {
     bool looked = false;

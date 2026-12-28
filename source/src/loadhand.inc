@@ -1,5 +1,5 @@
 // ==== your hand while your last shell goes into a friend's gun or magazine ====
-// As on your own gun: only for a round held by itself
+// The game's rule [V
 
 struct HandLoad {
     uint32_t no = 0, item = 0;

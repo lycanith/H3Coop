@@ -88,7 +88,7 @@ int main(int argc, char** argv) {
         else if (m == NA.mSerialize) { std::string s = "{\"UploadedItems\":["; bool f = true; for (auto& w : Words(a[0])) s += (f ? "\"" : ",\"") + w + "\"", f = false; return (Il2CppObject*)Mk((s + "]}").c_str()); }
         else if (m == NA.mDeserialize) { J j; JParse(ManagedToUtf8((Il2CppString*)a[0]), &j); std::vector<std::string> v; for (auto& x : j.get("UploadedItems")->a) v.push_back(x.v.substr(1, x.v.size() - 2)); void* u = Obj(&kUp); FLD(u, 0x20, void*) = List(v); return (Il2CppObject*)u; }
         else if (m == EA.mPack) { std::string t = ManagedToUtf8((Il2CppString*)a[0]); void* z = il2cpp_array_new(nullptr, t.size()); memcpy((char*)z + 0x20, t.data(), t.size()); return (Il2CppObject*)z; }
-        else if (m == EA.mChangePage && g_pageTest) FLD(self, 0x118, int) = *(int*)a[0];
+        else if (m == EA.mChangePage && g_pageTest) { if (!FLD(self, 0x128, bool)) FLD(self, 0x118, int) = *(int*)a[0]; }  // as the game's
         else if (m == EA.mUnpack) { std::string t((char*)a[0] + 0x20, FLD(a[0], 0x18, uint64_t)); return (Il2CppObject*)Mk(t.c_str()); }
         return nullptr;
     };
@@ -210,6 +210,8 @@ int main(int argc, char** argv) {
             FLD(FLD(dC, 0x38, void*), 0x10a, bool) = true;
             ShowOrders(P("{\"RunningWorkOrdersRefs\":[\"wo-b\"]}"), P("{\"RunningWorkOrdersRefs\":[\"wo-b\",\"wo-c\"]}"));
             Check(reloads == 3, "work orders: one that's finished here: loaded again the game's way");
+            { const auto wasW = WOF; auto* c = EA.WOM; WOF.looked = false; EA.WOM = nullptr; LookUpFastOrders(); const bool early = WOF.looked; EA.WOM = c; LookUpFastOrders();
+              Check(!early && WOF.looked, "work orders: asked for before the economy is there: asked again, not off for good (3733)"); WOF = wasW; }
             setenv("WOFAST_OFF", "1", 1); setList(wom, 0x78, {runData("wo-a")});
             ShowOrders(P("{\"RunningWorkOrdersRefs\":[\"wo-a\"]}"), P("{\"RunningWorkOrdersRefs\":[\"wo-a\",\"wo-b\"]}"));
             Check(reloads == 4 && refs() == "wo-a ", "work orders: WOFAST_OFF: loaded again as before");
@@ -226,6 +228,15 @@ int main(int argc, char** argv) {
     g_ventos = pvs; g_pageTest = true; EA.fInventos = (FieldInfo*)4; EA.offGrid = 0x20; EA.offTarget = 0x118; EA.offShowing = 0x11c; EA.offChanging = 0x128; EA.offStored = 0x120; EA.offPlacing = 0;
     EA.mChangePage = MI(5); EA.mSavePage = MI(6);
     auto pageOf = [&](int i) { return FLD(pv[i], 0x118, int); };
+    {   // 3743 to 3745: told of a page while the one before still slides (PAGEWAIT_OFF)
+        const auto pagesWas = g_pagesSeen; g_pagesSeen.clear(); const auto wait = [] { usleep(110000); PagesFrame(); }; wait();
+        auto told = [&](int page) { Ev e = {}; e.a = (uint32_t)page; e.b = 1 | 2u << 8; OnPageEvent(e); };
+        const int first = pageOf(1); auto slides = [&](bool on) { FLD(pv[1], 0x128, bool) = on; };
+        told(2); wait(); slides(true); told(3); told(4); wait(); const int during = pageOf(1); slides(false); wait(); wait();
+        Check(during == 2 && pageOf(1) == 4, "two quick turns of the friend's: the last one is shown when the first has slid in (3743)");
+        slides(true); told(5); FLD(pv[1], 0x118, int) = 1; wait(); slides(false); wait(); Check(pageOf(1) == 1, "...but your own turn since then counts (3744)");
+        slides(true); told(6); told(1); slides(false); wait(); Check(pageOf(1) == 1, "...and turned back to where you are: nothing more turns (3745)");
+        FLD(pv[1], 0x118, int) = first; g_pagesSeen.clear(); (void)pagesWas; }
     double start = NowSec(); std::vector<bool> done(30); int most = 0, inReceive = 0, added = 0; double addAt = 12.0;
     auto at = [&](int i, double t) { if (done[i] || NowSec() - start < t) return false; done[i] = true; return true; };
     while (NowSec() - start < secs) {

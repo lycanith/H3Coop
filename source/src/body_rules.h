@@ -108,6 +108,36 @@ static Pose LeanWith(Pose want, Vec3 lag) {  // lag: how far the part below is f
     if (l > kLeanFree) want.px += lag.x * kLeanWith * (l - kLeanFree) / l, want.pz += lag.z * kLeanWith * (l - kLeanFree) / l;
     return want;
 }
+// A friend's head, hit or pushed: a spring that gives a few centimetres, tips over a little and comes back within half a second
+struct HeadGive { Vec3 off = {}, vel = {}; };
+static const float kHeadMost = 0.07f, kHeadStiff = 180.f, kHeadDamp = 12.f, kHeadTip = 5.f;  // m; 1/s2; 1/s; radians a metre
+static Vec3 HeadMost(Vec3 v, float most) {
+    const float l = sqrtf(v.x * v.x + v.y * v.y + v.z * v.z);
+    return l > most ? Vec3{v.x * most / l, v.y * most / l, v.z * most / l} : v;
+}
+static void HeadGiveKick(HeadGive& g, Vec3 way, float speed) {
+    const float l = sqrtf(way.x * way.x + way.y * way.y + way.z * way.z);
+    if (!(l > 1e-4f) || !(speed > 0)) return;
+    g.vel = HeadMost({g.vel.x + way.x / l * speed, g.vel.y + way.y / l * speed * 0.5f, g.vel.z + way.z / l * speed}, 1.4f);
+}
+static void HeadGiveStep(HeadGive& g, Vec3 push, float dt) {  // push: where a hand leaning on it wants it
+    if (!(dt > 0)) return;
+    if (dt > 0.1f) dt = 0.1f;
+    push = HeadMost(push, kHeadMost);
+    const int n = (int)(dt * 200) + 1;
+    const float h = dt / n;
+    for (int i = 0; i < n; i++) {
+        g.vel.x += (kHeadStiff * (push.x - g.off.x) - kHeadDamp * g.vel.x) * h, g.vel.y += (kHeadStiff * (push.y - g.off.y) - kHeadDamp * g.vel.y) * h, g.vel.z += (kHeadStiff * (push.z - g.off.z) - kHeadDamp * g.vel.z) * h;
+        g.off = HeadMost({g.off.x + g.vel.x * h, g.off.y + g.vel.y * h, g.off.z + g.vel.z * h}, kHeadMost);
+    }
+}
+static Quat HeadGiveTurn(const HeadGive& g) {  // the way it's pushed, about the level axis across that
+    const float x = g.off.z * kHeadTip, z = -g.off.x * kHeadTip, a = sqrtf(x * x + z * z);
+    if (a < 1e-5f) return {0, 0, 0, 1};
+    const float s = sinf(a / 2) / a;
+    return {x * s, 0, z * s, cosf(a / 2)};
+}
+
 // A teleport, a dash or a snap turn: nobody walks 8 m/s, turns their head by 745 degrees a second or moves a hand by 18 m/s
 static const float kHopHead = 8.f, kHopTurn = 13.f, kHopHand = 18.f;
 struct HopSeen { Pose head = {}; Vec3 hand[2] = {}; bool have = false; };

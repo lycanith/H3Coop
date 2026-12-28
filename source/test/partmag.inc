@@ -54,7 +54,7 @@ static void MagTest(const std::function<void(bool, const char*)>& check) {
         auto swap = [](uint32_t v) { return v == 1301 ? 1303u : v == 1303 ? 1301u : v == 1302 ? 1304u : v == 1304 ? 1302u : v == 1305 ? 1306u : v == 1306 ? 1305u : v; };
         std::vector<std::string> l; for (auto& f : M.out) l.push_back(f.data); M.out.clear();
         for (auto& s : l) {
-            uint8_t t = s[0]; if (t != NM_PLEASE && t != NM_ANSWER && t != NM_CLAIM && t != NM_KEEP) continue;
+            uint8_t t = s[0]; if (t != NM_PLEASE && t != NM_ANSWER && t != NM_CLAIM && t != NM_KEEP && t != NM_ROUNDS) continue;
             auto put = [&](size_t o) { uint32_t v; if (s.size() < o + 4) return; memcpy(&v, &s[o], 4); v = swap(v); memcpy(&s[o], &v, 4); };
             put(1); if (t == NM_PLEASE) put(19); if (t == NM_ANSWER) put(20); ReadMessage(s);
         } };
@@ -173,6 +173,12 @@ static void MagTest(const std::function<void(bool, const char*)>& check) {
             FLD(latch, 0x38, char*) = MkList({own, other}); const Seen both = run(0, 0.3, false);
             check(!self.asked && in && both.asked == 1, "2941: ...the gun's own magazine at the latch isn't a knock, but doesn't hide yours either"); mag->go->comps.pop_back(); Drop(0); g_held[0] = {}; kill(); U.colliderType = colWas; MG.offTouch = touchWas;
         }
+        {   // 3461: hit hard (MAGFLING_OFF)
+            begin(); g_magLatch.latch = il2cpp_gchandle_new((Il2CppObject*)latch, false), g_magLatch.gun = 1301; g_magKnock = {1301, 1302, 99, NowSec(), 1, false, {0, -2, 0}, -1}; float was = mag->go->pos.y, step = 0; const float from = was; float early = 0;
+            for (int i = 0; i < 14; i++) { g_skew += 0.011; MagKnockShow(NowSec()); step = fmaxf(step, was - mag->go->pos.y), was = mag->go->pos.y; if (i == 2) early = from - was; }
+            printf("  (knocked at 2 m/s, no word yet: %.0f mm after 33 ms, %.0f after 154 ms, largest step %.0f)\n", early * 1000, (from - was) * 1000, step * 1000);
+            check(early > 0.04f && from - was > 0.25f && step < 0.05f, "3461: a magazine knocked out by a hard swing leaves your friend's gun at once, at that speed"); g_magKnock = {}; Drop(0); g_held[0] = {}; kill();
+        }
         MG.mKnocked = nullptr; g_magKnock = {}; FreeHandle(g_magLatch.latch); g_magLatch = {}; g_skew = skewWas; il2cpp_runtime_invoke = inv;
     }
     {   // 3218 to 3220: palming (magpalm.inc, MAGPALM_OFF)
@@ -195,7 +201,55 @@ static void MagTest(const std::function<void(bool, const char*)>& check) {
         check(!NetById(1302)->mine && NetById(1306)->mine && inHand(mine) && KeyVrb((Il2CppObject*)VrbOf(mine)) == (Il2CppObject*)VrbOf(mine), "3219: ...they keep it after all: your own magazine stays in your hand"); Drop(0); g_held[0] = {}; kill();
         setup(); hold({500, 0.4f, 0}); palmed(mine, copy); NetById(1305)->mine = true; copy->go->pos = {500, 0.3f, 0}; FObj* w = CompOf(gun->go, &kWell); FLD(w, O_WELL_MAG, FObj*) = nullptr; Kill(mag->go); NetById(1302)->kind = NK_WORLD; NetById(1302)->parent = 0; g_palmAway[0] = false; PalmAtWell(0); const bool waits = PalmMateItem(*NetById(1306)) != nullptr;
         mine->go->pos = {500, 0.82f, 0}; copy->go->pos = {500, 0.7f, 0}; PalmAtWell(0);
-        check(waits && !PalmMateItem(*NetById(1306)) && inHand(mine) && g_magIn[0].mag == 1306 && g_magIn[0].away, "3220: two in your hand at the empty well of your friend's gun: the one at its mouth stays in your hand to go in, the other one falls"); Drop(0); g_held[0] = {}; g_magIn[0] = {}; kill();
+        check(waits && !PalmMateItem(*NetById(1306)) && inHand(mine) && g_magIn[0].mag == 1306 && g_magIn[0].away, "3220: two in your hand at the empty well of your friend's gun: the one at its mouth stays in your hand to go in");
+        { const bool wait1 = g_palmKeep[0].mag == 1305 && KeyVrb((Il2CppObject*)VrbOf(copy)) == (Il2CppObject*)VrbOf(copy); const Vec3 from = copy->go->pos; (void)from; PalmKeepFrame(0, NowSec()); const float moved = copy->go->pos.y - 0.7f; const auto gripWas = PT.mGrip; PT.mGrip = nullptr; const bool still = VrbOf(copy)->kin;
+          const ItemPlace told = PlaceOf(*NetById(1305)); NetById(1305)->lastKind = NK_WORLD; check(told.kind == NK_LEFT && KeptHere(*NetById(1305)) && !NetById(1305)->heldLocal && PalmKeepHand(1306) < 0, "3810: ...it's told as in your hand, and your friend's game can't take it off you (PALMTOLD_OFF)");
+          NetById(1306)->mine = false; Drop(0); PalmKeepFrame(0, NowSec()); printf("  (the other one: waits %d, %.0f mm from where it was in the hand, still %d; then in the hand %d, loose %d)\n", wait1, moved * 1000, still, inHand(copy), !VrbOf(copy)->kin);
+          PT.mGrip = gripWas; check(wait1 && still && fabsf(moved) < 0.01f && inHand(copy) && !VrbOf(copy)->kin && !g_palmKeep[0].mag, "5420: ...the other one waits beside your hand, and is in it once the first is theirs (PALMKEEP_OFF)"); }
+        Drop(0); g_held[0] = {}; g_magIn[0] = {}; kill();
+        { setup(); hold({500, 0.4f, 0}); palmed(mine, copy); NetById(1305)->mine = true; copy->go->pos = {500, 0.3f, 0}; FObj* w2 = CompOf(gun->go, &kWell); FLD(w2, O_WELL_MAG, FObj*) = nullptr; Kill(mag->go); NetById(1302)->kind = NK_WORLD; NetById(1302)->parent = 0; g_palmKeep[0] = {}; g_palmAway[0] = false; PalmAtWell(0);
+          mine->go->pos = {500, 0.82f, 0}; copy->go->pos = {500.045f, 0.82f, 0}; PalmAtWell(0); check(g_magIn[0].mag == 1306 && g_palmKeep[0].mag == 1305, "3811: both near the mouth of their gun: the one that's straight at it goes in");
+          { const auto natWas = g_magNat[0]; const auto slideWas = g_magSlide[0]; g_magNat[0].mag = g_magSlide[0].mag = 0; const double t0 = g_palmKeep[0].at; const bool soon = PalmBusy(0, t0 + 0.3), out = PalmBusy(0, t0 + 2); g_magNat[0].mag = 1306; const bool in = PalmBusy(0, t0 + 2); g_magNat[0].mag = 0, g_magSlide[0].mag = 1306; const bool slides = PalmBusy(0, t0 + 2); g_magNat[0] = natWas, g_magSlide[0] = slideWas;
+            check(soon && !out && in && slides, "3821: ...pulled out of the well again, the game may palm the two again, so that you can offer the other one"); }
+          g_palmKeep[0] = {}; Drop(0); g_held[0] = {}; g_magIn[0] = {}; kill(); }
+        { // 3822 to 3824: PALMWELL_OFF
+          static float deep; static bool recent; deep = -0.5f, recent = false; static decltype(il2cpp_runtime_invoke) inv2; inv2 = il2cpp_runtime_invoke; PLM.mNearest = MI(3822), PLM.mRecent = MI(3823);
+          il2cpp_runtime_invoke = [](const MethodInfo* m, void* self, void** a, Il2CppObject** exc) -> Il2CppObject* {
+              static struct { void* k; void* mon; union { bool v; float f; }; } box = {};
+              if (m == PLM.mNearest) return *exc = nullptr, box.f = deep, (Il2CppObject*)&box;
+              if (m == PLM.mRecent) return *exc = nullptr, box.v = recent, (Il2CppObject*)&box;
+              return inv2(m, self, a, exc); };
+          auto two = [&]() { setup(); hold({500, 0.4f, 0}); palmed(mine, copy); NetById(1305)->mine = true; copy->go->pos = {500, 0.3f, 0}; FLD(CompOf(gun->go, &kWell), O_WELL_MAG, FObj*) = nullptr; Kill(mag->go); NetById(1302)->kind = NK_WORLD; NetById(1302)->parent = 0; g_palmKeep[0] = {}; g_palmAway[0] = false; g_palmOut[0] = 0; PalmAtWell(0);
+              mine->go->pos = {500, 0.82f, 0}; copy->go->pos = {500, 0.7f, 0}; };
+          two(); int apart = 0; for (int i = 0; i < 200; i++) PalmAtWell(0), apart += !PalmMateItem(*NetById(1306)); const bool notYet = !apart && !g_palmKeep[0].mag; deep = 0; recent = true; PalmAtWell(0); const bool notJust = PalmMateItem(*NetById(1306)) != nullptr; recent = false; PalmAtWell(0);
+          check(notYet && notJust && !PalmMateItem(*NetById(1306)) && inHand(mine) && g_palmKeep[0].mag == 1305, "3822: two palmed magazines near the well of your friend's gun stay as they are until the game's own well would take one (121)");
+          g_palmKeep[0] = {}; Drop(0); g_held[0] = {}; g_magIn[0] = {}; g_magNat[0] = {}; kill();
+          two(); g_palmAway[0] = false, g_palmOut[0] = 1306; PalmAtWell(0); const bool waits = PalmMateItem(*NetById(1306)) != nullptr; g_palmOut[0] = 1305; PalmAtWell(0); check(waits && !PalmMateItem(*NetById(1306)), "3823: ...the one just palmed out of there doesn't go straight back in, the other one may at once"); g_palmKeep[0] = {}; g_palmOut[0] = 0; Drop(0); g_held[0] = {}; g_magIn[0] = {}; g_magNat[0] = {}; kill();
+          setup(); hold({500, 0.4f, 0}); NetById(1305)->mine = true; SetVrbFlagOnly((Il2CppObject*)VrbOf(copy), true); g_palmKeep[0] = {}; g_palmKeep[0].mag = 1305, g_palmKeep[0].in = 1306, g_palmKeep[0].at = NowSec(); palmed(mine, copy); PalmKeepFrame(0, NowSec());
+          check(!g_palmKeep[0].mag && !VrbOf(copy)->kin && !VrbOf(mine)->kin, "3824: palmed again by the game, the one that waited isn't held still any more: your hand opens and it falls (121)"); g_palmKeep[0] = {}; Drop(0); g_held[0] = {}; kill();
+          PLM.mNearest = PLM.mRecent = nullptr; il2cpp_runtime_invoke = inv2; }
+        { // 3825: LASTROUNDS_OFF
+          setup(); M.out.clear(); NetById(1302)->kind = NetById(1304)->lastKind = NK_WORLD; NetById(1302)->parent = 0; Unjoin(CompOf(gun2->go, &kWell)); NetById(1304)->heldLocal = false; SetMagRounds(mag->go, 6); SetMagRounds(mag2->go, 5); MakeMine(1302); carry(); carry();
+          const int got = MagRounds(mag->go); setup(); M.out.clear(); NetById(1302)->kind = NetById(1304)->lastKind = NK_WORLD; NetById(1302)->parent = 0; Unjoin(CompOf(gun2->go, &kWell)); NetById(1304)->heldLocal = false; SetMagRounds(mag->go, 6); SetMagRounds(mag2->go, 5); MakeMine(1302); SetMagRounds(mag->go, 4); carry(); carry(); const int used = MagRounds(mag->go);
+          printf("  (taken with 6 in the copy, 5 in theirs: %d; two out of it before their word came: %d)\n", got, used); check(got == 5 && used == 4, "3825: a shot in the moment you take the magazine counts, and what you did with it since does too (120)"); Drop(0); g_held[0] = {}; kill(); }
+        { // 3812, 3813: MAGNEAR_OFF
+          auto mmWas = MM; auto ctWas = U.colliderType; auto meetWas = g_magMeet; g_magMeet.clear(); MM.tried = true; MM.mIgnore = MI(963); MM.mTrigger = MI(964); U.colliderType = (Il2CppObject*)&kObj;
+          setup(); hold({500, 0.70f, 0.1f}); MagInFrame(0, NowSec()); const size_t near = g_magMeet.size(); const uint32_t whose = near ? g_magMeet[0].id : 0; g_magMeet.clear(); mine->go->pos = {500, 0.3f, 0.3f}; MagInFrame(0, NowSec()); const size_t far = g_magMeet.size();
+          check(near == 1 && whose == 1306 && !far, "3812: your magazine on its way to the well of your friend's gun goes through that gun instead of knocking against it; further off it's solid");
+          g_magNatWas[0].gun = 1301, g_magNatWas[0].at = NowSec(); const uint32_t pass = PupPassGun(0); g_magNatWas[0].at -= 2; check(pass == 1301 && !PupPassGun(0), "3813: ...and so does the hand that has just put it in, for a moment"); g_magNatWas[0].gun = 0;
+          MM = mmWas; U.colliderType = ctWas; g_magMeet = meetWas; Drop(0); g_held[0] = {}; g_magIn[0] = {}; kill(); }
+        { // 5421: with a STANAG magazine the game puts your hand onto the one in their gun: known by the grip it's on (PALMGRIP_OFF)
+          setup(); hold({500, 0.85f, 0}); JoinInto(mag->go, gun->go); NewGroup({VrbOf(gun), VrbOf(mag)}); const auto gpWas = NA.offGpParents; NA.offGpParents = 0x50; FObj *grip1 = New(&kObj), *lst = New(&kObj); grip1->go = mag->go;
+          FLD(lst, 0x10, void*) = MkArray({CompOf(mag->go, &kStorable)}); FLD(lst, 0x18, int) = 1; FLD(grip1, 0x50, FObj*) = lst; M.out.clear(); const bool host = HostOf(*NetById(1302)) == NetById(1301), took = PalmOutOfGun(*NetById(1301), 0, (Il2CppObject*)grip1);
+          const bool kept = g_palmKeep[0].mag == 1302 && g_palmKeep[0].in == 1306; printf("  (by its grip: in the gun %d, took %d, theirs mine %d, own in hand %d, beside it %d, asked %d)\n", host, took, NetById(1302)->mine, inHand(mine), kept, asks());
+          check(host && took && NetById(1302)->mine && NetById(1306)->mine && inHand(mine) && kept && asks() == 1, "5421: the game puts your hand onto the magazine in their gun (STANAG): that's palming it, and both stay with you (121)");
+          NA.offGpParents = gpWas; g_palmKeep[0] = {}; Drop(0); g_held[0] = {}; kill(); }
+        // 3462, 3463: palming out of their gun leaves your hand on it; a gun in their hand counts as held (PALMHAND_OFF, PALMPISTOL_OFF)
+        setup(); hold({500, 0.85f, 0}); palmed(mine, mag); JoinInto(mag->go, gun->go); NewGroup({VrbOf(gun), VrbOf(mine), VrbOf(mag)}); M.out.clear(); const bool took = PalmOutOfGun(*NetById(1301), 0), out = !FLD(CompOf(mag->go, &kMagazine), O_MAG_WELL, FObj*);
+        printf("  (palmed out of the copy: took %d out %d theirs %d mine %d hand %d well %d host %d)\n", took, out, NetById(1302)->mine, NetById(1306)->mine, inHand(mine), NA.mWellRemove != nullptr, HostOf(*NetById(1302)) != nullptr);
+        check(took && out && NetById(1302)->mine && NetById(1306)->mine && inHand(mine) && !PalmOutOfGun(*NetById(1301), 0), "3462: the magazine you palm leaves the copy of their gun at once, and both stay in your hand (121)"); Drop(0); g_held[0] = {}; kill();
+        { setup(); auto* childWas = IT.mIsChildOf; IT.mIsChildOf = MI(+[](Il2CppObject* t, Il2CppObject* root, const MethodInfo*) { return t == root; }); auto oWas = orig_GunHeld; orig_GunHeld = [](Il2CppObject*, const MethodInfo*) { return false; }; const bool theirs = hk_GunHeld((Il2CppObject*)CompOf(gun->go, &kVrb), nullptr), mineIs = hk_GunHeld((Il2CppObject*)CompOf(gun2->go, &kVrb), nullptr); orig_GunHeld = oWas; IT.mIsChildOf = childWas;
+          check(theirs && !mineIs, "3463: a pistol in your friend's hand counts as held: its magazine can be palmed (121)"); kill(); }
         PLM = mpWas; il2cpp_runtime_invoke = inv;
     }
     {   // 3221: knocked out by a swing, it flies (MAGFLY_OFF)
@@ -211,6 +265,19 @@ static void MagTest(const std::function<void(bool, const char*)>& check) {
     {   // 3223: the hold waits for their word (MAGWAIT_OFF)
         setup(); pullIt(); const bool on = PartnerHolding(1); g_magPast[1].mag = 1302, g_magPast[1].at = NowSec(); FreeHandle(g_partHold[1].at); frame(); const bool waits = PartnerHolding(1); g_magPast[1].at = -1e9; frame();
         check(on && waits && !PartnerHolding(1), "3223: their magazine is out in your hand and its copy is made anew: the hold waits for their word, and is over without it"); kill();
+    }
+    {   // 3705: the same with a real hand of yours in their game (MAGGIVE_OFF)
+        auto real = [&](double past) { setup(); pullIt(); PartHold& p = g_partHold[1]; const bool on = PartnerHolding(1); g_myPup[1].want = g_myPup[1].on = true; g_myPup[1].gun = 1301; g_myPup[1].since = NowSec(); p.puppet = true; for (auto& x : g_magShow) x = MagShow(); for (auto& c : g_magCame) c.at = -1e9; g_magPast[1].mag = 1302, g_magPast[1].at = past; FreeHandle(p.gp); p.gp = 0; PuppetHeld(*NetById(1301), p, 1, NowSec());
+            const int r = on ? PartnerHolding(1) && g_myPup[1].want : -1; g_myPup[1] = MyPup(); g_magPast[1].at = -1e9; kill(); return r; };
+        const int waits = real(NowSec()), over = real(-1e9); printf("  (its copy is made anew before their word: the hold goes on %d, long after: %d)\n", waits, over);
+        check(waits == 1 && over == 0, "3705: ...with a real hand of yours in their game as well: their \"it's in your hand now\" still finds it holding on (121)");
+    }
+    {   // 5423: an attachment that comes off in your hand: its copy is made anew before their word (ATTACHGIVE_OFF)
+        auto off = [&](int entry, bool yes, double wait) { setup(); PartHold& p = g_partHold[1]; p = PartHold(); p.entry = entry, p.gun = 1301; const bool on = PartnerHolding(1); g_myPup[1].want = true; g_myPup[1].on = yes; g_myPup[1].no = 900 + (uint32_t)(wait * 10) + yes; g_myPup[1].gun = 1301; g_myPup[1].since = NowSec(); p.puppet = true; FreeHandle(p.gp); p.gp = 0;
+            PuppetHeld(*NetById(1301), p, 1, NowSec()); if (wait > 0 && PartnerHolding(1)) { usleep((useconds_t)(wait * 1e6)); PuppetHeld(*NetById(1301), p, 1, NowSec()); }
+            const int r = on ? PartnerHolding(1) && g_myPup[1].want : -1; g_myPup[1] = MyPup(); kill(); return r; };
+        const int waits = off(kAttachOffPart, true, 0), over = off(kAttachOffPart, true, 0.9); printf("  (a laser comes off, its place is gone from the copy: the hold goes on %d, 0.9 s later %d)\n", waits, over);
+        check(waits == 1 && over == 0, "5423: a laser pulled off your friend's gun: your hand waits for it, as for a magazine, and not for ever (120)");
     }
     {   // 3224, 3225: the rounds in a magazine go with the magazine (ROUNDSINMAG_OFF)
         const bool mirWas = NA.mirrorOk; NA.mirrorOk = true; setup(); NetItem *g = NetById(1301), *own = NetById(1303); JoinInto(mag2->go, gun2->go); gun2->go->comps.push_back(CompOf(mag2->go, &kMagazine)); FObj* mg = CompOf(mag2->go, &kMagazine); FObj* rd = ((FObj**)((char*)FLD(mg, O_MAG_DISPLAYS, void*) + 0x20))[0];
@@ -315,7 +382,7 @@ static void MagTest(const std::function<void(bool, const char*)>& check) {
         auto start = [&]() { empty(); GuardCopy(*NetById(1301)); ticks = unaffixed = joinedFrames = 0; refuse = release2 = false; hold({500, 0.5f, 0}); mv(0.5f); mv(0.815f); };
         start(); check(g_magNat[0].mag == 1306 && FLD(cw(), O_WELL_MAG, FObj*) == CompOf(mine->go, &kMagazine) && !g_magSlide[0].mag && ticks > 0, "your magazine at the mouth of your friend's gun: the well of its copy takes it in, the game's own way (1660)");
         check(unaffixed == 1 && !joinedFrames && KeyVrb((Il2CppObject*)VrbOf(mine)) == (Il2CppObject*)VrbOf(mine) && NetById(1306)->mine && !NetById(1301)->mine && !claims() && FLD(g_hand[0], O_HOLD, FObj*) == mine, "...it's never part of their gun: nothing claimed, still in your hand (1661)");
-        mv(0.86f); check(fabsf(depth() - 0.56f) < 0.03f && fabsf(mine->go->pos.y - (0.82f + 0.08f * depth())) < 1e-3f && !asks() && VrbOf(mine)->kin && fabsf(g_magSlideSaid[0].last.a[0] - depth()) < 0.2f, "...it slides as the well has it, and their game is told how deep (1662)");
+        mv(0.86f); usleep(35000); mv(0.86f); check(fabsf(depth() - 0.56f) < 0.03f && fabsf(mine->go->pos.y - (0.82f + 0.08f * depth())) < 1e-3f && !asks() && VrbOf(mine)->kin && fabsf(g_magSlideSaid[0].last.a[0] - depth()) < 0.2f, "...it slides as the well has it, and their game is told how deep (1662)");
         mv(0.888f); check(depth() < 0.8f && !asks(), "...the catch holds it: not in yet (1663)");
         { hk_WellUpdate((Il2CppObject*)cw(), nullptr); } int t0 = ticks; hk_WellUpdate((Il2CppObject*)cw(), nullptr); check(ticks == t0, "...and the copy's well doesn't run by itself besides (1664)");
         mv(0.79f); check(!g_magNat[0].mag && !FLD(cw(), O_WELL_MAG, FObj*) && !VrbOf(mine)->kin && !asks() && NetById(1306)->mine, "...pulled out again: loose in your hand, nothing was asked (1665)");
@@ -390,6 +457,51 @@ static void MagTest(const std::function<void(bool, const char*)>& check) {
             check(quiet && fabsf(out - 0.82f) < 2e-3f && moved > 40 && most < 0.0055f, "1957: a magazine that slides in the owner's gun is shown sliding here, as deep as it is and evenly, with packets lost and late (120)");
             bool over = true; for (auto& r : g_magShow) over &= !r.mag; hear(old); for (auto& r : g_magShow) over &= !r.mag; check(moved > 0 && over && fabsf(mag->go->pos.y - 0.9f) < 1e-3f, "1958: ...seated again it's left alone, also by an old packet (120)");
             g_skew = skewWas; g_magTell.clear(); kill();
+        }
+        {   // 5901 to 5905: a friend's gun shakes in your game; two palmed magazines go in as one; one your friend holds isn't palmed
+            enum { W_MOVE = 0x80, W_OUT = 0x84, W_WAY = 0x88, W_LEN = 0x8c, W_Z = 0x90, STOP = 5901, TIMER, TRIG }; static FClass kPalm2{"MagazinePalming"}; static decltype(il2cpp_runtime_invoke) inv5; inv5 = il2cpp_runtime_invoke; static FObj *sMine, *sCopy, *sMag, *sGun, *pa, *pb; static bool pair, shut; static float rest; pair = shut = false; rest = 0;
+            sMine = mine; const auto mgWas5 = MG; const auto plmWas = PLM; const auto ptWas5 = PT; MG.offHingeMove = W_MOVE; MG.offExtract = W_OUT; MG.offWay = W_WAY; MG.offLen = W_LEN;
+            il2cpp_runtime_invoke = [](const MethodInfo* m, void* self, void** a, Il2CppObject** exc) -> Il2CppObject* {
+                static struct { void* k; void* mon; bool v; } box = {}; FObj* w = (FObj*)self;
+                if (m == PLM.mStop) { *exc = nullptr; for (FObj* p : {pa, pb}) FLD(p, 0x38, int) = -1, FLD(p, 0x40, FObj*) = nullptr, FLD(CompOf(p->go, &kVrb), O_VRB_PARENT, FObj*) = nullptr; pair = false; return nullptr; }
+                if (m == PT.mTimerSet) { *exc = nullptr; rest = *(float*)a[0]; return nullptr; }
+                if (m == PT.mTrigger || (m == PT.mGrip && shut)) { *exc = nullptr; box.v = shut; return (Il2CppObject*)&box; }
+                if (m == NA.mWellInsert && pair) {  // one of a pair: the other one comes along into the group
+                    Il2CppObject* r = inv5(m, self, a, exc); if (r && *(bool*)((char*)r + 0x10)) NewGroup({VrbOf(sGun), CompOf(pa->go, &kVrb), CompOf(pb->go, &kVrb)}); return r; }
+                if (m == MG.mUnaffix && pair) { *exc = nullptr; FLD(w, O_VRB_PARENT, FObj*) = nullptr; NewGroup({CompOf(pb->go, &kVrb), CompOf(pa->go, &kVrb)}); return nullptr; }  // only from the gun: the two stay one
+                if (m == NA.mWellRemove && pair) { *exc = nullptr; if (FObj* mg = FLD(w, O_WELL_MAG, FObj*)) FLD(w, O_WELL_MAG, FObj*) = nullptr, FLD(mg, O_MAG_WELL, FObj*) = nullptr, FLD(w, O_WELL_LOCKED, bool) = false;
+                    if (FLD(VrbOf(sGun), O_VRB_PARENT, FObj*) == FLD(CompOf(pa->go, &kVrb), O_VRB_PARENT, FObj*)) FLD(VrbOf(sGun), O_VRB_PARENT, FObj*) = nullptr, NewGroup({CompOf(pb->go, &kVrb), CompOf(pa->go, &kVrb)}); return nullptr; }
+                if (m == MG.mTick) { FObj* mg = FLD(w, O_WELL_MAG, FObj*); FObj* h = mg ? handOf(mg) : nullptr; if (!h && pair) h = h0;  // the AK's rule: so far forward against the gun, and it's out
+                    if (h && !FLD(w, W_HAD, bool)) FLD(w, W_Z, float) = h->pos.z - w->go->pos.z;
+                    if (h && mg && !FLD(w, O_WELL_LOCKED, bool) && fabsf(h->pos.z - w->go->pos.z - FLD(w, W_Z, float)) > FLD(w, W_MOVE, float)) { *exc = nullptr; FLD(w, O_WELL_MAG, FObj*) = nullptr; FLD(mg, O_MAG_WELL, FObj*) = nullptr; return nullptr; } }
+                return inv5(m, self, a, exc); };
+            auto game = [&]() { FObj* w = cw(); FLD(w, W_MOVE, float) = 0.004f; FLD(w, W_OUT, float) = 0; FLD(w, W_WAY, int) = 2; FLD(w, W_LEN, float) = 0.1f; sGun = gun, sMine = mine, sCopy = copy, sMag = mag; };
+            auto shake = [&](float mm) { int in = 0; for (int i = 0; i < 40; i++) { gun->go->pos.z = (i & 1 ? mm : -mm) * 0.001f; frame(); if (g_magNat[0].mag) g_magNat[0].since -= 1, in++; } gun->go->pos.z = 0; return in; };
+            start(); game(); mv(0.86f); const int in = shake(8); const float left = FLD(cw(), W_MOVE, float); const bool still = g_magNat[0].mag == 1306; shake(50); printf("  (their gun shakes by 8 mm: in the well for %d of 40 pictures; the game's own number is %.3f again)\n", in, left);
+            check(in == 40 && still && left == 0.004f && !g_magNat[0].mag, "5901: your friend's gun shakes by a few millimetres in your game: your magazine stays on its way into it, and a real pull still takes it out (121)"); kill();
+            PLM = {}; PLM.tried = PLM.ok = true; PLM.type = (Il2CppObject*)&kPalm2; PLM.offMag = 0x20; PLM.offIndex = 0x38; PLM.offOther = 0x40; PLM.offTimer = 0x74; PLM.mStop = MI(STOP); PT.mTimerSet = MI(TIMER); PT.mTrigger = MI(TRIG);
+            auto palmed = [&](FObj* a, FObj* b) { FObj** to[2] = {&pa, &pb}; FObj* on[2] = {a, b}; for (int i = 0; i < 2; i++) { FObj* p = New(&kPalm2); p->go = on[i]->go; on[i]->go->comps.push_back(p); FLD(p, 0x20, FObj*) = CompOf(on[i]->go, &kMagazine); *to[i] = p; }
+                FLD(pa, 0x40, FObj*) = pb; FLD(pb, 0x40, FObj*) = pa; FLD(pa, 0x38, int) = FLD(pb, 0x38, int) = 0; NewGroup({VrbOf(b), VrbOf(a)}); pair = true; };  // the other one leads the body: the one going in isn't the group's root
+            auto inHand = [&](FObj* m) { return FLD(h0, O_HOLD, FObj*) == m; };
+            auto move = [&](float y) { g_hand[0]->pos = {500, y, 0}; for (int i = 0; i < 6; i++) { if (!g_magNat[0].mag) { mine->go->pos = {500, y, 0}; mag->go->pos = {500, y - 0.15f, 0}; if (pair) FLD(VrbOf(mine), O_VRB_PARENT, FObj*)->go->pos = mag->go->pos; } frame(); if (g_magNat[0].mag) g_magNat[0].since -= 1; } };
+            empty(); GuardCopy(*NetById(1301)); refuse = release2 = false; hold({500, 0.5f, 0}); NetById(1302)->mine = true; NetById(1302)->heldLocal = false; game(); FLD(cw(), W_MOVE, float) = 1; g_palmKeep[0] = {}; g_palmAway[0] = false; g_palmOut[0] = 0; palmed(mine, mag); move(0.5f); move(0.815f);
+            const bool went = g_magNat[0].mag == 1306 && PalmMateItem(*NetById(1306)) == NetById(1302) && !g_palmKeep[0].mag && inHand(mine); move(0.86f); const bool slides = g_magNat[0].mag == 1306 && fabsf(depth() - 0.56f) < 0.05f && !asks();
+            check(went && slides && !claims() && !NetById(1301)->mine, "5902: two palmed magazines at your friend's gun: one goes in with the other still on it, as on your own gun (121)");
+            move(0.905f); const bool asked = asks() == 1 && NetById(1306)->mine; M.out.empty(); carry(); carry(); const bool given = !NetById(1306)->mine && NetById(1302)->mine && inHand(mag) && !g_magNat[0].mag && !VrbOf(mag)->kin && !NetById(1301)->mine && !FLD(cw(), O_WELL_MAG, FObj*);
+            printf("  (asked %d; then theirs %d, the other one in the hand %d, still %d, in the well %d)\n", asked, !NetById(1306)->mine, inHand(mag), VrbOf(mag)->kin, FLD(cw(), O_WELL_MAG, FObj*) != nullptr);
+            check(asked && given, "5903: ...it clicks, their game takes it, and the other one is in your hand, loose (121)");
+            shut = true; g_palmShut[0] = true; rest = 0; NetById(1302)->heldLocal = true; NetById(1302)->heldHand = 0; PalmTheirsFrame(0); const bool waits = rest > 0; shut = false; PalmTheirsFrame(0); rest = 0; PalmTheirsFrame(0); check(waits && rest == 0, "5904: ...and a hand that stays closed doesn't palm the first one out of their gun again (121)");
+            Drop(0); g_held[0] = {}; g_magIn[0] = {}; g_palmShut[0] = false; kill();
+            setup(); game(); hold({500, 0.85f, 0}); NetById(1302)->kind = NK_RIGHT; NetById(1302)->parent = 0; palmed(mine, mag); M.out.clear(); TakeJoined(); const bool theirs = !NetById(1302)->mine && !claims() && !asks() && inHand(mine) && NetById(1306)->mine && KeyVrb((Il2CppObject*)VrbOf(mine)) == (Il2CppObject*)VrbOf(mine) && VrbOf(mag)->kin;
+            mag->go->pos = {500, 0.80f, 0}; rest = 0; PalmTheirsFrame(0); const bool near = rest > 0; mag->go->pos = {500, 0.4f, 0}; rest = 0; PalmTheirsFrame(0); check(theirs && near && rest == 0, "5905: a magazine your friend holds isn't palmed out of their hand: nothing is claimed, yours stays in your hand (121)");
+            {
+                Drop(0); g_held[0] = {}; g_magIn[0] = {}; kill(); setup(); game(); const auto gpWas = NA.offGrabPoint; NA.offGrabPoint = 0; hold({500, 0.85f, 0}); PollGrabs((Il2CppObject*)g_player); NetById(1302)->kind = NK_ITEM; NetById(1302)->parent = 1301; palmed(mine, mag); g_palmOut[0] = 0; g_palmAway[0] = true;
+                FLD(h0, O_HOLD, FObj*) = mag; FLD(h0, O_HOLD_IN, FObj*) = InterOf(mag); M.out.clear(); PollGrabs((Il2CppObject*)g_player); int ask = -1, claim = -1, k = 0; for (auto& f : M.out) { const uint8_t t = (uint8_t)f.data[0]; if (t == NM_CLAIM && claim < 0) claim = k; else if (t == NM_PLEASE && ask < 0) ask = k; k++; }
+                printf("  (asked %d, claimed %d, mine %d, out of there %u)\n", asks(), claims(), NetById(1302)->mine, g_palmOut[0]);
+                check(asks() == 1 && claims() == 1 && ask < claim && NetById(1302)->mine && NetById(1306)->mine && !NetById(1301)->mine && g_palmOut[0] == 1302 && !g_palmAway[0], "5942: the game palms and your hand is on the one in their pistol: their gun is asked for it before it's claimed, and it doesn't go straight back in (121, PALMPOLL_OFF)");
+                NA.offGrabPoint = gpWas; NetById(1302)->kind = NK_ITEM;
+            }
+            Drop(0); g_held[0] = {}; g_magIn[0] = {}; kill(); pair = false; PLM = plmWas; PT = ptWas5; MG = mgWas5; il2cpp_runtime_invoke = inv5;
         }
         const bool clearOff = getenv("MAGWELLCLEAR_OFF") != nullptr; setenv("MAGWELLCLEAR_OFF", "1", 1);
         empty(); FLD(cw(), O_WELL_MAG, FObj*) = CompOf(mag->go, &kMagazine); hold({500, 0.5f, 0}); mv(0.5f); mv(0.82f); check(g_magSlide[0].mag == 1306 && !g_magNat[0].mag, "...the copy's own well is taken by what came with it: the mod slides it as before (1681)"); FLD(cw(), O_WELL_MAG, FObj*) = nullptr; if (!clearOff) unsetenv("MAGWELLCLEAR_OFF"); kill();

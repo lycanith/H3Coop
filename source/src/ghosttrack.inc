@@ -99,6 +99,22 @@ static void TrackLook(const FriendTrack& k, double t, Pose out[3], bool fade = t
         for (int j = 0; j < 3; j++) out[j].px += k.off[j].x * left, out[j].py += k.off[j].y * left, out[j].pz += k.off[j].z * left;
 }
 
+// TRACKSMOOTH_OFF
+static void TrackEven(const FriendTrack& k, double t, Pose out[3]) {
+    static const bool off = TEST_SWITCH("TRACKSMOOTH_OFF");
+    TrackLook(k, t, out);
+    if (off || k.n < 3) return;
+    const double side = fmin(1.0 / 60, fmin(k.at[k.n - 1].t - t, t - k.at[0].t));
+    if (side < 1e-4) return;
+    Pose a[3], b[3];
+    TrackLook(k, t - side, a), TrackLook(k, t + side, b);
+    for (int j = 0; j < 3; j++) {
+        const Pose& p = out[j];
+        for (const Pose* o : {&a[j], &b[j]}) if (fabsf(o->px - p.px) + fabsf(o->py - p.py) + fabsf(o->pz - p.pz) > 0.25f) return;  // a hop
+    }
+    for (int j = 0; j < 3; j++) out[j] = Lerp(out[j], Lerp(a[j], b[j], 0.5f), 0.5f);
+}
+
 // A packet: true at `t` (their clock), here at `now` (g_time.frames)
 static void TrackHear(FriendTrack& k, double t, const Pose p[3], double now) {
     if (k.n) {

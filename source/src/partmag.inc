@@ -29,7 +29,9 @@ static struct {
     double inputLook = 0;
     // the game's own way in
     const MethodInfo *mTick = nullptr, *mUnaffix = nullptr;
+    const MethodInfo* mStopAll = nullptr;  // MonoBehaviour.StopAllCoroutines
     size_t offInteg = 0, offLockAt = 0, offPos = 0;
+    size_t offHingeMove = 0, offExtract = 0, offWay = 0, offLen = 0;  // MagazineWell._hingeExtractionMovement, ._currentMagazineExtractThreshold, ._insertionType, ._linearInsertionDistance
     size_t offOwnHold = 0, offGive = 0, offInts = 0, offIntId = 0, offIntSides = 0, offPalm = 0, offCount = 0;
     size_t offIntGps = 0;  // ...its .grabPoints: which of the magazine's own (int[])
     // the thumb at it
@@ -46,12 +48,18 @@ static bool MagWellSnaps(Il2CppObject* well);
 static void MagTouch(Il2CppObject* well, Il2CppObject* mag, bool touch);
 static void MagSoften(Il2CppObject* well, Il2CppObject* mag, double now);
 static bool MagNatOut(int h, NetItem& c, uint32_t gunId);
+static void WellRemove(Il2CppObject* w, void** a, const char* what) {  // out of the well of a COPY: without the game's "solid again" two steps later (magmeet.inc)
+    SafeInvoke(NA.mWellRemove, w, a, what);
+    if (MG.mStopAll && PieceOn("MAGSOLID_OFF")) SafeInvoke(MG.mStopAll, w, nullptr, "a magazine and its gun stay let through");
+}
 static bool MagNatOn() { return MG.mTick && MG.mUnaffix && MG.offInteg && MG.offPos && PieceOn("MAGNATIVE_OFF"); }
 static bool MagKnockOn() { return PieceOn("MAGKNOCK_OFF"); }
 static bool MagCatchOn() { return PieceOn("MAGCATCH_OFF"); }
 static bool MagSlideOn() { return PieceOn("MAGSLIDE_OFF"); }
+static void ResolvePalm();  // magpalm.inc
 static void ResolveMag() {
     MG.tried = true;
+    ResolvePalm();
     Il2CppClass *K = FindClass("Footlong", "Magazine"), *W = FindClass("Footlong", "MagazineWell"), *I = FindClass("Footlong", "InteractionHand"), *P = FindClass("Footlong", "GrabPoint");
     if (K) {
         MG.offInternal = FieldOff(K, "isInternal"), MG.offGps = FieldOff(K, "grabPoints");
@@ -66,7 +74,9 @@ static void ResolveMag() {
     if (W) MG.mPose = FindMethod(W, "GetMagazinePose", 1), MG.mFits = FindMethod(W, "CompatibleType", 1), MG.mColl = FindMethod(W, "SetCollisionBetweenSelfAndMagazine", 3);
     if (W) MG.mHasInt = FindMethod(W, "HasMagazineInteractionID", 3);
     if (W) MG.mTick = FindMethod(W, "Update", 0), MG.offInteg = FieldOff(W, "_magazineIntegrator"), MG.offLockAt = FieldOff(W, "_lockThreshold");
+    if (W) MG.offHingeMove = FieldOff(W, "_hingeExtractionMovement"), MG.offExtract = FieldOff(W, "_currentMagazineExtractThreshold"), MG.offWay = FieldOff(W, "_insertionType"), MG.offLen = FieldOff(W, "_linearInsertionDistance");
     if (Il2CppClass* V = FindClass("Footlong", "VerletIntegrator")) MG.offPos = FieldOff(V, "position");
+    if (Il2CppClass* MB = FindClass("UnityEngine", "MonoBehaviour")) MG.mStopAll = FindMethod(MB, "StopAllCoroutines", 0);
     if (NA.Vrb) MG.mUnaffix = FindMethod(NA.Vrb, "Unaffix", 2);
     if (I) MG.mGrab = FindMethod(I, "ForceGrab", 3);
     if (P) MG.offSides = FieldOff(P, "allowHandedness"), MG.mNearest = FindMethod(P, "GetNearestPointOnShape", 1), MG.mBlend = FindMethod(P, "SetPoseBlending", 2);
@@ -84,6 +94,7 @@ static void ResolveMag() {
     LOG("the magazine latch of your friend's gun, knocked by you: %s (5)", !MG.relOk || !MG.trigType || !MG.offTrigWell || !MG.mKnocked ? "missing" : MagKnockOn() ? "on" : "off");
     LOG("two magazines clipped together: %s; caught when a pistol drops it: %s; slid in by hand: %s (121)", NA.coupledType ? "known" : TEST_SWITCH("COUPLED_OFF") ? "switched off" : "missing", MagCatchOn() ? "on" : "off", !MagSlideOn() ? "off" : MG.mColl ? "on" : "on, but it bumps into the gun");
     LOG("your magazine in the well of your friend's gun: %s (121)", MagNatOn() ? "the game's own, friction, catch and all" : PieceOn("MAGNATIVE_OFF") ? "missing: slid by the mod" : "slid by the mod (switched off)");
+    LOG("a magazine on its way into their gun isn't thrown out by a small shake: %s; two palmed ones go in together: %s (121)", !MG.offHingeMove || !MG.offExtract || !MG.offWay || !MG.offLen ? "missing" : PieceOn("MAGROOM_OFF") ? "on" : "off", PieceOn("PALMPAIR_OFF") ? "on" : "off");
     LOG("your hand stays on the magazine as it clicks into their gun: %s; a release on the magazine itself: %s, by a second magazine: %s (120)", !MG.offOwnHold || !MG.offGive ? "missing" : PieceOn("MAGGRAB_OFF") ? "yes" : "off",
         MG.offInts && MG.offIntId && MG.offIntSides && MG.mHasInt ? "known" : "missing", MG.offPalm ? "known" : "missing");
     LOG("the magazine of the gun your friend holds: %s; out: %s, in: %s (120)", MG.ok ? "available" : "missing", PieceOn("MAGOUT_OFF") ? "on" : "off", PieceOn("MAGIN_OFF") ? "on" : "off");
@@ -536,13 +547,13 @@ static bool MagOutDo(NetItem& gun, Rd& in, int, Wr& out, uint8_t& why) {
     }
     int h = how & MB_RIGHT ? 1 : 0, rel = WellReleases(gun, well, m);
     const bool inGrip = MagInGrip(well);
-    if (inGrip && (!rel || !MagCatchOn())) {
+    const bool palm = (how & MB_PALM) && (!inGrip || PieceOn("PALMPISTOL_OFF")) && PieceOn("MAGPALM_OFF");  // their palming hand takes it, out of your grip too
+    if (inGrip && !palm && (!rel || !MagCatchOn())) {
         why = MW_HAND;
         return false;
     }
     if (inGrip) how &= ~MB_BUTTON;  // a pistol: only your own release lets it go
     const bool knock = (how & MB_KNOCK) && !inGrip && MagKnockOn() && LatchOf(gun, well);
-    const bool palm = (how & MB_PALM) && !inGrip && PieceOn("MAGPALM_OFF");
     if (rel && !(how & (MB_KNOCK | MB_PALM))) g_magTheir[h] = {id, gun.id, gun.epoch, no};  // a knock is no hand on it
     if (MagInMyHand(*c, well) || MagInPuppet(*c)) {
         why = MW_HAND;
@@ -603,6 +614,11 @@ static void MagTheirFrame() {  // your release, while their hand is on the magaz
         NLOG("you pushed the magazine release of your %s with your friend's hand on the magazine: it goes into their hand (120)", name.c_str());
     }
 }
+static NetItem* HeldGunWith(Il2CppObject* well) {
+    Il2CppObject* go = UAlive(well) ? CallObj0(H.mCompGameObject, well) : nullptr;
+    for (auto& g : g_net) if (go && g.mine && g.heldLocal && UAlive(g.key)) for (Il2CppObject* w : WellsOf(g)) if (w == well) return &g;
+    return nullptr;
+}
 static bool MagGive(NetItem* c, Il2CppObject* m, Il2CppObject* well, Wr& out, uint8_t& why) {  // well null: it's out already
     Pose seat, mouth, whole = PoseRel(GoPose(CallObj0(H.mCompGameObject, m)), GoPose(KeyGo(c->key)));  // a pair: the item, as the one in the gun sees it
     bool placed = well && MagPoseAt(well, 1, &seat) && MagPoseAt(well, 0, &mouth);
@@ -630,6 +646,7 @@ static bool MagGive(NetItem* c, Il2CppObject* m, Il2CppObject* well, Wr& out, ui
         // Their game goes on with it from here, in the well of its copy
         SetVrbKinematic(c->key, true);
         MagTouch(well, m, false);
+        if (NetItem* own = HeldGunWith(well)) MagMeetAgain(c->id, own->id);  // the owner's side of it: held still in your own gun it would shove that
         o->well = il2cpp_gchandle_new(well, false);
     } else if (placed && UAlive(tr)) {  // inside the gun it would be thrown out by the physics
         Vec3 o = PosOf(mouth), w = {o.x - seat.px, o.y - seat.py, o.z - seat.pz};
@@ -850,8 +867,11 @@ static void MagHandStays(int h, NetItem& n) {
 static bool MagJumped(int h, const NetItem& gun) {
     return PieceOn("MAGGRAB_OFF") && (g_magNat[h].mag ? g_magNat[h].gun == gun.id : g_magNatWas[h].gun == gun.id && NowSec() - g_magNatWas[h].at < 0.2);
 }
+static NetItem* PalmMateItem(NetItem& n);  // magpalm.inc: the one it's palmed with
+static void PalmHandAgain(int h, NetItem& n);
 static void MagHandAgain(int h) {  // ...then back onto the magazine
     NetItem* n = NetById(g_magNat[h].mag);
+    if (n && n->mine && PalmMateItem(*n)) return PalmHandAgain(h, *n);
     Il2CppObject *ih = g_netPlayer ? HandOf(g_netPlayer, h) : nullptr, *m = n && n->mine ? PlainMag(*n) : nullptr, *in = m ? SafeInvoke(MG.mRoot, m, nullptr, "looking at a magazine") : nullptr;
     if (!UAlive(ih) || !UAlive(in) || KeyVrb(n->key) != n->key || UAlive(RefAt(ih, IT.offHoldInteractable))) return;
     Vec3 where;
@@ -886,7 +906,7 @@ static bool MagWellFree(NetItem& gun, Il2CppObject* w, bool sure, bool clear) {
     if (*(bool*)((char*)w + NA.offWellLocked)) SafeInvoke(NA.mWellUnlock, w, nullptr, "unlocking a magazine");
     bool no = false;
     void* a[3] = {&no, &no, &no};
-    SafeInvoke(NA.mWellRemove, w, a, "a leftover magazine out of the copy of a gun");
+    WellRemove(w, a, "a leftover magazine out of the copy of a gun");
     if (g_copyWells.count(w)) WellTriggers(w, false);  // taking one out switches them on again
     const bool out = !UAlive(RefAt(w, NA.offWellMag)) && KeyVrb(v) == v;
     static int logs = 0;
@@ -895,7 +915,7 @@ static bool MagWellFree(NetItem& gun, Il2CppObject* w, bool sure, bool clear) {
     if (!out) return false;
     if (go) SetActive(go, false), DestroyLater(go);
     if (hid < gun.hidden.size()) FreeHandle(gun.hidden[hid].go), gun.hidden.erase(gun.hidden.begin() + (long)hid);
-    if (c) MakeFollower(*c);
+    if (c) MakeFollower(*c), MagMeetAgain(c->id, gun.id);
     HeldSwap(gun);
     return true;
 }
@@ -913,19 +933,42 @@ static void MagNatEnd(int h, bool quiet, const char* why) {
             if (*(bool*)((char*)w + NA.offWellLocked)) SafeInvoke(NA.mWellUnlock, w, nullptr, "unlocking a magazine");
             bool no = false;
             void* a[3] = {&no, &no, &no};
-            SafeInvoke(NA.mWellRemove, w, a, "a magazine out of the copy of a gun");
+            WellRemove(w, a, "a magazine out of the copy of a gun");
         }
         if (g_copyWells.count(w)) WellTriggers(w, false);  // taking one out switches them on again
     }
     FreeHandle(s.well);
     if (n && n->mine && UAlive(n->key)) SetVrbKinematic(n->key, false);
     if (NetItem* g = NetById(s.gun)) HeldSwap(*g);
+    MagMeetAgain(s.mag, s.gun);
     g_magIn[h].mag = s.mag, g_magIn[h].away = true, g_magIn[h].gripped = false;
     g_magSlideSaid[h].ends = 3;
     if (n) NLOG("your %s: %s, it was %.0f %% in (121)", NN(*n), why, s.t * 100);
 }
 static void MagNatLeave(const NetItem& gun) {
     for (int h = 0; h < 2; h++) if (g_magNat[h].mag && g_magNat[h].gun == gun.id) MagNatEnd(h, true, "the gun it was going into is another now");
+}
+// 0.66: two palmed magazines go in as they are, as one body (PALMPAIR_OFF; magpalm.inc)
+static bool MagFreeOf(const NetItem& n, const NetItem& g) {
+    Il2CppObject* r = KeyVrb(n.key);
+    return r == n.key || (PieceOn("PALMPAIR_OFF") && r != KeyVrb(g.key) && r != g.key && PalmMateItem(const_cast<NetItem&>(n)));
+}
+static void MagPut(NetItem& n, const Pose& p) {  // the magazine there, and what it's palmed with along
+    Il2CppObject* tr = KeyTransform(n.key);
+    const Pose to = KeyVrb(n.key) == n.key ? p : PoseMul(p, PoseRel(GoPose(KeyGo(n.key)), ReadPose(tr)));
+    SetPosRot(tr, PosOf(to), {to.qx, to.qy, to.qz, to.qw});
+}
+// Both hands are yours on your own gun, so they hardly move against each other
+static void MagTick(Il2CppObject* w) {
+    if (!MG.offHingeMove || !MG.offExtract || !MG.offWay || !MG.offLen || !PieceOn("MAGROOM_OFF")) return void(SafeInvoke(MG.mTick, w, nullptr, "a magazine in the well of your friend's gun"));
+    float &move = *(float*)((char*)w + MG.offHingeMove), &out = *(float*)((char*)w + MG.offExtract);
+    const float len = *(float*)((char*)w + MG.offLen), was = move, had = out, room = *(int*)((char*)w + MG.offWay) == 2 ? 0.15f : len > 0.01f ? 0.02f / len : 0;
+    move = was + 0.03f, out = had - room;
+    const float set = out;
+    SafeInvoke(MG.mTick, w, nullptr, "a magazine in the well of your friend's gun");
+    if (!UAlive(w)) return;
+    move = was;
+    if (out == set) out = had;
 }
 // Into the well: from the mouth as the game does it (depth below 0), or at a depth
 static bool MagNatPut(int h, NetItem& n, NetItem& g, Il2CppObject* w, int wi, Il2CppObject* m, int which, float depth, double now) {
@@ -937,13 +980,13 @@ static bool MagNatPut(int h, NetItem& n, NetItem& g, Il2CppObject* w, int wi, Il
     g_magNatNow = 0;
     if (!in) return false;
     MagHandStays(h, n);
-    if (KeyVrb(n.key) != n.key) {
+    if (!MagFreeOf(n, g)) {
         bool at_once = true;
         void* b[2] = {n.key, &at_once};
         SafeInvoke(MG.mUnaffix, g.key, b, "your magazine is a body of its own");
     }
     g_magNat[h] = {n.id, g.id, wi, which, il2cpp_gchandle_new(w, false), MagDepth(w), was, now, 0, depth > 0};
-    if (KeyVrb(n.key) != n.key) {
+    if (!MagFreeOf(n, g)) {
         static int logs = 0;
         if (LogMore(logs, 10)) LOG("your %s and your friend's %s can't be told apart in the well: slid by the mod instead (121)", NN(n), NN(g));
         MagNatEnd(h, true, "it can't stay in it");
@@ -982,15 +1025,16 @@ static bool MagNatFrame(int h, double now) {  // true: this hand's magazine is i
     if (!s.mag) return false;
     NetItem *n = NetById(s.mag), *g = NetById(s.gun);
     Il2CppObject *w = il2cpp_gchandle_get_target(s.well), *m = n && n->mine && UAlive(n->key) ? MagPart(*n, (uint32_t)s.which) : nullptr;
-    if (!m || !g || !UAlive(w) || !GunInTheirHand(*g) || KeyVrb(n->key) != n->key) return MagNatEnd(h, true, !m ? "it isn't yours any more" : "their gun isn't in their hand any more"), false;
+    if (!m || !g || !UAlive(w) || !GunInTheirHand(*g) || !MagFreeOf(*n, *g)) return MagNatEnd(h, true, !m ? "it isn't yours any more" : "their gun isn't in their hand any more"), false;
     if (RefAt(w, NA.offWellMag) != m) return MagNatEnd(h, false, "it's out of their gun"), false;
     g_wellRuns = w, g_magNatNow = n->id;
-    SafeInvoke(MG.mTick, w, nullptr, "a magazine in the well of your friend's gun");
+    MagTick(w);
     g_wellRuns = nullptr, g_magNatNow = 0;
     n = NetById(s.mag);
     if (!n || !s.mag) return false;
     if (RefAt(w, NA.offWellMag) != m) return MagNatEnd(h, false, n->heldLocal ? "you pulled it out again, nothing was asked" : "it fell out again"), false;
     s.t = MagDepth(w);
+    if (NetItem* mate = PieceOn("MAGSHOVE_OFF") ? PalmMateItem(*n) : nullptr) MagMeetWant(*mate, KeyVrb(g->key), false, now);
     if (PieceOn("MAGSHOVE_OFF")) MagMeetWant(*n, KeyVrb(g->key), true, now);  // it's put there, held still: it shoved the gun in their hand up and away
     const bool locked = *(bool*)((char*)w + NA.offWellLocked);
     Pose p;
@@ -998,7 +1042,7 @@ static bool MagNatFrame(int h, double now) {  // true: this hand's magazine is i
         p = PoseMul(p, MagWhole(m, *n));
         const float k = (float)((now - s.since) / 0.12);  // from where you had it into the well, not in one jump
         if (k < 1) p = Lerp(PoseMul(GoPose(KeyGo(g->key)), s.from), p, k < 0 ? 0 : k);
-        SetPosRot(KeyTransform(n->key), PosOf(p), {p.qx, p.qy, p.qz, p.qw});
+        MagPut(*n, p);
     }
     auto& in = g_magIn[h];
     if (in.mag != n->id) in = {}, in.mag = n->id;
@@ -1121,7 +1165,11 @@ static void MagSlideEnds(double now) {
     }
 }
 static void PalmAtWell(int h);  // magpalm.inc
+static bool PalmKeepFrame(int h, double now);
+static void PalmWhyNot(int h, double now);
+static void PalmTheirsFrame(int h);
 static void MagInFrame(int h, double now) {
+    PalmKeepFrame(h, now), PalmWhyNot(h, now), PalmTheirsFrame(h);
     if (!g_magNat[h].mag) PalmAtWell(h);
     if (MagNatFrame(h, now)) return;
     auto& s = g_magIn[h];
@@ -1149,6 +1197,9 @@ static void MagInFrame(int h, double now) {
         if (!GunInTheirHand(g) || Dist2(GetPos(KeyTransform(g.key)), PosOf(at)) > 0.8f * 0.8f) continue;
         if (parts.empty()) for (Il2CppObject* x : MagScripts(n->key)) parts.push_back(GoPose(CallObj0(H.mCompGameObject, x)));
         std::vector<Il2CppObject*> wells = WellsOf(g);
+        // 0.64 On its way to the well yours was solid to their gun until it was in: it knocked against it with all the force of your hand
+        if (MagMeetOn() && PieceOn("MAGNEAR_OFF"))
+            for (Il2CppObject* w : wells) if (Dist2(PosOf(WellPose(w)), PosOf(at)) < 0.35f * 0.35f) { MagMeetWant(*n, KeyVrb(g.key), false, now); break; }
         for (size_t wi = 0; wi < wells.size() && wi < 16; wi++)
         for (size_t pi = 0; pi < parts.size() && pi < 16; pi++) {
             Il2CppObject* w = wells[wi];
@@ -1506,7 +1557,8 @@ static void MagPressFrame(double now) {
 }
 
 // The latch of an AK (0.52, point 5)
-static struct { uint32_t gun = 0, mag = 0, no = 0; double at = 0; float d = 1; bool refused = false; } g_magKnock;
+static struct { uint32_t gun = 0, mag = 0, no = 0; double at = 0; float d = 1; bool refused = false; Vec3 by = {}; float out = -1; } g_magKnock;
+static bool MagFlingOn() { return PieceOn("MAGFLING_OFF") && PieceOn("MAGFLY_OFF"); }
 static struct { uint32_t gun = 0; GcHandle latch = 0; double look = 0, found = 0; bool was = false; } g_magLatch;
 static bool MagKnockAnswer(uint32_t no, bool yes) {
     auto& k = g_magKnock;
@@ -1566,16 +1618,18 @@ static void MagKnockLook(double now) {
     Il2CppObject* t = l.latch ? il2cpp_gchandle_get_target(l.latch) : nullptr;
     NetItem* gun = UAlive(t) ? NetById(l.gun) : nullptr;
     if (!gun || !GunInTheirHand(*gun)) return;
-    static struct { uint32_t gun = 0; double at = 0; Vec3 was = {}, v = {}; } way[2];
+    static struct { uint32_t gun = 0; double at = 0, bestAt = -1e9; Vec3 was = {}, v = {}, best = {}; } way[4];  // your hands, and what they hold
     const Pose gp = GoPose(KeyGo(gun->key));
-    for (int h = 0; h < 2; h++) {
-        const Vec3 p = PosOf(PoseRel(gp, PartnerHandPose(h)));
+    for (int h = 0; h < 4; h++) {
+        if (h > 1 && !UAlive(g_held[h - 2].vrb)) { way[h] = {}; continue; }
+        const Vec3 p = PosOf(PoseRel(gp, h > 1 ? ReadPose(KeyTransform(g_held[h - 2].vrb)) : PartnerHandPose(h)));
         const double dt = now - way[h].at;
         if (way[h].gun == gun->id && dt > 0.0005 && dt < 0.1) {
             const float a = 1 - expf(-(float)dt / 0.03f), s = 1 / (float)dt;
             way[h].v = {way[h].v.x + ((p.x - way[h].was.x) * s - way[h].v.x) * a, way[h].v.y + ((p.y - way[h].was.y) * s - way[h].v.y) * a, way[h].v.z + ((p.z - way[h].was.z) * s - way[h].v.z) * a};
         } else way[h].v = {};
         way[h].gun = gun->id, way[h].at = now, way[h].was = p;
+        if (now - way[h].bestAt > 0.12 || VDot(way[h].v, way[h].v) > VDot(way[h].best, way[h].best)) way[h].best = way[h].v, way[h].bestAt = now;
     }
     bool down = BoxedTrue(SafeInvoke(MG.mKnocked, t, nullptr, "looking at a magazine latch"));
     char by[64] = "";
@@ -1593,10 +1647,15 @@ static void MagKnockLook(double now) {
     if (!c || MagInGrip(well)) return;
     Wr w;
     w.u32(c->id), w.u8((uint8_t)(MB_BUTTON | MB_KNOCK | (hand ? MB_RIGHT : 0))), w.u32(g_partnerNo + 1);
-    w.f(way[hand].v.x), w.f(way[hand].v.y), w.f(way[hand].v.z);
+    Vec3 v = way[hand].v;
+    if (MagFlingOn()) {
+        for (int i : {hand, hand + 2}) if (VDot(way[i].best, way[i].best) > VDot(v, v)) v = way[i].best;
+        v = {v.x * 1.25f, v.y * 1.25f, v.z * 1.25f};
+    }
+    w.f(v.x), w.f(v.y), w.f(v.z);
     const uint32_t no = PartnerAsk(1, *gun, w.s);
     if (!no || no == 0xFFFFFFFFu) return;
-    g_magKnock = {gun->id, c->id, no, now, 1, false};
+    g_magKnock = {gun->id, c->id, no, now, 1, false, v, -1};
     NLOG("you knocked the magazine latch of your friend's %s: it comes loose here at once, their game is asked (5) (by %s)", NN(*gun), by[0] ? by : "?");
 }
 static void MagKnockShow(double now) {
@@ -1616,12 +1675,23 @@ static void MagKnockShow(double now) {
     const float age = (float)(now - k.at), len = fmaxf(sqrtf(Dist2(PosOf(seat), PosOf(mouth))), 0.02f);
     if (age > 1.2f) k.refused = true;  // nothing was heard
     if (k.refused) k.d += dt / 0.15f * 0.4f;
-    else k.d = fmaxf(0.6f, fminf(k.d, 1 - 4.9f * age * age / len));
+    else {
+        const float v = fminf(sqrtf(VDot(k.by, k.by)), kMagFlyMost);
+        const bool flies = v >= kMagFlyMin && MagFlingOn();
+        k.d = fmaxf(flies ? 0 : 0.6f, fminf(k.d, 1 - ((flies ? v * age : 0) + 4.9f * age * age) / len));
+        if (flies && k.d <= 0 && k.out < 0) k.out = age;  // out of the gun: on through the air, till their game says where it is
+    }
     const bool over = k.refused && k.d >= 1;
     if (k.d > 1) k.d = 1;
     if (!MagPoseAt(well, k.d, &p)) { k = {}; return; }
     if (HostOf(*c)) { DetachBody(c->key); MakeFollower(*c); HeldSwap(*g); }
     p = PoseMul(p, MagWhole(m, *c));
+    if (k.out >= 0 && !k.refused) {
+        const Pose gp = GoPose(KeyGo(g->key));
+        const float t = fminf(0.4f, age - k.out), s = fminf(1.f, kMagFlyMost / fmaxf(0.01f, sqrtf(VDot(k.by, k.by))));
+        const Vec3 w = QRot({gp.qx, gp.qy, gp.qz, gp.qw}, {k.by.x * s, k.by.y * s, k.by.z * s});
+        p.px += w.x * t, p.py += w.y * t - 4.9f * t * t, p.pz += w.z * t;
+    }
     SetPosRot(KeyTransform(c->key), PosOf(p), {p.qx, p.qy, p.qz, p.qw});
     c->cur = p;
     if (BaseOf(*c, &base, &shown)) c->rel = PoseRel(base, p), c->curKind = c->kind, c->curParent = c->parent, c->gliding = false;

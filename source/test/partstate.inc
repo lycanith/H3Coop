@@ -18,6 +18,8 @@ static Il2CppObject* PsInvoke(const MethodInfo* m, void* self, void** a, Il2CppO
     if (m == PST.k[SK_SELECTOR].draw) return nullptr;
     if (m && m == PST.k[SK_ROLLING].draw) return nullptr;
     if (m && (m == PST.k[SK_ROLLING].full || m == PST.k[SK_LINEAR].full)) { box.v = FLD(o, m == PST.k[SK_LINEAR].full ? 0x60 : 0x20, float) > 0.9f; return (Il2CppObject*)&box; }
+    if (m && m == PST.mBarrelIs) { box.v = FLD(o, 0x64, bool); return (Il2CppObject*)&box; }
+    if (m && m == PST.mBarrelOff) { FLD(o, 0x64, bool) = false; return nullptr; }
     if (m == PST.mDirect) { g_ps.direct++, g_ps.from = FLD(o, PS_POS, float); if (roundf(g_ps.from) != roundf(*(float*)a[0])) FLD(o, PS_BOLT, int) = (int)roundf(*(float*)a[0]);  // the bolt is told only then
         FLD(o, PS_POS, float) = FLD(o, PS_TARGET, float) = *(float*)a[0]; return nullptr; }
     if (m == PST.mTarget) { g_ps.targets++; box.v = !g_ps.refuse; FLD(o, PS_TARGET, float) = FLD(o, PS_POS, float) = g_ps.refuse ? 0 : *(float*)a[1]; return (Il2CppObject*)&box; }
@@ -141,6 +143,18 @@ static void PartStateTest(const std::function<void(bool, const char*)>& check) {
       gave = false; std::vector<std::pair<double, float>> was; float off = 0;
       run(0.5, [&](float t) { const double now = NowSec(); const float v = 0.2f + 0.7f * t; was.push_back({now, v}); float w = 0.2f; for (auto& x : was) if (x.first <= now - 0.08) w = x.second; set(b, w); LeadSet(1, 4801, SK_DOOR, 0, v, StateTheirs(4801, SK_DOOR, 0), 1, now); gave |= g_myLead[1].gave; if (t > 0.1f) off = fmaxf(off, fabsf(door(a) - v)); });
       check(!gave && off < 0.05f, "...theirs comes along as late as the way there and back takes: yours goes with your hand all the while (120, 1912)"); LeadEnd(1, NowSec()); set(b, 0); run(0.8); check(door(a) == 0 && !FLD(a.door, PD_OPEN, bool) && StateOn(), "...your hand is off it: theirs counts (120, 1913)"); }
+    { // ---- 3830, 3831: LEVERSCALE_OFF
+      NetItem& n = g_net[4]; PartHold p; p.gun = 4805; p.which = 0; FObj* l = CompOf(ss[0]->go, &kPsLever); const size_t scWas = PST.lScale; const Vec3 endWas = FLD(l, 0x30, Vec3); FObj* kid = New(&kGO); kid->pos = VAdd(ss[0]->go->pos, {0, -0.009f, -0.1955f}); kid->rot = ss[0]->go->rot;
+      FObj* oldTr = FLD(l, 0x28, FObj*); FLD(l, 0x28, FObj*) = kid; FLD(l, 0x30, Vec3) = {0, 0.01f, 0.0887f}; PST.lScale = 0x68; FLD(l, 0x68, float) = 6; const Vec3 o = VAdd(ss[0]->go->pos, {0, 0, -0.1f});
+      LeverGrab(1, n, p, o); const Vec3 end = g_myLever[1].end; const float down = AngleSigned(end, VAdd(end, {0, -0.06f, 0}), {1, 0, 0}), up = AngleSigned(end, VAdd(end, {0, 0.06f, 0}), {1, 0, 0});
+      printf("  (an AK's lever: end %.3f %.3f %.3f; the hand 6 cm down turns it %.1f degrees, up %.1f)\n", end.x, end.y, end.z, down, up); check(fabsf(end.z - 0.3367f) < 0.001f && down > 9 && down < 11.5f && up < -9 && up > -11.5f, "3830: your hand goes down and your friend's AK's safety lever goes down with it, a half for 6 cm, as on your own (120)");
+      PST.lScale = scWas; FLD(l, 0x30, Vec3) = endWas; FLD(l, 0x28, FObj*) = oldTr; g_myLever[1] = MyLever(); }
+    { // ---- 3831, 3832: STATEKEEP_OFF
+      auto at = [&](FObj* s, int x) { FLD(s, PS_POS, float) = FLD(s, PS_TARGET, float) = (float)x; FLD(s, PS_BOLT, int) = x; }; at(sel[0], 0); at(sel[1], 0); StateForget(); run(0.3);
+      g_net[4].mine = true; g_net[5].mine = false; frame(); at(sel[0], 2); at(sel[1], 2); run(0.3); g_net[4].mine = false; g_net[5].mine = true; float low = 2; run(0.4, [&](float) { low = fminf(low, FLD(sel[0], PS_POS, float)); });
+      printf("  (the lever stands on 2 and the friend takes the gun: lowest shown %.2f)\n", low); check(low > 1.99f, "3831: your friend takes your gun: its safety stays where it is, it doesn't run through the other places (120)");
+      StateForget(); at(sel[0], 1); at(sel[1], 1); run(0.2); g_net[4].mine = true; g_net[5].mine = false; frame(); g_net[4].mine = false; g_net[5].mine = true; frame(); at(sel[1], 0); at(sel[0], 1); for (auto& p : g_state[g_net[4].id].parts) if (p.kind == SK_SELECTOR) p.n = 0; run(0.5);
+      const float is = FLD(sel[0], PS_POS, float); printf("  (made on 1, stands on 0 in the new hand: shown %.0f)\n", is); check(is == 0, "3832: a gun that is made on fire and stands on safe in your friend's hand shows safe (120)"); at(sel[0], 0); at(sel[1], 0); StateForget(); run(0.3); }
     { // ---- 1920-1925: LEVERHAND_OFF
       NetItem& n = g_net[4]; PartHold p; p.gun = 4805; p.which = 0; const Vec3 o = ss[0]->go->pos; auto hand = [&](float deg) { const float w = deg * 0.0087266f; return VAdd(o, QRot({sinf(w), 0, 0, cosf(w)}, {0, 0, 0.05f})); };
       g_ps.clicks = g_ps.targets = 0; const bool took = LeverGrab(1, n, p, hand(0)); float half = 0, mine = 0;
@@ -153,6 +167,10 @@ static void PartStateTest(const std::function<void(bool, const char*)>& check) {
       PsMyPuppet(n.id); hands = 0; g_ps.targets = 0; const size_t ev = E.outbox.size(); LeverGrab(1, n, p, hand(0)); run(0.2, [&](float t) { if (took) LeverLead(1, n, p, hand(-20 * t), NowSec()); }); HandOut(1, NowSec()); run(0.1); PsMyPuppet(0); check(took && !hands && !g_ps.targets && E.outbox.size() == ev, "...a hand that's a puppet there: nothing of it is told twice (120, 1925)"); run(0.8);
       FObj* gp = FLD(CompOf(ss[1]->go, &kPsLever), PL_GP, FObj*); auto pull = [&] { LeverGrab(1, n, p, hand(0)); const float was = FLD(sel[1], PS_POS, float); run(0.3, [&](float t) { if (took) LeverLead(1, n, p, hand((was > 0.5f ? -14.f : 14.f) * fminf(1, 2 * t)), NowSec()); }); const float is = FLD(sel[1], PS_POS, float); if (took) HandOut(1, NowSec()); run(0.8); return fabsf(is - was); };
       PsTheirPuppet(gp, n.id); const float held = pull(); PsTheirPuppet(nullptr); const float free = pull(); printf("  (their lever, a puppet on it: moved by %.2f; without: %.2f)\n", held, free); check(took && held == 0 && free > 0.4f, "a puppet of your friend's is on that lever in your game: what's told of a hand doesn't move it as well (120, 1926)"); }
+    { // ---- 3707: SAFETYTELL_OFF
+      NetItem& n = g_net[4]; PartHold p; p.gun = 4805; p.which = 0; const Vec3 o = ss[0]->go->pos; auto hand = [&](float deg) { const float w = deg * 0.0087266f; return VAdd(o, QRot({sinf(w), 0, 0, cosf(w)}, {0, 0, 0.05f})); };
+      const float was = FLD(sel[1], PS_POS, float), to = was > 0.5f ? -26.f : 26.f; const bool told = SafetyTold(PH_TURN + 2) && !SafetyTold(PH_SLIDE), took = LeverGrab(1, n, p, hand(0)); run(0.06, [&](float t) { if (took) LeverLead(1, n, p, hand(to * t), NowSec()); }); if (took) HandOut(1, NowSec()); run(0.4); const float is = FLD(sel[1], PS_POS, float);
+      printf("  (a flick of 60 ms: from %.0f to %.0f in their game)\n", was, is); check(told && took && fabsf(is - was) == 1, "3707: a quick flick of your friend's safety arrives, told from your own hand (120)"); run(0.9); }
     { // ---- 3172: SEAT_OFF
       NetItem& n = g_net[4]; PartHold p; p.gun = 4805; p.which = 0; FObj* t = FLD(CompOf(ss[0]->go, &kPsLever), 0x28, FObj*); const Vec3 o = ss[0]->go->pos; const Quat q0 = ss[0]->go->rot, q1 = t->rot; const float w0 = FLD(sel[0], PS_POS, float); float off = 0;
       HeldIn& k = g_heldIn[0]; const HeldIn kWas = k; k = HeldIn(); k.id = 4805; k.free = true; k.seat = k.seatWas = GoPose((Il2CppObject*)ss[0]->go); k.seatAt = NowSec(); const Vec3 to = VAdd(o, {0, 0, 0.05f}); const bool took = LeverGrab(1, n, p, to);
@@ -262,6 +280,10 @@ static void PartStateTest(const std::function<void(bool, const char*)>& check) {
         check(pup && !none && with > 0.8f && n1 && w1 == RW_HAND && n2 && w2 == RW_HAMMER, "3283: with a real hand of yours in their game nothing is asked besides; a hand of theirs on it goes first, and the hammer has to be back");
         for (Trap* t : {&a, &b}) FLD(t->gun, PG_TYPE, int) = BT_LINEAR; StateForget(); go(0.3, H0, H0); const bool shut = FLD(l[0], R_OPEN, bool) && !StateOpen((Il2CppObject*)a.gun, &full); FLD(l[0], 0x60, float) = FLD(l[1], 0x60, float) = 1; FLD(l[1], R_OPEN, bool) = false; go(0.5, H0, H0); full = false; const bool lopen = !FLD(l[0], R_OPEN, bool) && StateOpen((Il2CppObject*)a.gun, &full) && full; FLD(l[1], R_OPEN, bool) = true; go(0.5, H0, H0);
         check(shut && lopen && FLD(l[0], R_OPEN, bool), "3284: barrels that slide forward: unlocked at theirs, yours takes a round too; locked again, both are");
+        { auto childWas = IT.mIsChildOf; IT.mIsChildOf = MI(+[](Il2CppObject* x, Il2CppObject* root, const MethodInfo*) { return x == root; }); PST.mBarrelIs = MI(3448); PST.mBarrelOff = MI(3449);
+          FLD(l[0], 0x64, bool) = FLD(l[1], 0x64, bool) = true; FLD(l[0], R_OPEN, bool) = false; full = false; const bool theirs = LinearHeld((Il2CppObject*)a.gun, &full), gone = !FLD(l[0], 0x64, bool), mine = LinearHeld((Il2CppObject*)b.gun, &full), left = FLD(l[1], 0x64, bool);
+          FLD(l[0], R_OPEN, bool) = true; const bool locked = LinearHeld((Il2CppObject*)a.gun, &full); FLD(l[1], 0x64, bool) = false; IT.mIsChildOf = childWas; PST.mBarrelIs = PST.mBarrelOff = nullptr;
+          check(theirs && full && gone && !mine && left && !locked, "3448: ...a copy's barrels are never a body of their own on a joint, it flung the gun round; on your own gun they are"); }
         i = 0; for (Trap* t : {&a, &b}) FLD(t->gun, PG_TYPE, int) = BT_TRAPDOOR, FLD(t->gun, PG_DOOR, FObj*) = doors[i++]; PST.k[SK_ROLLING] = PST.k[SK_LINEAR] = StateKind(); RO = {}; RO.tried = true; GG = ggWas; g_ps.cocked = false; StateForget(); go(0.5, O, O); }
       EndHold(1, PE_GONE, NowSec()); M.out.clear(); g_partnerReqs.clear(); hand->go = goWas; hand->pos = posWas; hand->rot = rotWas; g_handT[1]->pos = htWas; g_handT[1]->rot = htrWas; FLD(hand, 0x30, FObj*) = hp0; FLD(hand, 0x38, FObj*) = an0; g_netPlayer = playerWas; IT.offHoldInteractable = holdIn; g_held[0] = held0; g_held[1] = held1; }
     { // ---- 1947-1949: ROUNDMAG_OFF

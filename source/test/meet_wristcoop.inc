@@ -119,7 +119,8 @@ static void WcTest() {
     WcVoice();
     WcPress(WB_SEAT0 + 1); g_fl.names[1] = "Eve"; Frames(0.1); Check(g_wcp.page == WP_MAIN, "2715: somebody else has that seat now: not the page about the one before"); g_fl.names[1] = "Casey"; Frames(0.3);
     // settings
-    WcPress(WB_SET); Check(WcHas("Names Above Heads | On\nAlerts | On\n") && WcHas("Only the host sees these\nLobby | Private\nMax Players | 4\nWho Can Use My Resources | Whitelist\nEnemies and Loot | More with more players\nWhitelist | 1  >\nBanned | 0  >\n") && WcTidy(), "2716: the settings, the host's too");
+    WcPress(WB_SET); Check(WcHas("Names Above Heads | On\nAlerts | On\n") && WcHas("Only the host sees these\nLobby | Private\nMax Players | 4\nWho Can Use My Resources | Whitelist\nShare Belts and Vests | Off\nEnemies and Loot | More with more players\nWhitelist | 1  >\nBanned | 0  >\n") && WcTidy(), "2716: the settings, the host's too");
+    WcPress(WB_BELT); { const bool on = BeltMay() && WcHas("Share Belts and Vests | On"); WcPress(WB_BELT); Check(on && !BeltMay() && WcHas("Share Belts and Vests | Off") && WcTidy(), "3765: things on belts and vests: off at first, the host switches it on and off (BELTTAKE_OFF)"); }
     WcPress(WB_LEVELS); { const bool one = WcHas("Enemies and Loot | Default") && g_plainLevels; WcPress(WB_LEVELS); Check(one && WcHas("More with more players") && !g_plainLevels, "2695: more enemies and loot with more players: off and on again"); } WcDump("Settings, host");
     { WcPress(WB_MOST); const bool two = WcHas("Max Players | 2") && LobbyMost() == 2 && SwitchNumber("max_players", 9) == 2 && !CoopOpen(); WcPress(WB_MOST); Frames(0.45); const bool three = WcHas("Max Players | 3") && Has("(2/3)"); WcPress(WB_MOST);
       Check(two && three && WcHas("Max Players | 4") && SwitchNumber("max_players", 9) == 4, "3047: Max Players: 2, 3 and 4 again, and it's remembered"); }

@@ -171,6 +171,7 @@ static bool PuppetRefuses(Il2CppObject* gp);
 static bool PuppetMutesWhat(uint8_t what, uint32_t gun);
 static bool MagComing(const PartHold& p);  // partmag.inc
 static bool MagAwaits(const PartHold& p, int h);
+static bool OffAwaits(const PartHold& p, int h, bool gone);  // puppet.inc
 static int g_pupHeld = -1;  // while a piece's `held` runs: 1 for a puppet's hold, 0 for one of the old way
 static const float kPuppetFar = 0.6f;  // m (the game itself takes it off sooner, where it does on your own)
 
@@ -207,6 +208,7 @@ static void PartnerPose(Il2CppObject* ih, Il2CppObject* gp, Il2CppObject* was) {
     void* a[1] = {gp};
     SafeCall(PT.mSetGrab, an, a, "putting your hand on a part");
 }
+static bool HoldStays(NetItem* gun, const PartHold& p, int hand);  // partgrip.inc
 static void EndHold(int hand, int why, double now) {
     if (!PartnerHolding(hand)) return;
     PartHold p = g_partHold[hand];
@@ -218,6 +220,7 @@ static void EndHold(int hand, int why, double now) {
     NetItem* gun = NetById(p.gun);
     NLOG("your hand is off the %s of your friend's %s: %s (120)", e.name, gun ? NN(*gun) : "gun", kWhy[why]);
     if (p.puppet) PuppetEnd(hand, now);
+    if (why == PE_THEIRS && HoldStays(gun, p, hand)) gun = NetById(p.gun);  // first: a piece shows nothing on a gun that's yours by now
     if (e.letGo) e.letGo(gun, p, hand, why, now);
     FreeHandle(p.part), FreeHandle(p.at), FreeHandle(p.gp), FreeHandle(p.look);
 }
@@ -326,7 +329,7 @@ static void PartnerHand(int h, double now) {
             if (!(p.trigger ? trig : grip)) return EndHold(h, PE_OPENED, now);
             const float far = p.beam ? 2.f : MagComing(p) ? 1.5f : p.puppet ? fmaxf(kPuppetFar, g_partnerParts[p.entry].far) : g_partnerParts[p.entry].far;
             const bool found = PartnerPull(p, h, &to, &from);
-            if ((!found || Dist2(to, from) > far * far) && !MagAwaits(p, h)) {
+            if ((!found || Dist2(to, from) > far * far) && !MagAwaits(p, h) && !(!found && p.puppet && MagComing(p) && PieceOn("MAGGIVE_OFF")) && !OffAwaits(p, h, !found)) {
                 NLOG("...%s (120)", found ? "its place there is too far from your hand" : "its place there is gone");
                 return EndHold(h, PE_FAR, now);
             }

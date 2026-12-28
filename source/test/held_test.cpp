@@ -167,7 +167,7 @@ static Result Play(const Setup& s, int seed) {
             Thing& c = me.theirs;
             if (!s.before && me.held.n > 1 && me.track.pace >= 0) {
                 double ahead = me.stepAt - wasFrame, at = me.track.play + (ahead < -0.05 ? -0.05 : ahead > 0.1 ? 0.1 : ahead);
-                HeldAt want = HeldLook(me.held, at + me.step), then = HeldLook(me.held, at);
+                static const bool smooth = !getenv("HELDSMOOTH_OFF"); HeldAt want = smooth ? HeldEven(me.held, at + me.step) : HeldLook(me.held, at + me.step), then = smooth ? HeldEven(me.held, at) : HeldLook(me.held, at);
                 float quiet = 1;
                 if (i == 1 && s.second && !s.old2) {  // your own hand on their thing: at once
                     me.onNow += (now > s.on && now < s.offAt ? 1 : -1) * me.step / 0.1;
@@ -531,6 +531,11 @@ int main() {
         Check(2008, hit <= kSolidTouch * st * 1.01f && fabsf(p.px - 0.2f) < 0.002f && over < 0.23f, "held up by a wall: 200 N, no more however long; free again it's at the hand, not past it");
     }
     {   // the body's shape
+        {   // 3459: a friend's head gives (HEADGIVE_OFF)
+            HeadGive g; HeadGiveKick(g, {0, 0, 5}, 0.8f); float most = 0, late = 0; for (int i = 0; i < 90; i++) { HeadGiveStep(g, {}, 0.011f); most = fmaxf(most, g.off.z); if (i > 60) late = fmaxf(late, fabsf(g.off.z)); }
+            const Vec3 top = QRot(HeadGiveTurn(HeadGive{{0, 0, 0.05f}, {}}), {0, 1, 0}); HeadGive h; for (int i = 0; i < 90; i++) HeadGiveStep(h, {0.04f, 0, 0}, i % 9 ? 0.011f : 0.09f); HeadGive k; for (int i = 0; i < 20; i++) HeadGiveKick(k, {1, 0, 0}, 3), HeadGiveStep(k, {1, 1, 1}, 0.011f);
+            printf("  (a blow: the head gives %.0f mm, %.1f mm left after 0.7 s; leaned on by 40 mm: %.0f; at most %.0f)\n", most * 1000, late * 1000, h.off.x * 1000, HrLen(k.off) * 1000);
+            Check(3459, most > 0.02f && most < 0.07f && late < 0.003f && top.z > 0.1f && fabsf(h.off.x - 0.04f) < 0.003f && HrLen(k.off) <= kHeadMost + 1e-4f, "a friend's head gives a few centimetres to a blow or a hand and comes back"); }
         BodyWay w; Pose q[kParts]; const bool up = BodyParts(w, {0, 1.7f, 0}, {0, 0, 1}, 0, 0.011f, q); const float low = q[0].py - kPartHigh / 2, top = q[2].py + kPartHigh / 2, z = q[0].pz;
         float fast = 0; for (int i = 0; i < 90; i++) { Pose was = q[0]; BodyParts(w, {0, 1.7f, 0}, {1, 0, 0}, 0, 0.011f, q); fast = fmaxf(fast, HrLen({q[0].px - was.px, 0, q[0].pz - was.pz}) / 0.011f); }
         BodyWay w2; Pose c[kParts]; const bool crouch = BodyParts(w2, {0, 0.9f, 0}, {0, 0, 1}, 0, 0.011f, c), lying = BodyParts(w2, {0, 0.4f, 0}, {0, 0, 1}, 0, 0.011f, c), none = BodyParts(w2, {0, 1.7f, 0}, {0, 0, 1}, NAN, 0.011f, c);
@@ -600,6 +605,14 @@ int main() {
             for (size_t i = 1; i < r.t[1].size(); i++) { const Vec3 f = front(r.copy[1][i]); if (r.t[1][i] > 2) over = fmax(over, f.y); if (r.t[1][i] > 3.5) apart = fmax(apart, far3(f, front(Then(r, 0, r.t[1][i])))), move = fmax(move, far3(f, front(r.copy[1][i - 1]))); } }
         printf("  held still after 15 cm: the two games %.2f mm apart, it never went over %.0f mm, moving %.3f mm\n", apart * 1000, over * 1000, move * 1000);
         Check(1892, apart < 0.002 && move < 0.0005 && over < 0.155, "your hand still: both see the very same, nothing swings up");
+        {   // 0.63: AHEADCALM_OFF
+            AheadCalm c; Vec3 raw[3] = {}, out[3] = {}; double shakeRaw = 0, shake = 0, off = -1e9, worst = 0, lag = 0; bool before = true; unsigned r = 7; auto rnd = [&] { r = r * 1103515245u + 12345u; return ((r >> 16) % 2001) / 1000.0 - 1; };
+            for (int i = 0; i < 900; i++) { const double t = 10 + i * 0.0111; const float slow = (float)(0.3 * (t - 10)), v = slow + (float)(0.01 * rnd()); const Vec3 had = c.turn, o = AheadEven(c, {v, 0, 0}, t + 0.0111, false), w = AheadEven(c, {v, 0, 0}, t, true); if (i) before &= w.x == had.x;
+                raw[2] = raw[1], raw[1] = raw[0], raw[0] = {v, 0, 0}, out[2] = out[1], out[1] = out[0], out[0] = o; if (i > 50) shakeRaw += fabs(raw[0].x - 2 * raw[1].x + raw[2].x), shake += fabs(out[0].x - 2 * out[1].x + out[2].x), lag += (slow - o.x) / 0.3 / 849;
+                const double e = SeenEven(&off, 0.11 + 0.011 * (rnd() > 0.6 ? 1 : 0)); if (i > 50) worst = fmax(worst, fabs(e - 0.1122)); }
+            const double jumped = SeenEven(&off, 0.3); printf("  the turn ahead: uneven by %.1f mrad a step, %.1f evened out, %.0f ms behind; the moment it's from within %.1f ms\n", shakeRaw / 849 * 1000, shake / 849 * 1000, lag * 1000, worst * 1000);
+            Check(5429, before && shake < shakeRaw * 0.4 && lag < 0.035 && worst < 0.007 && jumped == 0.3, "your hand on their gun: what's added ahead no longer trembles along with it, and is hardly later (120, AHEADCALM_OFF)");
+        }
         Pose a = At(1, 2, 0.4f); const Vec3 q = HrAt(a, kFront), m = HrAt(a, kMain);
         Check(1893, Far(HeldAhead(a, q, q, kMain, 1), a) < 1e-6f && HrLen(HrTurn(a, HeldAhead(a, q, {m.x - 1, m.y, m.z}, kMain, 1))) <= kAheadMost + 1e-3f && Far(HeldAhead(a, q, m, kMain, 1), a) < 1e-6f, "...no move, a wild one and one right at the main grip: nothing wild");
     }
@@ -694,6 +707,29 @@ int main() {
         auto shoved = [&](float rate, float upTo, int* puts) { HeldBody b; Pose x = there; float away = 0; for (int i = 0; i < 90; i++) { HeldPull f = HeldForce(b, x, {0, 0, 0}, {0, 0, 0}, t, t, 1, st, kHeldMost, st, 1, on); if (f.put) x = f.at, ++*puts; else if (HrLen(HrTurn(there, x)) < upTo) HrTurnBy(x, {0, 0, rate * st}); away += HrLen(HrTurn(there, x)) > 1.2f ? st : 0; } return away; };
         int spun = 0, held = 0; const float away = shoved(20, 9, &spun); shoved(20, 0.9f, &held); printf("  (spun at 20 rad/s: put right %d times, %.2f s of 1 far round; pushed aside by 50 degrees: %d)\n", spun, away, held);
         Check(3170, spun > 0 && away < 0.7f && !held, "what the friend holds is turned round and round by something here: put right each time; only pushed aside: left to the pull");
+    }
+    {   // 3445-3447: theirs is stopped by a wall in their game, their hand 4 cm further in
+        const bool on = !getenv("HELDALONE_OFF"); const float st = 1 / 90.f; const Pose is = At(0, 0, 0), wants = At(0.04f, 0, 0.3f); const HeldAt t = {0, wants, is, {0, 0, 0}, false};
+        auto run = [&](float near) { HeldBody b; Pose x = is; int puts = 0; for (int i = 0; i < 180; i++) { const HeldAt a = on ? HeldTheirs(t, near) : t;
+            HeldPull f = HeldForce(b, x, {0, 0, 0}, {0, 0, 0}, a, a, 1, st, kHeldMost, st); if (f.put) { x = f.at, puts++; continue; }
+            x = HeldWant(x, f.v, f.w, {0, 0, 0}, st, 1); if (x.px > 0.002f) HrTurnBy(x, {0, x.px * 40, 0}), x.px = 0; } return puts; };
+        const int alone = run(0), near = run(1); printf("  (at a wall for 2 s: put right %d times with nothing of yours near, %d with)\n", alone, near);
+        Check(3445, alone == 0 && near > 0, "what a friend presses against a wall isn't flung round in your game while nothing of yours is near it");
+        float n = 1; for (int i = 0; i < 45; i++) n = HeldNear(n, false, st); const float far = n; for (int i = 0; i < 12; i++) n = HeldNear(n, true, st);
+        Check(3446, far == 0 && n == 1, "something of yours comes near: their hand's pull counts again within a tenth of a second or so");
+        HeldFling f; HeldFlung(f, 10); const double a = f.until; HeldFlung(f, 11.1); const double b = f.until; HeldFlung(f, 30); Check(3447, a == 11 && fabs(b - 13.1) < 1e-6 && f.until == 31, "flung round: it goes through everything for a second, longer if it happens again");
+    }
+    {   // 3710, 3711: the tremble of their hand and the corners between the places told (HELDSMOOTH_OFF)
+        const bool on = !getenv("HELDSMOOTH_OFF"); std::mt19937 r(7); std::uniform_real_distribution<float> u(-0.0004f, 0.0004f);
+        auto look = [&](const HeldTrack& k, double t) { return (on ? HeldEven(k, t) : HeldLook(k, t)).is; };
+        HeldTrack q; auto put = [&](HeldTrack& k, double t, float x, float y) { HeldAt a = {t, At(x, y), At(x, y), {0, 0, 0}, false}; HeldHear(k, &a, 1, -1); };
+        double sum = 0, raw = 0; int n = 0; Pose w[2], o[2]; for (int i = 0; i < 24; i++) put(q, i / 60.0, u(r), u(r));
+        for (double t = 0.03; t < 0.36; t += 1 / 90.0) { const Pose p = look(q, t), l = HeldLook(q, t).is; if (n >= 2) sum += hypot(p.px - 2 * w[0].px + w[1].px, p.py - 2 * w[0].py + w[1].py), raw += hypot(l.px - 2 * o[0].px + o[1].px, l.py - 2 * o[0].py + o[1].py); w[1] = w[0], w[0] = p, o[1] = o[0], o[0] = l, n++; }
+        HeldTrack s; auto way = [](double t) { return 0.3 * sin(t * 14); }; for (int i = 0; i < 24; i++) put(s, i / 60.0, (float)way(i / 60.0), 0); double late = 0, most = 0; int m = 0;
+        for (double t = 0.03; t < 0.36; t += 0.002, m++) { const double e = look(s, t).px - way(t), v = cos(t * 14); late += e * v, most = fmax(most, fabs(e)); }
+        printf("  (a hand that holds still: uneven %.2f mm a picture, %.2f without; one that swings: %.1f mm off at most, %.2f ahead or behind)\n", sum / (n - 2) * 1000, raw / (n - 2) * 1000, most * 1000, late / m * 1000);
+        Check(3710, sum < raw * 0.6, "a friend's gun held still trembles by less than their controller does"); Check(3711, most < 0.006 && fabs(late / m) < 0.0005, "...and one that swings is where they have it, not behind it");
+        double jump = 0; Pose was = look(q, 0.30); for (double t = 0.3005; t < 0.40; t += 0.0005) { const Pose p = look(q, t); jump = fmax(jump, fabs(p.px - was.px)), was = p; } Check(3712, jump < 0.0002, "...also where the newest word ends: no jump there");
     }
     LooseChecks();
     FallenChecks();

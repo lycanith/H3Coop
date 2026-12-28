@@ -12,6 +12,11 @@ static bool PushPalm(int hand, Vec3* wants, Vec3* is) {
     Il2CppObject *rb = NU.offHandBody ? RefAt(hc, NU.offHandBody) : nullptr, *tr = UAlive(rb) ? CallObj0(H.mCompTransform, rb) : nullptr;
     return UAlive(tr) ? *is = GetPos(tr), true : false;
 }
+// Nearly every push was over within 0.1 to 0.3 s: "it slipped past", "it slid off"
+static bool PushStill(const ShareOut& s, NetItem& n, Vec3 is) {
+    if (!PieceOn("PUSHLONG_OFF")) return s.in.raw <= kPalmDeep && s.in.side <= 0.12f;
+    return s.in.raw < 0.7f && s.in.side < 0.45f && Dist2(HrAt(HeldSeat(n), s.a), is) < 0.18f * 0.18f;
+}
 static void PushTake(int h, NetItem& n, Vec3 on, Vec3 is, Vec3 dir) {  // places and the way in the world
     const Pose t = HeldSeat(n);
     ShareOut& s = g_shareOut[h];
@@ -31,7 +36,7 @@ static void PushEnd(int h, const char* why) {
 }
 static bool PushBusy(int h) {
     Il2CppObject* ih = g_netPlayer ? HandOf(g_netPlayer, h) : nullptr;
-    return !UAlive(ih) || InHand(h) || PartnerHolding(h) || g_touch[h].on || g_workHand[h].id || (IT.offHoldInteractable && UAlive(RefAt(ih, IT.offHoldInteractable)));
+    return !UAlive(ih) || ClipPalmGun(h) || InHand(h) || PartnerHolding(h) || g_touch[h].on || g_workHand[h].id || (IT.offHoldInteractable && UAlive(RefAt(ih, IT.offHoldInteractable)));
 }
 static bool PushMeets(NetItem& n, Vec3 p, float reach, Vec3* on) {  // the nearest place on it
     Il2CppObject *group = CompoundOf(n.key), *go = KeyGo(group ? group : n.key);
@@ -41,10 +46,8 @@ static bool PushMeets(NetItem& n, Vec3 p, float reach, Vec3* on) {  // the neare
     for (uint32_t i = 0, c = arr ? il2cpp_array_length(arr) : 0; i < c && i < 60; i++) {
         Il2CppObject* s = (Il2CppObject*)ArrayAt(arr, i);
         if (!UAlive(s) || (MM.mTrigger && BoxedTrue(SafeInvoke(MM.mTrigger, s, nullptr, "looking at a collider")))) continue;
-        void* a[1] = {&p};
-        Il2CppObject* r = SafeInvoke(BL.mClosest, s, a, "where your hand meets it");
-        if (!r) continue;
-        const Vec3 at = *(Vec3*)((char*)r + 0x10);
+        Vec3 at;
+        if (!ShapeNear(s, p, &at, "where your hand meets it")) continue;
         if (const float d = Dist2(at, p); d < best) best = d, *on = at, any = true;
     }
     return any;
@@ -62,15 +65,14 @@ static void PalmPushFrame(double now) {
             NetItem* n = NetById(s.id);
             if (s.in.raw > 0) me.idle = 0;
             else if (me.idle <= 0) me.idle = now;
-            const char* why = !n || n->mine || !HeldIsFree(*n) ? "it left their hand" : !on || !there || busy ? "your hand has something else to do" : s.in.raw > kPalmDeep ? "it slipped past" :
-                              s.in.side > 0.12f ? "it slid off" : me.idle > 0 && now - me.idle > 0.08 ? "back out" : nullptr;
+            const char* why = !n || n->mine || !HeldIsFree(*n) ? "it left their hand" : !on || !there || busy ? "your hand has something else to do" : !PushStill(s, *n, is) ? s.in.raw > kPalmDeep ? "it slipped past" : "it slid off" : me.idle > 0 && now - me.idle > 0.08 ? "back out" : nullptr;
             if (why) PushEnd(h, why);
             continue;
         }
         me.look = now;
         const Vec3 way = VAdd(want, is, -1.f);
         const float deep = HrLen(way);
-        if (!there || busy || deep < 0.012f || deep > kPalmDeep) continue;  // nothing stops it, or it's caught somewhere
+        if (!there || busy || deep < 0.012f || deep > (PieceOn("PUSHLONG_OFF") ? 0.4f : kPalmDeep)) continue;  // nothing stops it, or it's caught somewhere
         for (auto& n : g_net) {
             if (n.mine || n.lookalike || n.id == g_handPass[h].id || !UAlive(n.key) || (n.kind != NK_LEFT && n.kind != NK_RIGHT) || !HeldIsFree(n)) continue;
             Vec3 at;

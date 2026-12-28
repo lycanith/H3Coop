@@ -54,7 +54,10 @@ static void HostSetStorage(bool on) {                        // the host, at any
     LOG("134: you chose: %s may use your resources", on ? "everyone" : "only the whitelist");
 }
 static void HostSetOne(double now);
+static void BeltFrame();  // belts.inc: may things be taken from each other's belts and vests?
+static void OnBeltMsg(const std::string& msg);
 static void HostSetFrame(double now) {
+    BeltFrame();
     if (HostSetOff()) return;
     if (g_cfg.mode != Config::HOST) {  // a choice is for one lobby
         g_hostSet.choice = -1;
@@ -91,6 +94,7 @@ static void HostSetOne(double now) {
     MsgSend(w.s);
 }
 static void OnHostSetMsg(const std::string& msg) {           // shareditems.inc: ReadMessage
+    if (msg.size() == 3 && msg[1] == 2) return OnBeltMsg(msg);
     if (msg.size() != 2 || (uint8_t)msg[1] > 1 || HostSetOff()) return;
     const bool on = msg[1] != 0;
     if (g_cfg.mode == Config::HOST) {

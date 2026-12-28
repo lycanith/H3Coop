@@ -4,7 +4,7 @@ static const int kWristPage = 40;  // the game's own are 0 to 3
 enum : uint8_t { WP_MAIN, WP_PLAYER, WP_SET, WP_BANNED, WP_WHITE, WP_LEAVE };
 enum : uint8_t { WK_TEXT, WK_ROW, WK_BUTTON, WK_GO, WK_RED };  // a row looks like a button without a frame, and can't be pressed
 enum { WB_NONE, WB_GO, WB_CODE, WB_SET, WB_LEAVE, WB_YES, WB_BACK, WB_NAMES, WB_ALERTS, WB_PVP, WB_PUBLIC, WB_STORE, WB_WHITE, WB_BANNED, WB_PWHITE, WB_KICK, WB_BAN,
-       WB_MORE, WB_LEVELS, WB_MOST, WB_MIC, WB_MUTE, WB_SEAT0 = 100, WB_ITEM0 = 200 };
+       WB_MORE, WB_LEVELS, WB_MOST, WB_MIC, WB_MUTE, WB_BELT, WB_VOICES, WB_SEAT0 = 100, WB_ITEM0 = 200 };
 struct WcLine {
     uint8_t kind = WK_TEXT;
     int id = WB_NONE;
@@ -12,7 +12,7 @@ struct WcLine {
     float x = 0, y = 0, w = 90, h = 9;
     bool operator==(const WcLine& o) const { return kind == o.kind && id == o.id && l == o.l && r == o.r && x == o.x && y == o.y && w == o.w && h == o.h; }
 };
-static const int kWcButtons = 10, kWcTexts = 5, kWcPerPage = 6;
+static const int kWcButtons = 11, kWcTexts = 5, kWcPerPage = 6;
 struct WcPiece {
     Pin go, left, right, press, frame, light, react;
     WcLine is;
@@ -333,8 +333,9 @@ static void WcPlayer(WcPage& p, double now) {
 }
 static void WcSettings(WcPage& p) {
     const bool host = WcHost();
-    if (!NameTagsOff()) p.line(WK_BUTTON, WB_NAMES, TX("Names Above Heads"), WcOn(NamesShown()));
-    p.line(WK_BUTTON, WB_ALERTS, TX("Alerts"), WcOn(NoticesShown()));
+    if (!NameTagsOff()) p.half(WB_NAMES, TX("Names Above Heads"), WcOn(NamesShown()), -1), p.half(WB_ALERTS, TX("Alerts"), WcOn(NoticesShown()), 1);
+    else p.line(WK_BUTTON, WB_ALERTS, TX("Alerts"), WcOn(NoticesShown()));
+    if (VoiceLoudThere()) p.line(WK_BUTTON, WB_VOICES, TX("Voices of Others"), VoiceLoudSays());
     if (PvpThere() && !M_.stopped) p.line(WK_BUTTON, WB_PVP, WcCut(PvpWords(PauseName(host ? std::max(1, PauseGuest()) : 0)), 88));
     if (host) {
         p.head(TX("Only the host sees these"));
@@ -345,6 +346,7 @@ static void WcSettings(WcPage& p) {
         if (HostSetThere()) {
             p.line(WK_BUTTON, WB_STORE, TX("Who Can Use My Resources"), HostEveryone() ? TX("Everyone") : TX("Whitelist"));
         }
+        if (BeltThere()) p.line(WK_BUTTON, WB_BELT, TX("Share Belts and Vests"), WcOn(BeltMay()));
         if (MoreThere()) p.line(WK_BUTTON, WB_LEVELS, TX("Enemies and Loot"), g_plainLevels ? TX("Default") : TX("More with more players"));
         if (HostSetThere()) {
             g_whitelist.load();
@@ -352,7 +354,7 @@ static void WcSettings(WcPage& p) {
             p.half(WB_BANNED, TX("Banned"), std::to_string(LobbyBanned().size()) + "  >", 1);
         } else p.line(WK_BUTTON, WB_BANNED, TX("Banned Players"), std::to_string(LobbyBanned().size()) + "  >");
         if (g_pp.tried && !CoopOpen()) p.small(CoopLobbyWhy(g_lobbySay));
-    } else if (M_.say == MS_CONNECTED) p.small(HostLetsStorage() ? TX("You can use the host's resources") : TX("The host isn't sharing resources"));
+    } else if (M_.say == MS_CONNECTED) p.small(HostLetsStorage() ? TX("You can use the host's resources") : TX("The host isn't sharing resources")), p.small(BeltMay() ? TX("You can take things from each other's belts and vests") : TX("Belts and vests are off limits to others"));
     p.foot(WK_BUTTON, WB_BACK, TX("Back"));
 }
 static void WcList(WcPage& p, bool banned) {
@@ -490,6 +492,7 @@ static void WcPressed(int id, double now) {
             break;
         case WB_MIC: VoiceMic(!VoiceMicOn()); break;
         case WB_MUTE: VoiceMute(g_wcp.seat, !VoiceMuted(g_wcp.seat)); break;
+        case WB_VOICES: VoiceLoudNext(); break;
         case WB_CODE: g_codeShow = !CodeShown(); break;
         case WB_SET: WcTo(WP_SET, now); break;
         case WB_LEAVE: WcTo(WP_LEAVE, now); break;
@@ -505,6 +508,7 @@ static void WcPressed(int id, double now) {
         case WB_PVP: PvpSet(!PV.mine); break;
         case WB_PUBLIC: PausePublic(!CoopOpen()); break;
         case WB_STORE: HostSetStorage(!HostEveryone()); break;
+        case WB_BELT: BeltSet(!BeltMay()); break;
         case WB_WHITE: WcTo(WP_WHITE, now); break;
         case WB_LEVELS: MoreShow(g_plainLevels); break;
         case WB_MOST: MostNext(); break;

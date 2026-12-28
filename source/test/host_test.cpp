@@ -95,7 +95,12 @@ int main(int argc, char** argv) {
         if (host && t > 3.5 && !dropped) {  // the friend is silent for a long time, then comes back
             dropped = true; before = g_mySession;
             check(g_haveRemote && E.peerSession && PeerLive(), "connected before the friend is lost");
-            g_lastRecv -= 100; DropLostFriend();
+            auto roleWas = M_.role; M_.role = MEET_HOST; const double recvWas = g_lastRecv;
+            g_lastRecv = NowSec() - 60; DropLostFriend(); const bool loads = E.peerSession != 0;  // a long level load: the way still answers
+            M_.wayGone[g_who] = true; g_lastRecv = NowSec() - 5; DropLostFriend(); const bool early = E.peerSession != 0;
+            check(loads && early, "4816: silent for 60 s while the way still answers, or for 5 s: not gone yet (143)");
+            g_lastRecv = NowSec() - 11; DropLostFriend(); check(!E.peerSession && !g_haveRemote, "4817: silent, and the way is dead: gone, without waiting for 90 s (143)");
+            M_.wayGone[g_who] = false; M_.role = roleWas; (void)recvWas;
             check(!g_havePeer && !E.peerSession && g_mySession && g_mySession != before && E.outbox.empty(), "lost friend: forgotten, new session");
         }
         static bool scenes = false;

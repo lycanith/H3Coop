@@ -186,6 +186,8 @@ static bool AttachOnDo(NetItem& gun, Rd& in, int, Wr& out, uint8_t& why) {
     why = 19;
     if (AttachedAt(a) != mount) return false;  // it's yours now and falls
     if (AA.mClick) SafeInvoke(AA.mClick, a, nullptr, "the click of an attachment");
+    // 0.65 It's part of the gun for the one who put it on only when the new gun has come from here
+    if (n && PieceOn("ATTACHNOW_OFF")) n->joinedAt = NowSec() - kSettle;
     if (n && g) out.pose(PoseRel(GoPose(KeyGo(g->key)), GoPose(KeyGo(n->key))));
     return true;
 }

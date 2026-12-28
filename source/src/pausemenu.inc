@@ -231,7 +231,7 @@ static void PauseLeave(double now) {
         g_pp.stuck = !R.startOk || g_here.loading || !LoadScene(kTitleScene, 0, false);
     }
     MeetGoodbye();
-    MeetClear();                    // tells the meeting point too: the seat, or the room, is free
+    MeetClear(true);                // tells the meeting point too: the seat, or the room, is free
     if (host) MeetForgetRoom();     // a joiner may come back: "Back to last lobby"
     g_iLeave = !host;
     EachFriend([] { ForgetFriend(); });
@@ -258,7 +258,7 @@ static void TitleLeave(bool menu, double now) {
     const bool host = M_.role == MEET_HOST;
     MeetGoodbye();
     if (host && !M_.stopped && !M_.token.empty()) MeetRemember(now);
-    MeetClear();
+    MeetClear(true);
     if (host) g_meetLeaveCode.clear(), g_meetLeaveToken.clear();  // the room stays, for "Back to last lobby"; a new Host closes it
     CoopRole(Config::OFF);
     LOG("co-op: you quit to the title, so you're disconnected%s", MeetCanReturn() != MEET_NOBODY ? "; \"Back to last lobby\" is there" : "");
@@ -304,7 +304,44 @@ static void PauseChanged(double now) {
     if (!CoopOpen()) g_pp.showCode = false;
 }
 
+static void OutNote(bool banned) {  // before the names are forgotten
+    if (!PieceOn("THROWNOUT_OFF") || g_out.why) return;
+    const std::string who = g_names.theirs[0].empty() ? "" : PlayerName(0);
+    g_out = {}, g_out.why = banned ? OUT_BANNED : OUT_KICKED, g_out.who = who;
+}
+// The host kicked or banned you: out of their level at once, and in the main menu nothing of co-op is left but the words
+static void NoticeSay(const std::string& text, double seconds, bool always);  // notice.inc
+// 0.65 The host's game is gone for a minute (crashed, no internet) while you're in a level
+static bool OutLost() {
+    if (!PieceOn("HOSTLOST_OFF") || g_atTitle || !R.startOk || M_.role != MEET_JOIN) return false;
+    if (g_out.why) return true;
+    const std::string who = g_names.theirs[0].empty() ? "" : PlayerName(0);
+    g_out = {}, g_out.why = OUT_LOST, g_out.who = who;
+    LOG("co-op: nothing from the host for a minute: back to the main menu, with your own save");
+    return true;
+}
+static void OutFrame(bool menu, double now) {
+    if (!g_out.why) return;
+    if (!menu) {
+        if (M_.role == MEET_NOBODY) return void(g_out = {});  // it's over already, and this is a game of your own, whether you pressed OK or not
+        if (!g_out.said) g_out.said = true, NoticeSay(CoopWordsNow().say, 8, true);
+        EC.wantHub = false;
+        if (!R.startOk || g_here.loading || now < g_out.next) return;
+        g_out.next = now + 4;  // asked again until the menu is there
+        const bool goes = LoadScene(kTitleScene, 0, false);
+        static int logs = 0;
+        if (LogMore(logs, 20)) LOG("co-op: the host has %s you: on to the main menu%s", g_out.why == OUT_BANNED ? "banned" : g_out.why == OUT_LOST ? "lost" : "kicked", goes ? "" : " (it couldn't be loaded yet)");
+        return;
+    }
+    const bool lost = g_out.why == OUT_LOST;
+    if (M_.role != MEET_JOIN || (!M_.stopped && !lost)) return;
+    if (lost) MeetGoodbye();
+    MeetClear(lost);
+    CoopRole(Config::OFF);
+    LOG("co-op: %s, so it's over: your own save is back", lost ? "the host is gone" : "you were sent away");
+}
 static void PauseMenuFrame(Il2CppObject* player, bool menu, double now) {
+    OutFrame(menu, now);
     TitleLeave(menu, now);
     if (menu) {
         if (g_pp.menu) PauseGone();

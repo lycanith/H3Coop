@@ -36,7 +36,7 @@ static bool g_settingsLocked = false;  // the tests switch it
 #define TEST_SWITCH(name) (getenv(name) != nullptr)
 #define H3COOP_KIND "testing version: h3coop.cfg counts"
 #endif
-#define H3COOP_VERSION "0.58.2"
+#define H3COOP_VERSION "0.66.0"
 #define TAG "H3Coop"
 
 // ==== logging ====
@@ -665,7 +665,15 @@ static const MethodInfo* RightKind(const MethodInfo* m, Il2CppObject* self) {
     if (LogMore(logs, 20)) LOG("wrong kind of thing asked for its place: %s%s", il2cpp_class_get_name ? il2cpp_class_get_name(k) : "?", off ? "" : ", asked the right way");
     return off ? m : m == U.mGoGetTransform ? g_mCompTr : m == g_mCompTr ? U.mGoGetTransform : nullptr;
 }
+// A plain object of the game's asked for its place or its GameObject
+static bool PlainAsked(const MethodInfo* m, Il2CppObject* self) {
+    if (!self || !U.Object || !m || (m != g_mCompGo && m != g_mCompTr && m != U.mGoGetTransform) || IsUnityClass(*(Il2CppClass**)self)) return false;
+    static int logs = 0;
+    if (LogMore(logs, 20)) LOG("wrong kind of thing asked for its place: %s is no part of the scene, not asked", il2cpp_class_get_name ? il2cpp_class_get_name(*(Il2CppClass**)self) : "?");
+    return true;
+}
 static Il2CppObject* CallObj0(const MethodInfo* m, Il2CppObject* self) {
+    if (PlainAsked(m, self)) return nullptr;
     if (!(m = RightKind(m, self))) return self;  // a GameObject's GameObject
     return ((Il2CppObject * (*)(Il2CppObject*, const MethodInfo*)) MethodPtr(m))(self, m);
 }
@@ -1750,6 +1758,18 @@ static Pose Lerp(const Pose& a, const Pose& b, float t);
 #include "ghosttrack.inc"
 #include "ghostbody.inc"
 
+//  headgive.inc
+static PerFriend<HeadGive> g_headGive;
+static void HeadGiven(Vec3& headPt, Quat& rot) {
+    const HeadGive& g = g_headGive[g_who];
+    if (VDot(g.off, g.off) < 1e-10f) return;
+    headPt = VAdd(headPt, g.off);
+    rot = QMul(HeadGiveTurn(g), rot);
+}
+static void HeadKick(Vec3 way, float speed) {  // their drawn head, in your game: they themselves notice nothing of it
+    static const bool off = TEST_SWITCH("HEADGIVE_OFF");
+    if (!off) HeadGiveKick(g_headGive[g_who], way, speed);
+}
 // Where the ghost's head bone belongs for a head of the friend's, and which way it faces
 static void DogHead(const Pose& h, Vec3& headPt, Vec3& fwd, Quat& rootRot, Quat& headBoneRot) {
     Quat headRot = {h.qx, h.qy, h.qz, h.qw};
@@ -1778,6 +1798,7 @@ static void DogHead(const Pose& h, Vec3& headPt, Vec3& fwd, Quat& rootRot, Quat&
         if (ml > 1e-4f) tilted = {m.x / ml, m.y / ml, m.z / ml, m.w / ml};
     }
     headBoneRot = QMul(tilted, g_dog.headCorr);
+    HeadGiven(headPt, headBoneRot);
 }
 
 // Physics: the head bone goes there in the next step, the rest hangs from it
@@ -1976,7 +1997,7 @@ struct StatePacket {
     uint32_t at;         // when this was so, by the sender's clock (0.1 ms; 0: not said)
 };
 #pragma pack(pop)
-static const uint8_t kProtocol = 68;  // StatePacket.version: both sides need the same
+static const uint8_t kProtocol = 77;  // StatePacket.version: both sides need the same
 // The most one packet may carry: 1200 bytes on the wire, less the encryption's 32 (net.inc)
 static const size_t kNetMaxPlain = 1168;
 static_assert(sizeof(StatePacket) <= kNetMaxPlain, "too big to send");
@@ -2606,10 +2627,50 @@ static PerFriend<double> g_pressForOf(0.8);
 #define g_pressFor g_pressForOf[g_who]  // since when, and how long it takes (the dispenser's own playerExtrudeDuration)
 static PerFriend<Vec3> g_pressMouthOf;
 #define g_pressMouth g_pressMouthOf[g_who]
-static bool Pressing(double now) { return g_pressAt > 0 && now >= g_pressAt && now - g_pressAt < g_pressFor && !(g_pressLeft > g_pressAt && now - g_pressLeft >= 0.4); }
+// 0.65 What isn't out yet waited just BELOW the opening, all four parts on one spot, half out of the ring
+static bool PressLinks() {
+    static int off = -1;
+    if (off < 0 || TEST_SWITCH("GHOST54_TEST")) off = TEST_SWITCH("EXTRUDELINK_OFF");
+    return !off;
+}
+static const float kPressFrom[5] = {0, 1 / 3.f, 5 / 9.f, 7 / 9.f, 1};
+static const double kPressOver = 0.3;  // then it goes over to where they really are
+static float PressLinkY(int link, float k, float gap) {  // over the opening; link: 0 the feet, 3 the head
+    float y = 0;
+    for (int i = 3; i >= link; i--) {
+        float t = (k - kPressFrom[i]) / (kPressFrom[i + 1] - kPressFrom[i]);
+        t = t < 0 ? 0 : t > 1 ? 1.f : t;
+        const float own = 0.3f - 0.6f * t;
+        y = i < 3 && t >= 1 ? fminf(own, y - gap) : own;
+    }
+    return y;
+}
+static bool Pressing(double now) { return g_pressAt > 0 && now >= g_pressAt && now - g_pressAt < g_pressFor + (PressLinks() ? kPressOver : 0) && !(g_pressLeft > g_pressAt && now - g_pressLeft >= 0.4); }
 static float PressInside(float y) { return y < g_pressMouth.y - 0.04f ? y : g_pressMouth.y - 0.04f; }
+static float PressGoes(double now, float* k) {  // k: how far it is; returns how far it has gone over to where they are
+    *k = fminf(1.f, (float)((now - g_pressAt) / g_pressFor));
+    float go = (float)((now - g_pressAt - g_pressFor) / kPressOver);
+    if (g_pressLeft > g_pressAt) go = fmaxf(go, (float)((now - g_pressLeft) / 0.4));
+    return go < 0 ? 0 : go > 1 ? 1.f : go;
+}
+static bool PressHidesName(double now) { float k; return Pressing(now) && PressLinks() && PressGoes(now, &k) <= 0; }  // their head is still inside, or just out
 static bool PressOut(Pose p[3], double now) {  // p: where they are; becomes what's shown
     if (!Pressing(now)) return false;
+    if (PressLinks()) {
+        const float dx = p[0].px - g_pressMouth.x, dz = p[0].pz - g_pressMouth.z;
+        if (g_pressLeft <= g_pressAt && now - g_pressAt > 0.8 && dx * dx + dz * dz > 0.7f * 0.7f) g_pressLeft = now;
+        float k;
+        const float go = PressGoes(now, &k), head = PressLinkY(3, k, 0);
+        float h = (k - kPressFrom[3]) / (1 - kPressFrom[3]);  // the hands wait inside too, and come out by the chest
+        h = h < 0 ? 0 : h * h * (3 - 2 * h);
+        const Quat yaw = YawQuat(QYaw({p[0].qx, p[0].qy, p[0].qz, p[0].qw}));
+        for (int i = 0; i < 3; i++) {
+            const Vec3 o = i ? QRot(yaw, {(i == 1 ? -0.24f : 0.24f) * h * h, 0, 0.05f * h * h}) : Vec3{0, 0, 0};
+            const Pose s = {g_pressMouth.x + o.x, g_pressMouth.y + (i ? 0.3f + (head - 0.75f - 0.3f) * h : head), g_pressMouth.z + o.z, yaw.x, yaw.y, yaw.z, yaw.w};
+            p[i] = go > 0 ? Lerp(s, p[i], go) : s;
+        }
+        return true;
+    }
     float k = (float)((now - g_pressAt) / g_pressFor), go = k < 0.8f ? 0 : (k - 0.8f) / 0.2f, out = k < 0.8f ? k / 0.8f : 1.f;
     const float ax = p[0].px - g_pressMouth.x, az = p[0].pz - g_pressMouth.z;
     if (g_pressLeft <= g_pressAt && now - g_pressAt > 0.8 && ax * ax + az * az > 0.7f * 0.7f) g_pressLeft = now;
@@ -2698,7 +2759,7 @@ static void PrebuildHotdog(uint32_t myScene, double now) {
 // Where the friend is drawn: their last word, followed smoothly
 static void FollowFriend(const Pose* const target[3], float dt) {
     if (TrackOn() && TrackPlay(g_track, g_time.frames)) {  // 54: shown in between their packets, at an even pace
-        TrackLook(g_track, g_track.play, g_smooth);
+        TrackEven(g_track, g_track.play, g_smooth);
         g_smoothInit = true;
         return;
     }
@@ -2725,6 +2786,17 @@ static void PressBones(double now) {
     Quat rot[4];
     Vec3 at[4];
     for (int i = 0; i < 4; i++) if (Alive(t[i])) at[i] = GetPos(t[i]), rot[i] = GetRot(t[i]);
+    if (PressLinks()) {
+        float k;
+        const float go = PressGoes(now, &k), hu = g_dog.halfUp * g_dog.scale, gap = hu > 0.1f && hu < 0.4f ? 2 * hu : 0.4f;
+        for (int i = 0; i < 4; i++) {
+            if (!Alive(t[i])) continue;
+            const float y = PressLinkY(i, k, gap), low = y < -0.3f ? fminf(1.f, -0.3f - y) : 0;  // what hangs sways a little
+            const Vec3 s = {g_pressMouth.x + 0.02f * low * sinf((float)now * 5), g_pressMouth.y + y, g_pressMouth.z + 0.02f * low * sinf((float)now * 3.7f)};
+            SetPosRot(t[i], {s.x + (at[i].x - s.x) * go, s.y + (at[i].y - s.y) * go, s.z + (at[i].z - s.z) * go}, rot[i]);
+        }
+        return;
+    }
     for (int i = 0; i < 4; i++) if (Alive(t[i])) SetPosRot(t[i], {at[i].x, PressInside(at[i].y), at[i].z}, rot[i]);
 }
 
@@ -2767,7 +2839,7 @@ static void BodyStep(double at, float step) {
     float scale = g_time.mScale && MethodPtr(g_time.mScale) ? CallF(g_time.mScale) : 1.f;
     if (TrackOn() && g_track.pace >= 0 && scale > 0.01f) {
         double ahead = (at - g_time.frameAt) / scale;
-        TrackLook(g_track, g_track.play + (ahead < -0.05 ? -0.05 : ahead > 0.1 ? 0.1 : ahead), p);
+        TrackEven(g_track, g_track.play + (ahead < -0.05 ? -0.05 : ahead > 0.1 ? 0.1 : ahead), p);
     }
     p[0].py += GhostLift();
     Vec3 headPt, fwd;
@@ -2977,6 +3049,7 @@ static bool SlotHere(int slot) {
 #include "loadhand.inc"  // 120: your hand goes along with your last round into their gun
 #include "partturn.inc"  // 120: a suppressor on the friend's gun, turned by your hand
 #include "partmore.inc"  // 120: the cylinder of the friend's revolver
+#include "speedload.inc"  // 120: a speedloader into the friend's revolver
 #include "shareforce.inc"  // 120: both players' hands pull at one thing
 #include "partgrip.inc"  // 120: your hand on a grip of the friend's gun
 #include "puppet.inc"  // 120: the friend's hand on your gun as a real hand of the game
@@ -3011,6 +3084,7 @@ static bool SlotHere(int slot) {
 #include "lobby.inc"  // 129, 128: public lobbies, who's who
 #include "guests.inc"  // who comes in: a lasting id, the banned ones, the whitelist
 #include "hostset.inc"  // 134: what the host lets others do
+#include "belts.inc"  // 134: taking things from each other's belts and vests
 #include "names.inc"  // 128: names above heads
 #include "voice.inc"  // 157: voice chat, and the radio
 #include "playerwounds.inc"  // what hurts a player is seen on their body
@@ -3022,9 +3096,11 @@ static bool SlotHere(int slot) {
 #include "pvp.inc"  // 17: players can hurt each other, if both want it
 #include "touch.inc"  // your hands on your friend: they stop at them, and hold on
 #include "palmpush.inc"  // 133: your open hand presses on what your friend holds
+#include "headgive.inc"  // 133: a friend's head gives a little
 #include "pausemenu.inc"  // 130: Co-op in the pause menu, where the wrist menu has none
 #include "notice.inc"  // short lines of text in view: who came, left, went elsewhere
 #include "wristcoop.inc"  // 141: Co-op on the wrist menu
+#include "headradio.inc"  // 157: the radio at the right side of your head, by the trigger
 #include "voicewrist.inc"  // 157: the microphone and the radio on the wrist menu, the sign above names
 #include "hooks.inc"
 
@@ -3073,15 +3149,19 @@ static uint32_t NewSession() {
 }
 
 static void ForgetFriend();
+static bool MeetWayGone(int seat);  // meet.inc
 // Nothing from the friend for a long time: forget them, so nothing piles up
 static void DropLostFriend() {
     // Their first event can be here before their first position
     PER_FRIEND(double, alone, NowSec());
     double now = NowSec();
     if (!g_haveRemote && !E.peerSession) alone = now;
-    if (now - (g_haveRemote ? g_lastRecv : alone) < 90.0) return;
+    const double silent = now - (g_haveRemote ? g_lastRecv : alone);
+    const bool wayGone = silent >= 10.0 && IsHost() && MeetWayGone(g_who) && !TEST_SWITCH("WAYGONE_OFF");
+    if (silent < 90.0 && !wayGone) return;
     alone = now;
-    LOG("your friend has been gone for a while; waiting for them to come back");
+    if (wayGone) LOG("player %d's game doesn't answer any more, %.0f s after their last word: they're gone (143)", TheirNumber() + 1, silent);
+    else LOG("your friend has been gone for a while; waiting for them to come back");
     ForgetFriend();
 }
 static void ForgetFriend() {  // the one of g_who
@@ -3332,6 +3412,9 @@ static void LoadSettingsFile(const char* path) {
     else LOG("wrote a settings file you can edit: %s", path);
 }
 
+static void SeedNetIds() {
+    if (!TEST_SWITCH("IDSEED_OFF")) g_netNextId = (NewSession() & 0x0fffffff) | 1;
+}
 static void StartSession() {
     // Log file + optional config override in the game's persistent data folder
     if (U.mPersistentDataPath) {
@@ -3368,6 +3451,8 @@ static void StartSession() {
         LOG("%s", H3COOP_KIND);
         LoadSettingsFile(path);
     }
+    // another start of the game must not hand out the numbers of things still in use from the last one
+    SeedNetIds();
     if (g_cfg.mode == Config::OFF) {
         LOG("co-op: off until you choose Host or Join in the main menu, under Co-op");
         return;
@@ -3539,6 +3624,7 @@ static void OnFrame(Il2CppObject* player) {
     HostSetFrame(now);
     MoreFrame();
     RefillFrame(now);
+    HeadRadioFrame(player, now);
     VoiceFrame(now);
     EachFriend([&] { NamesFrame(now); });
     PlayerWoundFrame(now);

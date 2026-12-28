@@ -31,6 +31,7 @@ static struct {
     size_t offHealth = 0, offMax = 0, offEntity = 0, offMelee = 0, offBlades = 0;  // Player, Sosig, SosigHoldable, MeleeWeapon
     size_t offMap = 0, offOn = 0, offExtra = 0;                                    // SosigDamageRenderer
     size_t amount = 0, source = 0, collider = 0, position = 0, normal = 0, direction = 0;  // in a DamageSummary
+    const MethodInfo *mMat = nullptr, *mKey = nullptr, *mIsKey = nullptr, *mNum = nullptr;  // Renderer.material, Material.EnableKeyword, .IsKeywordEnabled, .SetFloat (string)
     const MethodInfo *mInit = nullptr, *mReset = nullptr, *mHeal = nullptr, *mHealNow = nullptr, *mExtra = nullptr;
     // the hurt player's side
     void* player = nullptr;  // only compared
@@ -52,6 +53,8 @@ struct PwFriend {  // a friend's, on their ghost
     double cutMeant = -1e9;
     PwSkinnedBody skin;
     GcHandle dog = 0;
+    double clothAt = 0;  // when to look at the clothes once more
+    int clothLooks = 0;
     uint32_t peer = 0, worn = 0, told = 0;  // told: their game that knows yours
     double lookAt = 0, splashAt = 0;
 };
@@ -71,6 +74,10 @@ static void ResolvePlayerWounds() {
         PW.offMap = FieldOff(R, "damageMap"), PW.offOn = FieldOff(R, "damageEnabledInSettings"), PW.offExtra = FieldOff(R, "extraDamageRenderers");
         PW.mInit = FindMethod(R, "InitSkin", 0), PW.mReset = FindMethod(R, "ResetDamage", 0);
         PW.mHeal = FindMethod(R, "HealDamage", 3), PW.mHealNow = FindMethod(R, "HealDamageImmediate", 3), PW.mExtra = FindMethod(R, "UpdateExtraRenderers", 0);
+    }
+    if (Il2CppClass* Mt = FindClass("UnityEngine", "Material")) {
+        PW.mMat = FindMethod(FindClass("UnityEngine", "Renderer"), "get_material", 0), PW.mKey = FindMethod(Mt, "EnableKeyword", 1, "System.String");
+        PW.mIsKey = FindMethod(Mt, "IsKeywordEnabled", 1, "System.String"), PW.mNum = FindMethod(Mt, "SetFloat", 2, "System.String");
     }
     if (D) {  // a struct: its fields' numbers count a header it doesn't have here
         auto at = [&](const char* f) { const size_t o = FieldOff(D, f); return o >= 0x10 ? o - 0x10 : SIZE_MAX; };
@@ -194,6 +201,7 @@ static void PwGained(float was, float is, float max) {  // health came back
     }
 }
 
+static bool PvpStopped();  // pvparmor.inc
 static bool PvpTaking();  // pvp.inc: the friend hurts you just now...
 static bool PvpBlade();   // ...with an edge
 static bool PwBlade(const char* sum, Vec3 at) {  // what hit you: has it an edge?
@@ -258,6 +266,9 @@ static void PwHit(Il2CppObject* player, const char* sum, float lost, bool sound,
             }
         }
     }
+    // What's above is the mirror's rule for you: up to 40 cm by the health you lost
+    if (PieceOn("WOUNDSIZE_OFF") && (w.kind == PWK_SHOT || w.kind == PWK_BLAST)) w.r = fminf(w.r, w.kind == PWK_SHOT ? 0.07f : 0.09f);
+    if (PvpStopped() && w.kind == PWK_SHOT) w.kind = PWK_CLUB, w.dmg = PieceOn("CLOTHAGAIN_OFF") ? 0.2f : 0, w.r = 0.08f, w.deform = fmaxf(0.1f, fminf(0.5f, lost / 30.f));  // your armour stopped it: a dent
     w.part = PwPlace(head, rot, feet, at, &w.a);
     if (!w.line) w.partB = w.part, w.b = w.a;
     // PVPHOLE_OFF: the game's mark
@@ -344,7 +355,10 @@ static void PwTell() {
     PW.news.clear();
     PW.heal[0] = PW.heal[1] = 0, PW.gone = PW.goneSlow = false;
 }
+static bool GoreOn();
+static void GoreSounds(double now);
 static void PwMine(double now, float dt) {
+    if (GoreOn()) GoreSounds(now);  // looks once every 10 s until it has them
     for (size_t i = PW.mirrors.size(); i-- > 0;) {
         if (UAlive(il2cpp_gchandle_get_target(PW.mirrors[i].rend))) {
             PwPlay(PW.mirrors[i], now, dt);
@@ -454,29 +468,52 @@ static void PwSplash(Il2CppObject* bone, Vec3 at, const PlayerWound& w, double n
         return;
     }
 }
+// 0.59, "still no clothing destruction on pvp". in the game's files
+static bool PwClothTears(Il2CppObject* r, bool* later) {
+    if (!PieceOn("CLOTHHOLES_OFF") || !PW.mMat || !PW.mKey || !PW.mIsKey) return false;
+    Il2CppObject* m = SafeInvoke(PW.mMat, r, nullptr, "a friend's clothes");
+    void* skin[1] = {il2cpp_string_new("_ENABLESKINNING")};
+    void* dmg[1] = {il2cpp_string_new("_ENABLE_DAMAGE")};
+    if (UAlive(m) && !BoxedTrue(SafeInvoke(PW.mIsKey, m, skin, "a friend's clothes"))) *later = true;
+    if (!UAlive(m) || !BoxedTrue(SafeInvoke(PW.mIsKey, m, skin, "a friend's clothes")) || BoxedTrue(SafeInvoke(PW.mIsKey, m, dmg, "a friend's clothes"))) return false;
+    SafeInvoke(PW.mKey, m, dmg, "a friend's clothes tear");
+    float one = 1;
+    void* num[2] = {dmg[0], &one};
+    if (PW.mNum) SafeInvoke(PW.mNum, m, num, "a friend's clothes tear");
+    return true;
+}
 // Their clothes show the marks too: the game links every skinned piece the same way (WearableRenderer.LinkDamageRenderer)
 static void PwClothes(Il2CppObject* rend) {
     static const bool off = TEST_SWITCH("PLAYERWOUNDCLOTH_OFF");
     uint32_t sig = 1;
-    for (auto& w : g_worn) sig = sig * 31 + w.hash + (uint32_t)w.parts.size();
-    if (off || sig == PG.worn || !PW.offExtra || !PW.mExtra || g_wornOn != g_dog.go) return;
-    PG.worn = sig;
+    const bool again = PieceOn("CLOTHAGAIN_OFF");
+    for (auto& w : g_worn) {
+        sig = sig * 31 + w.hash + (uint32_t)w.parts.size();
+        if (again) for (GcHandle h : w.parts) sig = sig * 31 + (uint32_t)((uintptr_t)il2cpp_gchandle_get_target(h) >> 4);
+    }
+    const bool look = again && sig == PG.worn && PG.clothLooks > 0 && PW.now >= PG.clothAt;
+    if (off || (sig == PG.worn && !look) || !PW.offExtra || !PW.mExtra || g_wornOn != g_dog.go) return;
+    if (!look) PG.clothLooks = 20;
+    PG.worn = sig, PG.clothLooks--, PG.clothAt = PW.now + 0.5;
     Il2CppObject* list = RefAt(rend, PW.offExtra);
     if (!list) return;
     const MethodInfo *clear = FindMethod(il2cpp_object_get_class(list), "Clear", 0), *add = FindMethod(il2cpp_object_get_class(list), "Add", 1);
     if (!clear || !add) return;
     SafeInvoke(clear, list, nullptr, "wounds on clothes");
-    int n = 0;
+    int n = 0, tears = 0, wait = 0;
     for (auto& w : g_worn)
         for (GcHandle h : w.parts) {
             Il2CppObject* go = il2cpp_gchandle_get_target(h);
             Il2CppObject* r = UAlive(go) && UAlive(GetComponent(go, AV.skinnerType)) ? GetComponent(go, U.rendererType) : nullptr;
             void* a[1] = {r};
             if (UAlive(r)) SafeInvoke(add, list, a, "wounds on clothes"), n++;
+            bool later = false;
+            if (UAlive(r)) tears += PwClothTears(r, &later), wait += later;
         }
+    if (!wait) PG.clothLooks = 0;
     SafeInvoke(PW.mExtra, rend, nullptr, "wounds on clothes");
     static int logs = 0;
-    if (LogMore(logs, 5)) LOG("your friend's clothes show their wounds too (%d pieces)", n);
+    if ((!look || tears) && LogMore(logs, 20)) LOG("your friend's clothes show their wounds too (%d pieces, %d of them made to tear%s)", n, tears, wait ? "; not all are on yet, once more in a moment" : "");
 }
 static void PwDrawOn(Il2CppObject* rend, const PlayerWound& w) {
     Il2CppObject *a = g_dog.skelBones[w.part], *b = g_dog.skelBones[w.partB];

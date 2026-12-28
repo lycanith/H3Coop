@@ -76,7 +76,8 @@ static_assert(sizeof(HeldPacket) <= 512, "it goes 30 times a second");
 static const char kHeldMagic[4] = {'H', '3', 'T', '1'};
 
 // ==== two players on one thing (shareforce.inc) ====
-static Pose ShareTheirs(uint32_t id, Pose t, Vec3 m, float aim, uint8_t steers, double seen, bool from = false);
+static Pose ShareTheirs(uint32_t id, Pose t, Vec3 m, float aim, uint8_t steers, double seen, bool from = false, bool before = false);
+static bool AheadCalmOn() { static const bool off = TEST_SWITCH("AHEADCALM_OFF"); return !off; }
 static float ShareQuiet(uint32_t id, double at);
 static void ShareMine(uint32_t id, const Pose& t, const Pose& rel, Vec3 m, bool both, float resp, Il2CppObject* rb, double at, float step);
 static void ShareOutStep(double at, float step);
@@ -267,6 +268,7 @@ struct HeldIn {
     uint8_t hands = 0, lead = 0;   // lead: the hand that carries it
     uint8_t steers = 0;            // your hands that are real ones there and steer it (bit 0 left, 1 right; 2, 3: led by the main hand)...
     bool from = false;             // ...told from the main grip
+    double seenOff = -1e9;
     double seen = 0, seenOf = 0;   // ...where they were at `seen` (your clock) made what's wanted at `seenOf` (theirs)
     Pose hand[2] = {};
     HandRing ring[2];              // the same, the last few
@@ -293,11 +295,15 @@ struct HeldIn {
     Pose now = {}, drawn = {};     // the thing in this frame; as the last picture showed it (DrawnThen)
     uint32_t seenFrame = 0, drawnFrame = 0;
     int puts = 0;
+    float near = 1;                // is something of yours near it (HeldTheirs)
+    HeldFling fling;
 };
 static PerFriend<HeldIn[4]> g_heldInOf;
 #define g_heldIn g_heldInOf[g_who]  // two hands, and what comes next
 static void KickWeigh(HeldIn& k, Il2CppObject* rb);  // rackkick.inc
 static void KickHeld(HeldIn& k, HeldAt& want, HeldAt& then, double at, float step);
+static bool HeldAloneOn() { static const bool off = TEST_SWITCH("HELDALONE_OFF"); return !off; }
+static bool HeldFlungNow(const NetItem& n);
 static HeldIn* HeldOf(uint32_t id) {  // whoever has it
     for (int s = 0; id && s < kMaxPlayers; s++) for (auto& k : g_heldInOf[s]) if (k.id == id) return &k;
     return nullptr;
@@ -367,6 +373,7 @@ static void OnHeldPacket(const char* buf, size_t n) {
     for (int h = 0; h < 2; h++) if (!(k->hands >> h & 1)) k->ring[h].n = 0;  // a hand that's new on it
     k->epoch = p.epoch, k->heard = NowSec(), k->hands = p.hands & 3, k->steers = p.hands >> 2 & 15, k->from = p.hands >> 6 & 1, k->stock = p.hands >> 7, k->resp = p.resp, k->step = p.step, k->mass = p.mass, k->grip = {p.grip[0], p.grip[1], p.grip[2]};
     k->seen = g_time.frames + (int32_t)(p.seen - (uint32_t)(int64_t)(g_time.frames * 1e4)) * 1e-4, k->seenOf = a[p.count - 1].t;
+    if (AheadCalmOn()) k->seen = k->seenOf + SeenEven(&k->seenOff, k->seen - k->seenOf);
     for (int h = 0; h < 2; h++) {
         k->hand[h] = {p.hand[h][0], p.hand[h][1], p.hand[h][2], FromQ16(p.handTurn[h][0]), FromQ16(p.handTurn[h][1]), FromQ16(p.handTurn[h][2]), FromQ16(p.handTurn[h][3])};
         if (!SanePose(&k->hand[h]) || !(HrLen({p.hand[h][0], p.hand[h][1], p.hand[h][2]}) < 2.f)) k->hands &= ~(1 << h);
@@ -453,7 +460,7 @@ static void HeldBegin(NetItem& n, HeldIn& k, double now) {
     k.v = again ? k.goneV : Vec3{0, 0, 0}, k.w = again ? k.goneW : Vec3{0, 0, 0};
     RbSetVec(H.mRbLinVel, rb, k.v), RbSetVec(H.mRbAngVel, rb, k.w);
     g_heldBegun++;
-    void* arr = GetComponentsDeep(KeyGo(n.key), HF.meleeType);
+    void* arr = MeleeOf(n.key, HF.meleeType);
     for (uint32_t i = 0, c = arr ? il2cpp_array_length(arr) : 0; i < c && i < 8; i++) {
         Il2CppObject* m = (Il2CppObject*)ArrayAt(arr, i);
         if (UAlive(m) && CallBool0(HF.mEnabled, m)) SetOn(HF.mSetEnabled, m, false), k.blades.push_back(il2cpp_gchandle_new(m, false));
@@ -519,13 +526,15 @@ static void HeldInStep(HeldIn& k, double at, float step) {
         if (NetItem* n = NetById(k.id)) if (!n->mine && UAlive(n->key)) HeldSwap(*n);
     if (!k.free || !UAlive(k.rb) || !UAlive(k.tr) || g_track.pace < 0) return;
     const double t = g_track.play + (FrameClock(at) - g_time.frames);
-    HeldAt want = HeldLook(k.track, t + step);
-    HeldAt then = HeldLook(k.track, t);
+    static const bool even = !TEST_SWITCH("HELDSMOOTH_OFF");
+    HeldAt want = even ? HeldEven(k.track, t + step) : HeldLook(k.track, t + step);
+    HeldAt then = even ? HeldEven(k.track, t) : HeldLook(k.track, t);
+    if (HeldAloneOn()) want = HeldTheirs(want, k.near), then = HeldTheirs(then, k.near);
     const Pose off = PoseRel(want.want, want.is);
     // your hand on it pulls at it too, at once
     const Vec3 m = HeldInMain(k, t);
     const float aim = k.hands == 3 ? 0.5f : 1.f, quiet = ShareQuiet(k.id, FrameClock(at));
-    want.want = ShareTheirs(k.id, want.want, m, aim, k.steers, k.seen + (t + step - k.seenOf), k.from), then.want = ShareTheirs(k.id, then.want, m, aim, k.steers, k.seen + (t - k.seenOf), k.from);
+    want.want = ShareTheirs(k.id, want.want, m, aim, k.steers, k.seen + (t + step - k.seenOf), k.from), then.want = ShareTheirs(k.id, then.want, m, aim, k.steers, k.seen + (t - k.seenOf), k.from, true);
     const Pose seat = PoseMul(want.want, off);
     k.seatWas = NowSec() - k.seatAt < 0.1 ? k.seat : seat, k.seat = seat, k.seatAt = NowSec();
     KickHeld(k, want, then, FrameClock(at), step);  // after the seat: your hand on it is measured without the jerk
@@ -542,9 +551,10 @@ static void HeldInStep(HeldIn& k, double at, float step) {
     HeldPull p = HeldForce(k.body, is, RbVec(H.mRbGetLin, k.rb), RbVec(H.mRbGetAng, k.rb), want, then, k.resp, k.step, kHeldMost, step, quiet, !spins);
     if (quiet > 0.5f) k.turned = fmaxf(k.turned, turned);
     if (p.put && turned > kHeldSpun && far < 1.f) {
+        if (HeldAloneOn()) HeldFlung(k.fling, NowSec());
         static int logs = 0;
         NetItem* n = NetById(k.id);
-        if (n && LogMore(logs, 40)) NLOG("your friend's %s was turned %.0f degrees away from how they hold it: put right; %s (120)", NN(*n), turned * 57.3f, PalmsSay(*n).c_str());
+        if (n && LogMore(logs, 40)) NLOG("your friend's %s was turned %.0f degrees away from how they hold it: put right, it goes through everything for %.1f s; something of yours near: %.1f; %s (120)", NN(*n), turned * 57.3f, fmax(0, k.fling.until - NowSec()), k.near, PalmsSay(*n).c_str());
     }
     if (p.put) SetPosRot(k.tr, {p.at.px, p.at.py, p.at.pz}, {p.at.qx, p.at.qy, p.at.qz, p.at.qw}), k.puts++;
     else k.worst = fmaxf(k.worst, HrLen({theirs.px - is.px, theirs.py - is.py, theirs.pz - is.pz}));
@@ -556,6 +566,24 @@ static void HeldStep(double at, float step) {  // hk_LocoFixed: before the game'
     for (auto& o : g_heldOut) HeldOutStep(o, at, step);
     EachFriend([&] { for (auto& k : g_heldIn) HeldInStep(k, at, step); });
 }
+// Is something of yours near it: a hand, what's in it, what you just threw, or your body?
+static bool ShareHas(uint32_t id);  // shareforce.inc: your hand pulls or presses on it
+static bool HeldNearYou(NetItem& n) {
+    if (g_pushers.empty() || ShareHas(n.id)) return true;
+    Il2CppObject* rb = VrbBody(n.key);
+    if (!UAlive(rb)) return true;
+    const Vec3 at = GetPos(KeyTransform(n.key)), head = GetPos(CallObj0(U.mPlayerHead, g_netPlayer)), e = EdgeOf(rb, at, {head.x, at.y, head.z});
+    if (e.y < head.y + 0.3f && e.y > head.y - 2.2f && (e.x - head.x) * (e.x - head.x) + (e.z - head.z) * (e.z - head.z) < 0.45f * 0.45f) return true;
+    NudgeIn in = {};
+    Vec3 v = {};
+    in.reach = in.soon = 9;
+    ReachOf(rb, at, &in, &v);
+    return in.reach < 0.15f || in.soon < 0.15f;
+}
+static bool HeldFlungNow(const NetItem& n) {  // NudgeKids
+    HeldIn* k = HeldAloneOn() ? HeldOf(n.id) : nullptr;
+    return k && k->free && NowSec() < k->fling.until;
+}
 static void HeldInFrame(double now);
 static void HeldFrame(double now, float dt) {  // before the copies are placed
     ResolveHeld(), ResolveShare();
@@ -564,6 +592,9 @@ static void HeldFrame(double now, float dt) {  // before the copies are placed
     EachFriend([&] { HeldInFrame(now); });
 }
 static void HeldInFrame(double now) {
+    PER_FRIEND(double, last, 0);
+    const float dt = (float)fmax(0, fmin(0.1, now - last));
+    last = now;
     for (auto& k : g_heldIn) {
         if (!k.id) continue;
         NetItem* n = NetById(k.id);
@@ -584,6 +615,7 @@ static void HeldInFrame(double now) {
         if (!k.free) HeldBegin(*n, k, now);
         k.lead = n->kind == NK_RIGHT;
         if (k.free) k.rel = PoseRel(GoPose(KeyGo(n->key)), ReadPose(k.tr)), HeldNotFar(*n);
+        if (k.free && HeldAloneOn() && g_netPlayer && U.mPlayerHead) k.near = HeldNear(k.near, HeldNearYou(*n), dt);
     }
 }
 static bool HeldLoose(NetItem& n) {  // PlaceCopy: the physics has it

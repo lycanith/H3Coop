@@ -777,6 +777,7 @@ struct EnemyInfo {
     double bentSince;            // 112: a new one stands bent since then; said so
     bool bentSaid;
     double outUntil;  // 155: a copy your own dispenser presses out, as long as that takes
+    int mends;                             // 155: how often in a row it was torn again soon after
     double apartSince, mendAt, apartLogAt;  // 98: parts that belong together are far apart since; put together again then
     uint8_t clothesLooks;        // 75: how often its clothes were looked at (WholeClothes)
     bool diedHere;               // seen dead before it was paired
@@ -2118,7 +2119,7 @@ static void OnGripPacket(const char* buf, size_t n) {
         if (g.pad[0] & 1) e->cutLinks |= (uint8_t)(1 << g.link);
         e->gripPose[g.link] = held, e->gripHeard[g.link] = now;
         bool rel = (g.pad[0] & 3) == 3 && g.item && (inSane || WireOff()) && n >= offsetof(GripPacket, e) + (i + 1) * sizeof(GripEntry) && SaneF(g.rx) && SaneF(g.ry) &&
-                   SaneF(g.rz) && g.rx * g.rx + g.ry * g.ry + g.rz * g.rz < 1.f;
+                   SaneF(g.rz) && g.rx * g.rx + g.ry * g.ry + g.rz * g.rz < 4.f;  // a bayonet is over a metre from a long rifle's middle
         e->cutItem[g.link] = rel ? g.item : 0;
         if (rel) e->cutRel[g.link] = in, e->cutType[g.link] = g.pad[1];
         e->gripAt = now;

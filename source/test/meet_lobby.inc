@@ -30,6 +30,11 @@ static void PublicTest() {
     if (g_host) Hear("j2", 60);
     printf("  (%d packets to the detour, %d anywhere else)\n", g_byTurn, g_direct);
     Check(g_byTurn > g_handed && g_handed > 5 && g_direct == 0, "2140: not one packet of either game went anywhere but to the detour");
+    {   // 129: the guest quits to the title, which gives the seat back, and presses "Back to last lobby"
+        if (g_host) { Tell("q1", "x"); Hear("quit", 60); Frames(8, [] { return M_.s[1].secret.empty(); }); const bool freed = M_.s[1].secret.empty(); Tell("freed", "x"); Frames(45, [] { return PeerLive() && Said(MS_CONNECTED); }); Check(freed && PeerLive(), "5418: somebody from the list quit, their seat is free, and they come back (LOBBYBACK_OFF)"); Hear("back", 60); }
+        else { Hear("q1", 60); g_menu = true; g_sceneName = "Menu"; Frames(1.5); const bool off = M_.role == MEET_NOBODY && MeetCanReturn() == MEET_JOIN; Tell("quit", "x"); Hear("freed", 30); MeetGo(MeetCanReturn(), "", true); Frames(45, [] { return Said(MS_CONNECTED); });
+               Check(off && Said(MS_CONNECTED) && M_.code.empty(), "5419: ...by the lobby's number in the list, still without seeing the code"); ToHub(); Frames(8, [] { return PeerLive(); }); Tell("back", "x"); }
+    }
     if (g_host) { Tell("h3", "x"); Hear("j3"); LobbyKick(1); Check(M_.s[1].secret.empty() && !PeerLive() && !g_haveRemote, "2141: sent away: gone here at once"); }
     else { Tell("j3", "x"); Hear("h3"); Frames(30, [] { return Said(MS_AWAY); }); Check(Said(MS_AWAY) && M_.stopped && !MeetCanReturn(), "2142: they're told that they were sent away, and it doesn't go on trying");
            Check(List() && g_lobbyRows.size() == 1, "2143: ...the lobby is in the list again"); LobbyJoin(g_lobbyRows.empty() ? id : g_lobbyRows[0].id); Frames(8, [] { return Said(MS_AWAY); }); Check(Said(MS_AWAY), "2144: ...but not for them"); Tell("j4", "x"); }

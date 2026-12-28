@@ -291,11 +291,14 @@ struct MeetSeat {
 };
 struct Meet {
     uint8_t role = MEET_NOBODY, say = MS_NONE;
+    bool wayGone[kMaxPlayers] = {};  // there was a way to them, and it's dead: 30 s without an answer (libjuice)
     bool returned = false;  // you were in this lobby before (your game was closed meanwhile)
     bool banned = false;      // with MS_AWAY: for good
     bool stopped = false, back = false, rejoin = false, everUp = false, busy = false;
     std::string code, token, theirs;  // theirs: the version the host has
     std::string room, lobby;  // joined from the list: the room's own name, in the place of a code we're never told; the id we join by
+    std::string listId;       // ...kept: going back works by it when our seat is gone
+    bool listTried = false;
     bool shown = false;       // the host: in the list, says the meeting point
     double shownAt = 0, wait = 12;  // ...when it said so, and how often to ask while nobody is in
     std::string away[kMaxPlayers];  // a seat's secret: sent away or given up here, the meeting point may not know yet
@@ -338,7 +341,8 @@ static void MeetSays(uint8_t s) {
 
 // ==== what is kept: h3coop-room.txt beside the log ====
 // into it after a crash
-static struct { uint8_t role = 0; std::string code, token; long long at = 0; } g_meetOld;
+static struct { uint8_t role = 0; std::string code, token, lobby; long long at = 0; } g_meetOld;  // lobby: its number in the list, if we came by that
+static bool LobbyBackOn() { static const bool off = TEST_SWITCH("LOBBYBACK_OFF"); return !off; }
 static std::string MeetPath(const char* name) { return std::string(g_dataDir) + "/" + name; }
 static std::string MeetFile(const char* name) {
     std::string t;
@@ -364,8 +368,8 @@ static void MeetSave() {
     FILE* f = fopen(tmp.c_str(), "wb");
     if (!f) return;
     chmod(tmp.c_str(), 0600);
-    fprintf(f, "# H3Coop's own: to get back to your friend after a crash. Not for anybody else.\nme=%s\nrole=%d\ncode=%s\ntoken=%s\nat=%lld\nproto=%d\n",
-            g_meetMe.c_str(), g_meetOld.role, g_meetOld.code.c_str(), g_meetOld.token.c_str(), g_meetOld.at, kProtocol);
+    fprintf(f, "# H3Coop's own: to get back to your friend after a crash. Not for anybody else.\nme=%s\nrole=%d\ncode=%s\ntoken=%s\nlobby=%s\nat=%lld\nproto=%d\n",
+            g_meetMe.c_str(), g_meetOld.role, g_meetOld.code.c_str(), g_meetOld.token.c_str(), g_meetOld.lobby.c_str(), g_meetOld.at, kProtocol);
     bool ok = !ferror(f);
     ok = !fclose(f) && ok;
     if (ok) rename(tmp.c_str(), path.c_str());
@@ -375,6 +379,7 @@ static void MeetRemember(double now) {
     g_meetOld.role = M_.role;
     g_meetOld.code = MeetRoom();
     g_meetOld.token = M_.role == MEET_HOST ? M_.token : "";
+    g_meetOld.lobby = M_.role == MEET_JOIN ? M_.listId : "";
     g_meetOld.at = (long long)time(nullptr);
     M_.savedAt = now;
     MeetSave();
@@ -383,6 +388,7 @@ static void MeetForgetRoom() {
     g_meetOld.role = 0;
     g_meetOld.code.clear();
     g_meetOld.token.clear();
+    g_meetOld.lobby.clear();
     g_meetOld.at = 0;
     MeetSave();
 }
@@ -413,6 +419,7 @@ static void MeetLoad() {
     g_meetOld.role = (uint8_t)atoi(MeetLine(t, "role").c_str());
     g_meetOld.code = MeetLine(t, "code");
     g_meetOld.token = MeetLine(t, "token");
+    g_meetOld.lobby = MeetLine(t, "lobby");
     g_meetOld.at = atoll(MeetLine(t, "at").c_str());
     if (atoi(MeetLine(t, "proto").c_str()) != kProtocol) g_meetOld.at = 0;  // updated since: the room is of the old version
     // the group's password for the detour
@@ -467,9 +474,19 @@ static void MeetDropLink(MeetSeat& s) {
     s.since = s.sentAt = s.toldAt = s.upAt = 0;
     s.way = 0;
 }
-static void MeetClear() {
+// keep: a guest by code who only quits keeps their seat there for a while: the code may be too old by now, the seat isn't
+static std::string g_keptRoom, g_keptToken;  // that seat: given up when they press Stop or go elsewhere
+static void MeetGiveUpKept() {
+    if (!g_keptToken.empty() && g_meetLeaveToken.empty()) g_meetLeaveCode = g_keptRoom, g_meetLeaveToken = g_keptToken;
+    g_keptRoom.clear(), g_keptToken.clear();
+}
+enum : uint8_t { OUT_NONE, OUT_KICKED, OUT_BANNED, OUT_LOST };
+static struct { uint8_t why = OUT_NONE; std::string who; bool said = false; double next = 0; } g_out;
+static void OutNote(bool banned);  // pausemenu.inc
+static void MeetClear(bool keep = false) {
     for (auto& s : M_.s) MeetDropLink(s);
-    if (!M_.token.empty()) g_meetLeaveCode = MeetRoom(), g_meetLeaveToken = M_.token;  // told when the way is free
+    if (keep && M_.role == MEET_JOIN && M_.room.empty() && !M_.token.empty() && LobbyBackOn()) g_keptRoom = MeetRoom(), g_keptToken = M_.token;
+    else if (!M_.token.empty()) g_meetLeaveCode = MeetRoom(), g_meetLeaveToken = M_.token;  // told when the way is free
     M_ = Meet();
     g_meetSerial++;
 }
@@ -515,15 +532,19 @@ static void MeetFriendOff(double now) {  // g_who's game said goodbye
 static void CoopRole(int mode);  // h3coop.cpp: who hosts, from now on; only in the main menu
 // The player chose in the menu. code: what they typed (joining). back: the game they were in before
 static void MeetGo(uint8_t role, const std::string& code, bool back) {
-    std::string oldCode = g_meetOld.code, oldToken = g_meetOld.token;
+    std::string oldCode = g_meetOld.code, oldToken = g_meetOld.token, oldList = g_meetOld.lobby;
+    g_out = {};
     MeetClear();
     MeetReadGroup();
     if (!back && g_meetOld.role == MEET_HOST && !oldToken.empty() && g_meetLeaveToken.empty())
         g_meetLeaveCode = oldCode, g_meetLeaveToken = oldToken;  // quit to the title before: that room closes now
+    if (back) g_keptRoom.clear(), g_keptToken.clear();
+    else MeetGiveUpKept();
     if (back && g_meetLeaveCode == oldCode) g_meetLeaveCode.clear(), g_meetLeaveToken.clear();
     M_.role = role;
     M_.back = M_.returned = back;
     M_.begun = M_.apart = NowSec();
+    if (back) M_.listId = oldList;
     if (back && oldCode.size() == 64) M_.room = oldCode;
     else M_.code = back ? oldCode : code;
     if (back && role == MEET_HOST) M_.token = oldToken;
@@ -537,6 +558,7 @@ static void MeetGo(uint8_t role, const std::string& code, bool back) {
 }
 static void MeetLeave() {  // off, and forgotten: nobody can join
     MeetClear();
+    MeetGiveUpKept();
     MeetForgetRoom();
     CoopRole(Config::OFF);
 }
@@ -544,6 +566,7 @@ static void MeetDismiss() {  // it had ended by itself, and the player has read 
     MeetClear();
     CoopRole(Config::OFF);
 }
+// 0.65 Being sent away only stopped the links and waited for an OK on the main menu's page
 static void MeetStop(uint8_t why) {  // it can't go on by itself
     for (auto& s : M_.s) MeetDropLink(s);
     M_.stopped = true;
@@ -699,8 +722,15 @@ static void MeetAnswered(int how, const std::string& text, double now) {
             M_.theirs = MeetStr(a, "theirs").substr(0, 16);
             return MeetStop(MS_VERSION);
         }
+        // Once more, as from the list
+        if (err == "gone" && (M_.back || M_.rejoin) && !M_.listId.empty() && M_.lobby.empty() && !M_.listTried && LobbyBackOn()) {
+            M_.listTried = true, M_.lobby = M_.listId, M_.nextAsk = now + 0.2;
+            LOG("joining by code: your seat there is gone; asking for one again, as from the list (129)");
+            return;
+        }
         if (((err == "code" || err == "gone") && (M_.back || M_.rejoin)) || err == "away") {
             MeetForgetRoom();
+            if (err == "away") OutNote(M_.banned);
             return MeetStop(err == "away" ? MS_AWAY : MS_GONE);
         }
         if (err == "gone") return MeetStop(MS_GONE);  // from the list: it was closed, or made private, since we looked
@@ -710,7 +740,9 @@ static void MeetAnswered(int how, const std::string& text, double now) {
         bool listed = !M_.lobby.empty() || !M_.room.empty() || (d && d->v == "true");
         std::string room = MeetStr(a, "room");
         if (listed && room.size() != 64) return MeetStop(MS_SERVER);
+        if (!M_.lobby.empty()) M_.listId = M_.lobby;
         if (listed) M_.room = room, M_.code.clear(), M_.lobby.clear();
+        M_.listTried = false;
         M_.seat = seat;
         M_.token = MeetStr(a, "token");
         if (!M_.rejoin) MeetSays(MS_CONNECTING);
@@ -851,6 +883,7 @@ static void MeetSeatFrame(int k, double now) {
     if (up && !s.upAt) {
         s.upAt = now;
         s.wasUp = true;
+        M_.wayGone[k] = false;
         s.missed = 0;
         char l[JUICE_MAX_CANDIDATE_SDP_STRING_LEN] = "", r[JUICE_MAX_CANDIDATE_SDP_STRING_LEN] = "";
         juice_get_selected_candidates(s.link->agent, l, sizeof(l), r, sizeof(r));
@@ -859,6 +892,7 @@ static void MeetSeatFrame(int k, double now) {
         LOG("joining by code: there's a way to player %d after %.1f s (%s)", M_.role == MEET_HOST ? k : 0, now - s.since, detour ? "detour" : home ? "same home" : "direct");
     }
     bool dead = MeetLinkDead(s.link);
+    if (dead && s.upAt) M_.wayGone[k] = true;
     if (M_.role == MEET_JOIN) {
         // no answer from the host in 25 s; a way that doesn't come about; a way, but the game behind it is silent
         dead |= !s.told && s.sent && now - s.sentAt > 25;
@@ -879,6 +913,7 @@ static void MeetSeatFrame(int k, double now) {
         s.missed++;
     }
 }
+static bool MeetWayGone(int seat) { return M_.role == MEET_HOST && seat > 0 && seat < kMaxPlayers && M_.wayGone[seat]; }
 static void MeetFrame(double now) {
     if (MeetOffSwitch()) return;
     MeetLoad();

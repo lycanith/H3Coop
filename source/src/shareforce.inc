@@ -61,6 +61,7 @@ struct ShareOut {
     int ends = 0;
     float most = 0;              // m it was moved by you (for the log)
     bool steers = false;         // it's a real hand in their game and the game there turns it after it (puppet.inc)...
+    AheadCalm calm;
     float ahead = 0;             // ...then only what your hand has moved since is added here (0 to 1, fading)
     bool led = false;            // their main hand leads it a little (puppet.inc)...
     float lead = 0;              // ...fading too
@@ -73,6 +74,7 @@ struct ShareOut {
     PalmWay in;
 };
 static ShareOut g_shareOut[2], g_shareOutWas[2];  // Was: the hold before, still fading away while the new one comes
+static bool ShareHas(uint32_t id) { return g_shareOut[0].id == id || g_shareOut[1].id == id; }
 static bool ShareKeepOn() { return PieceOn("SHAREKEEP_OFF"); }
 static bool LeadFadeOn() { return PieceOn("LEADFADE_OFF"); }
 static void ShareTake(int hand, NetItem& n, const Pose& handNow, Vec3 a) {  // every frame it's on a grip
@@ -100,7 +102,7 @@ static bool PuppetPulls(int hand);                // is that hand of yours, a re
 static void PuppetStep(double at, float step);
 static float ShareStep(float on, bool yes, float step) { return fmaxf(0.f, fminf(1.f, on + (yes ? step : -step) / kShareFade)); }
 // `t`: where its owner wants it, item places in the world
-static Pose ShareTheirs(uint32_t id, Pose t, Vec3 m, float aim, uint8_t steers, double seen, bool from) {
+static Pose ShareTheirs(uint32_t id, Pose t, Vec3 m, float aim, uint8_t steers, double seen, bool from, bool prior) {
     for (int i = 0; i < 4; i++) {
         const int h = i & 1;
         ShareOut& s = i < 2 ? g_shareOutWas[h] : g_shareOut[h];
@@ -118,7 +120,8 @@ static Pose ShareTheirs(uint32_t id, Pose t, Vec3 m, float aim, uint8_t steers, 
         if (s.ahead < 1) t = HeldShare(t, s.slides ? HeldAcross(t, want, m, s.a) : want, m, s.a, aim, s.on * (1 - s.ahead));
         Pose was, is;
         if (s.ahead > 0 && PuppetWas(h, seen, pm, &was, &is, from)) {
-            t = HeldAhead(t, HrAt(PoseMul(was, s.thing), s.a), HrAt(PoseMul(is, s.thing), s.a), m, s.on * s.ahead * (1 - kMainLead * s.lead));
+            const Vec3 by = HeldAheadTurn(t, HrAt(PoseMul(was, s.thing), s.a), HrAt(PoseMul(is, s.thing), s.a), m, s.on * s.ahead * (1 - kMainLead * s.lead));
+            HrTurnAbout(t, pm, AheadCalmOn() ? AheadEven(s.calm, by, seen, prior) : by);
         }
         if (i > 1) s.most = fmaxf(s.most, HrLen(HrAdd(HrAt(t, s.a), before, -1.f)));
     }

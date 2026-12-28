@@ -6,7 +6,8 @@ static void BanTest() {
     auto lobby = [](const char* name) { if (g_host) { MeetLeave(); Frames(1.5); MeetGo(MEET_HOST, "", false); Frames(10, [] { return Said(MS_WAITING); }); Tell(name, M_.code); return M_.code; } std::string c = Hear(name, 60); MeetGo(MEET_JOIN, c, false); return c; };
     auto wait = [](const char* mine, const char* theirs) { Tell(mine, "x"); Hear(theirs, 60); };
     auto together = [] { Frames(30, [] { return Said(MS_CONNECTED); }); ToHub(); Frames(10, [] { return PeerLive() && E.peerSession; }); return PeerLive() && E.peerSession; };
-    auto away = [](bool banned) { Frames(40, [] { return Said(MS_AWAY); }); return Said(MS_AWAY) && M_.stopped && M_.banned == banned && !PeerLive() && !E.peerSession && !MeetCanReturn(); };
+    auto away = [](bool banned) { Frames(40, [] { return Said(MS_AWAY) || g_out.why; });  // in the main menu it's over at once: only the words are left, 0.65
+        return ((Said(MS_AWAY) && M_.stopped && M_.banned == banned) || (g_out.why == (banned ? OUT_BANNED : OUT_KICKED) && M_.role == MEET_NOBODY)) && !PeerLive() && !E.peerSession && !MeetCanReturn(); };
     g_vo.told = true;  // 157: the hint about the microphone isn't counted
     const std::string code = lobby("b1");
     bool ok = together(); Frames(5, [] { return Heard("Bobby joined") || !g_host; });

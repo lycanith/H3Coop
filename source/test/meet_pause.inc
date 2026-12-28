@@ -60,6 +60,22 @@ static void PauseTest() {
     Check(g_pmLoads == 1 && g_pmScene == "extref://footlong.base/SceneDef_StartScreen" && M_.role == MEET_NOBODY && !IsHost() && !EC.wantHub, "1036: Yes: apart at once, and on to the main menu, once"); PDump("pause: joiner, left");
     Frames(0.5); Check(g_cfg.mode == Config::JOIN && g_pmLoads == 1, "1037: ...still a joiner until it's there: the save is given back first");
     ToMenu(); Check(g_cfg.mode == Config::OFF && MeetCanReturn() == MEET_JOIN && g_meetOld.code == "K7M4QP", "1038: there: co-op off, and the way back to the friend is kept");
+    // 3848-3853: THROWNOUT_OFF
+    for (int ban = 0; ban < 2; ban++) {
+        MeetGo(MEET_JOIN, "K7M4QP", false); g_cm.went = g_meetSerial; M_.nextAsk = NowSec() + 999; Together(true); Frames(0.2); g_names.theirs[0] = "Annabel"; ToLevel(); Frames(0.5); g_here.loading = true; const int loads = g_pmLoads; EC.wantHub = true;
+        g_noticeSaid.clear(); g_guest.out = ban ? GS_BANNED : GS_AWAY; Together(false); Frames(0.3); const std::string line = ban ? "Annabel has banned you." : "Annabel has kicked you."; const bool waits = g_pmLoads == loads && M_.stopped && std::count(g_noticeSaid.begin(), g_noticeSaid.end(), line) == 1; g_here.loading = false; g_pmScene.clear(); g_pmPaused = true; Frames(0.3);
+        Check(waits && g_pmLoads == loads + 1 && g_pmScene == "extref://footlong.base/SceneDef_StartScreen" && !EC.wantHub && !g_pmStuck, ban ? "3851: banned: the same" : "3848: kicked in a level, while it still loads: said in view by whom, and on to the main menu as soon as it can");
+        ToMenu(); Frames(1); Check(M_.role == MEET_NOBODY && g_cfg.mode == Config::OFF && !g_haveRemote && MeetCanReturn() == MEET_NOBODY && !g_pp.menu, ban ? "3852: ...the same" : "3849: ...there nothing of co-op is left, without pressing anything");
+        Check(g_cm.page == CP_STATUS && Says(CB_SAY) == line && Says(CB_BIG) == (ban ? "Banned" : "Kicked") && See(CB_STOP) && Says(CB_STOP) == "OK" && !See(CB_AGAIN), "3850: ...and it says so large, until OK is pressed"); Dump(ban ? "banned" : "kicked");
+        if (ban) { const int was = g_pmLoads; ToLevel(); Frames(5); Check(g_pmLoads == was && !g_out.why && M_.role == MEET_NOBODY, "3856: OK never pressed, and on into a game of your own: you're left alone there"); ToMenu(); continue; }
+        Press(CB_STOP); Frames(1); Check(g_cm.page == CP_CLOSED && !g_out.why, "3853: OK: the save slots, as ever"); g_noticeSaid.clear();
+    }
+    {   // 3857-3859: HOSTLOST_OFF
+        g_meetOld.role = MEET_JOIN, g_meetOld.code = "K7M4QP", g_meetOld.at = time(nullptr); MeetGo(MEET_JOIN, "", true); g_cm.went = g_meetSerial; M_.nextAsk = NowSec() + 999; Together(true); Frames(0.2); g_names.theirs[0] = "Annabel"; ToLevel(); Frames(0.5); g_here.loading = false; g_noticeSaid.clear();
+        const int loads = g_pmLoads; const bool goes = OutLost(); Together(false); Frames(0.5); Check(goes && OutLost() && g_pmLoads == loads + 1 && g_cfg.mode == Config::JOIN && g_noticeSaid.size() == 1, "3857: the host is gone for a minute, in a level: on to the main menu, once, and the save stays the host's until then");
+        ToMenu(); Frames(1); Check(M_.role == MEET_NOBODY && g_cfg.mode == Config::OFF && Says(CB_BIG) == "Connection Lost" && Says(CB_SAY) == "The connection to Annabel is lost." && MeetCanReturn() == MEET_JOIN, "3858: ...there it's over, it says so, and the way back to them is kept"); Dump("host lost");
+        Check(!OutLost(), "3859: ...in the main menu itself nobody is sent anywhere"); Press(CB_STOP); Frames(1); g_noticeSaid.clear(); g_meetOld = {};
+    }
     // the main menu can't be loaded
     MeetGo(MEET_JOIN, "", true); g_cm.went = g_meetSerial; M_.nextAsk = NowSec() + 999; R.mRefGet = MI(+[](void*, Il2CppObject**, const MethodInfo*) { return false; });
     ToLevel(); Frames(2.2); PauseOpen(true); PPress(PB_MAIN); Frames(0.6); PPress(PB_LEAVE); Frames(0.6); PPress(PB_LEAVE);

@@ -905,9 +905,8 @@ static struct {
     size_t offDefs = 0, offDefRef = 0, offDefData = 0, offWoRef = 0, offUnlocked = 0, offCompleted = 0;
 } WOF;
 static void LookUpFastOrders() {
-    if (WOF.looked) return;
+    if (WOF.looked || !EA.WOM) return;  // Marked as done then, it stayed off
     WOF.looked = true;
-    if (!EA.WOM) return;
     if (!WOF.offDefs) WOF.offDefs = FieldOff(EA.WOM, "workOrderDefs");
     if (!WOF.mStartDef) WOF.mStartDef = FindMethod(EA.WOM, "StartWorkOrder", 1, "Footlong.WorkOrderDefinition");
     if (!WOF.mAbandon) WOF.mAbandon = FindMethod(EA.WOM, "Abandon", 1);
@@ -2368,6 +2367,7 @@ static void EconomyMessage(const std::string& msg) {
     }
 }
 
+static bool OutLost();  // pausemenu.inc
 static void EconomyFrame(Il2CppObject* player) {
     TIMED_D("save: money and documents");
     if (!g_cfg.shareEconomy || !NA.ok) return;
@@ -2450,6 +2450,7 @@ static void EconomyFrame(Il2CppObject* player) {
             return;
         }
         if (now - EC.peerGone > 60.0) {
+            if (OutLost()) return;  // 0.65: in a level the save changes hands on the way to the main menu, never in the middle of it
             RestoreSave("your friend is gone");
             EC.helloSession = 0;
             return;

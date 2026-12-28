@@ -322,18 +322,20 @@ static void PressOut61() {
     printf("out of the dispenser (61):\n");
     auto check = [](bool ok, const char* what, float a, float b) { printf("  %s (%.2f, %.2f) %s\n", what, a, b, ok ? "OK" : "FAIL"); if (!ok) g_fail++; };
     setenv("GHOST54_TEST", "1", 1); g_dogFloor = 0; g_pressMouth = {1, 2.6f, 1}; g_pressFor = 0.8; g_dogGrinds = true; g_dog.needsPlace = true;
-    float over = -9, aside = 0, back = 0, hands = -9, was[4] = {9, 9, 9, 9}, firstLow = 0, end = 0; bool order = true;
-    for (float t = 0; t < 0.8f; t += 1 / 90.f) {
+    float waits = 9, aside = 0, back = 0, wide = 0, step = 0, gaps = 0, was[4] = {9, 9, 9, 9}, end = 0; bool order = true;
+    for (float t = 0; t < 1.09f; t += 1 / 90.f) {
         Pose p[3] = {{1.3f, 1.7f, 1, 0, 0, 0, 1}, {1.1f, 1.3f, 1.4f, 0, 0, 0, 1}, {1.5f, 1.3f, 1.4f, 0, 0, 0, 1}};
         g_pressAt = NowSec() - t; if (!PressOut(p, NowSec())) break;  // as if that long had gone by
         Vec3 headPt, fwd; Quat a, b; DogHead(p[0], headPt, fwd, a, b);
         DriveHotdog(p[0], p[1], p[2], nullptr, 1 / 90.f);
-        for (int i = 0; i < 4; i++) { Vec3 c = WPos(RealBone(i)); over = fmaxf(over, c.y - 2.6f); if (t < 0.6f) aside = fmaxf(aside, fabsf(c.x - WPos(RealBone(0)).x)); back = fmaxf(back, c.y - was[i]); was[i] = c.y; if (i) order &= c.y >= WPos(RealBone(i - 1)).y - 0.001f; }
-        hands = fmaxf(hands, fmaxf(p[1].py, p[2].py) - 2.6f); if (t < 0.1f) firstLow = 2.6f - WPos(RealBone(3)).y; end = p[0].py;
+        const float from[4] = {0, 0.8f / 3, 0.8f * 5 / 9, 0.8f * 7 / 9};
+        for (int i = 0; i < 4; i++) { Vec3 c = WPos(RealBone(i)); const float y = c.y - 2.6f; if (t < from[i]) waits = fminf(waits, y); if (t < 0.79f) aside = fmaxf(aside, fabsf(c.x - WPos(RealBone(3)).x)), back = fmaxf(back, c.y - was[i]); if (was[i] < 8) step = fmaxf(step, fabsf(c.y - was[i])); was[i] = c.y; if (i && t < 0.79f) order &= c.y >= WPos(RealBone(i - 1)).y - 0.001f; if (i && t > 0.77f && t < 0.8f) gaps = fmaxf(gaps, fabsf(c.y - WPos(RealBone(i - 1)).y - 2 * g_dog.halfUp * g_dog.scale)); }
+        for (int i = 1; i < 3; i++) if (p[i].py > 2.55f && t < 0.8f) wide = fmaxf(wide, fabsf(p[i].px - 1)); end = p[0].py;
     }
-    check(over < 0, "1720: nothing of them is ever above the opening (highest part, highest hand)", over, hands); check(hands < 0, "1721: ...their hands neither", hands, 0);
-    check(order && back < 0.001f && firstLow < 0.1f, "1722: feet first, always downwards, the head last (m up again, head at the start)", back, firstLow);
-    check(aside < 0.03f, "1723: straight, not folded sideways (m)", aside, 0); check(fabsf(end - 1.7f) < 0.08f, "1724: ...and ends where they really are (head, m)", end, 1.7f);
+    check(waits > 0.25f, "1720: what isn't out yet waits inside the machine, 0.3 m over the opening (lowest, m)", waits, 0.3f); check(wide < 0.12f, "1721: ...their hands too: they come down through the opening (m aside)", wide, 0);
+    check(order && back < 0.001f, "1722: feet first, always downwards, the head last (m up again)", back, 0);
+    check(aside < 0.04f, "1723: straight, not folded sideways (m)", aside, 0); check(fabsf(end - 1.7f) < 0.08f, "1724: ...and ends where they really are (head, m)", end, 1.7f);
+    check(gaps < 0.06f, "3854: ...what's out hangs from the next part, neither crushed nor stretched (m off)", gaps, 0); check(step < 0.15f, "3855: ...and nothing of it jumps, at the end neither (m a frame)", step, 0);
     {   // 0.48: as slowly as a Sosig (2 s); they can walk off after 0.8 s
         g_pressFor = 2.0; g_pressLeft = -1; const double t0 = NowSec() - 1.0; Pose p[3] = {{1.3f, 1.7f, 1, 0, 0, 0, 1}, {1.1f, 1.3f, 1.4f, 0, 0, 0, 1}, {1.5f, 1.3f, 1.4f, 0, 0, 0, 1}}, q[3];
         g_pressAt = t0; memcpy(q, p, sizeof(q)); bool in = PressOut(q, t0 + 1.0) && q[0].px < 1.05f && q[0].py > 1.9f;

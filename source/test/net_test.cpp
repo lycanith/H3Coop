@@ -36,14 +36,14 @@ static FClass kRoundKind{"ItemRoundDef"};  // 66: a round's kind
 static FClass kGO{"GameObject"}, kVrb{"VirtualRigidbody"}, kStorable{"Storable"}, kInter{"Interactable"},
     kCompound{"CompoundRigidbody"}, kDef{"ItemDef"}, kArr{"GameObject[]"}, kState{"CompoundObjectState"},
     kStr{"String"}, kObj{"Obj"}, kHand{"InteractionHand"}, kExc{"NullReferenceException"},
-    kSerRoot{"SerializableObjectRoot"}, kUnityObj{"Object"}, kTr{"Transform"}, kBarrel{"Barrel"},
+    kSerRoot{"SerializableObjectRoot"}, kUnityObj{"Object"}, kCollarPart{"ThreadedComponent"}, kTr{"Transform"}, kBarrel{"Barrel"},
     kChamber{"Chamber"}, kHolder{"RoundHolder"}, kRoundData{"RoundData"}, kRoundDef{"ItemDef"}, kFirearm{"SelfLoadingFirearm"},
     kBarrelArr{"Barrel[]"}, kRoundDisp{"RoundDisplay"}, kMagazine{"Magazine"}, kPair{"CompoundMagazine"}, kWell{"MagazineWell"}, kRend{"MeshRenderer"}, kRoundC{"Round"}, kLaser{"LaserAttachment"}, kLight{"MenuToggleableVisuals"}, kTrig{"RoundLoadTrigger"}, kReachT{"Throwable"};
 static bool NonUnity(Il2CppClass* k) {
     return k == (Il2CppClass*)&kUnityObj || k == (Il2CppClass*)&kState || k == (Il2CppClass*)&kStr ||
            k == (Il2CppClass*)&kArr || k == (Il2CppClass*)&kExc || k == (Il2CppClass*)&kChamber ||
            k == (Il2CppClass*)&kHolder || k == (Il2CppClass*)&kRoundData || k == (Il2CppClass*)&kBarrel ||
-           k == (Il2CppClass*)&kBarrelArr || k == (Il2CppClass*)&kRoundDisp;  // barrels, chambers, rounds: plain objects, not Unity ones
+           k == (Il2CppClass*)&kBarrelArr || k == (Il2CppClass*)&kRoundDisp || k == (Il2CppClass*)&kCollarPart;  // barrels, chambers, rounds: plain objects, not Unity ones
 }
 struct FObj {
     FClass* k; void* mon; void* cached;
@@ -209,11 +209,15 @@ static Il2CppObject* f_getRb(Il2CppObject* vrb, const MethodInfo*) {  // its own
 static void f_setKin(Il2CppObject* vrb, bool on, const MethodInfo*) { ((FObj*)vrb)->kin = on; }
 static bool f_getKin(Il2CppObject* vrb, const MethodInfo*) { return ((FObj*)vrb)->kin; }
 static void f_rbKin(Il2CppObject* rb, bool on, const MethodInfo*) { ((FObj*)rb)->kin = on; }
+static int g_plainAsked = 0;  // a plain object asked for its GameObject or its place: the real game crashes
+static void PlainSeen(Il2CppObject* c) { if (c && NonUnity(*(Il2CppClass**)c)) { if (!g_plainAsked++) printf("  (a plain %s was asked as a component)\n", ((FClass*)*(Il2CppClass**)c)->name); } }
 static Il2CppObject* f_compGo(Il2CppObject* c, const MethodInfo*) {  // Component.gameObject
+    PlainSeen(c);
     if (((FObj*)c)->k == &kGO) { fprintf(stderr, "FAIL: Component.gameObject called on a GameObject\n"); return nullptr; }
     return (Il2CppObject*)((FObj*)c)->go;
 }
 static Il2CppObject* f_compT(Il2CppObject* c, const MethodInfo*) {  // Component.get_transform
+    PlainSeen(c);
     FObj* o = (FObj*)c;
     if (o->k == &kGO) { fprintf(stderr, "FAIL: Component.transform called on a GameObject (crashes the game)\n"); return nullptr; }
     return (Il2CppObject*)(o->go ? o->go : o);  // one transform per object
@@ -426,6 +430,8 @@ static void f_gcfree(GcHandle) {}
 #include "puppet.inc"
 #include "magmix.inc"
 #include "magmeet.inc"
+#include "seatgrab.inc"
+#include "casings.inc"
 #include "partattach.inc"
 #include "partrack.inc"
 #include "partbolt.inc"
@@ -448,6 +454,7 @@ static void f_gcfree(GcHandle) {}
 #include "voice.inc"  // 157: voice chat
 #include "handpass.inc"
 #include "rackrounds.inc"
+#include "speedload.inc"
 #include "morelevel.inc"  // 22: more enemies and loot with more players
 #include "world50.inc"  // L1: dropping everything, the starting gear
 #include "level57.inc"  // 0.57: a vent's bars
@@ -483,7 +490,7 @@ int main(int argc, char** argv) {
     H.mCompGameObject = MI(f_compGo); H.mCompTransform = MI(f_compT); H.mGetName = MI(f_name);
     LI.tried = true;  // lids.inc: its own test sets it up
     TU.tried = true;  // partturn.inc: its own test sets it up
-    CY.tried = SF.tried = TD.tried = true;  // partmore.inc: the same
+    CY.tried = SF.tried = TD.tried = BC.tried = true;  // partmore.inc: the same
     PST.tried = PL.tried = true;  // partstate.inc: the same
     RD.tried = HLD.tried = true;  // rackrounds.inc, loadhand.inc: the same
     H.mFindByType = MI(f_findByType); H.mRbKinematic = MI(f_rbKin);

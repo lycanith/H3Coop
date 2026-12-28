@@ -90,6 +90,20 @@ static HeldAt HeldLook(const HeldTrack& k, double t, bool fade = true) {
         }
     return r;
 }
+// Held still, a friend's gun changed its speed by half a millimetre and more in every picture
+static const double kHeldEven = 0.0125;  // s to each side
+static HeldAt HeldEven(const HeldTrack& k, double t) {
+    HeldAt r = HeldLook(k, t);
+    if (k.n < 3) return r;
+    const double side = fmin(kHeldEven, fmin(k.at[k.n - 1].t - t, t - k.at[0].t));  // less where nothing is known yet: never all at once
+    if (side < 1e-4) return r;
+    const HeldAt a = HeldLook(k, t - side), b = HeldLook(k, t + side);
+    const float far = 0.15f;  // 12 m/s, or a hop: as it comes
+    for (const HeldAt* o : {&a, &b}) if (HrLen({o->want.px - r.want.px, o->want.py - r.want.py, o->want.pz - r.want.pz}) > far || HrLen({o->is.px - r.is.px, o->is.py - r.is.py, o->is.pz - r.is.pz}) > far) return r;
+    r.want = HrBetween(r.want, HrBetween(a.want, b.want, 0.5f), 0.5f), r.is = HrBetween(r.is, HrBetween(a.is, b.is, 0.5f), 0.5f);
+    r.kick = HrAdd(HrAdd({0, 0, 0}, r.kick, 0.5f), HrAdd(a.kick, b.kick), 0.25f), r.kickTurn = HrAdd(HrAdd({0, 0, 0}, r.kickTurn, 0.5f), HrAdd(a.kickTurn, b.kickTurn), 0.25f);
+    return r;
+}
 // `play`: the moment shown just now (below 0: none yet)
 static void HeldHear(HeldTrack& k, const HeldAt* a, int count, double play) {
     bool shown = k.n > 1 && play >= 0;
@@ -185,18 +199,33 @@ static Pose HeldAcross(const Pose& t, Pose w, Vec3 m, Vec3 a) {
 // The other player's hand is a real one in the owner's game
 static const float kAheadMost = 0.9f;  // rad (0.52: was 0.52, but at 220 ms ping what the hand has moved since is a third of a second old)
 static const float kMainLead = 0.3f;
-static Pose HeldAhead(const Pose& t, Vec3 used, Vec3 now, Vec3 m, float on) {
-    if (!(on > 0)) return t;
-    Pose r = t;
+static Vec3 HeldAheadTurn(const Pose& t, Vec3 used, Vec3 now, Vec3 m, float on) {  // rad, about the main grip
+    if (!(on > 0)) return {0, 0, 0};
     const Vec3 pm = HrAt(t, m);
     Vec3 u = HrAdd(used, pm, -1.f), n = HrAdd(now, pm, -1.f);
     const float lu = HrLen(u), ln = HrLen(n), least = lu < ln ? lu : ln;
-    if (!(least > kShareArm)) return t;
+    if (!(least > kShareArm)) return {0, 0, 0};
     const Vec3 x = {u.y * n.z - u.z * n.y, u.z * n.x - u.x * n.z, u.x * n.y - u.y * n.x};
     const float s = HrLen(x), c = u.x * n.x + u.y * n.y + u.z * n.z, lever = fminf(1.f, (least - kShareArm) / kShareArm);
-    if (s > 1e-7f) HrTurnAbout(r, pm, HrMost(HrAdd({0, 0, 0}, x, atan2f(s, c) * lever * on / s), kAheadMost));
+    return s > 1e-7f ? HrMost(HrAdd({0, 0, 0}, x, atan2f(s, c) * lever * on / s), kAheadMost) : Vec3{0, 0, 0};
+}
+static Pose HeldAhead(const Pose& t, Vec3 used, Vec3 now, Vec3 m, float on) {
+    Pose r = t;
+    if (const Vec3 by = HeldAheadTurn(t, used, now, m, on); HrLen(by) > 0) HrTurnAbout(r, HrAt(t, m), by);
     return r;
 }
+// What's added ahead is where your hand is now, less where it was as their game used it
+static const float kAheadEven = 0.03f;
+struct AheadCalm { Vec3 turn = {}, was = {}; double at = -1e9; };
+static Vec3 AheadEven(AheadCalm& c, Vec3 raw, double t, bool before) {
+    if (before) return t > c.at - 0.1 ? c.was : raw;
+    if (t <= c.at + 1e-4 && t > c.at - 0.1) return raw;
+    const double dt = t - c.at;
+    if (dt > 0.1) return c.at = t, c.was = c.turn = raw;
+    c.at = t, c.was = c.turn, c.turn = HrAdd(c.turn, HrAdd(raw, c.turn, -1.f), 1 - expf(-(float)dt / kAheadEven));
+    return c.turn;
+}
+static double SeenEven(double* off, double raw) { return *off = fabs(raw - *off) < 0.06 ? *off + 0.1 * (raw - *off) : raw; }  // their clock against yours
 // 0.52, "high ping should still LOOK good"
 static Pose PullFrom(Pose w, Vec3 main) { w.px -= main.x, w.py -= main.y, w.pz -= main.z; return w; }
 static Pose PullOnto(Pose w, Vec3 main) { w.px += main.x, w.py += main.y, w.pz += main.z; return w; }
@@ -267,6 +296,19 @@ static void HeldFix(HeldBody& b, const Pose& is, const Pose& theirs, const Pose&
 static float HeldPart(float resp, float step, float theirStep) {  // the same share of the way in the same time at another refresh rate
     if (resp >= 1 || !(resp > 0) || !(theirStep > 0.001f)) return resp > 0 && resp < 1 ? resp : 1;
     return 1 - powf(1 - resp, step / theirStep);
+}
+// 0.59 (120, "guns are jittering around more"): theirs has met its walls and what's in their other hand already, in their game
+static HeldAt HeldTheirs(HeldAt a, float near) {
+    if (near < 1) a.want = HrBetween(a.is, a.want, near > 0 ? near : 0);
+    return a;
+}
+static float HeldNear(float was, bool near, float dt) { return near ? fminf(1.f, was + dt / 0.1f) : fmaxf(0.f, was - dt / 0.3f); }
+// Flung round all the same: it goes through everything for a while, longer each time it happens again
+struct HeldFling { double until = -1e9; float next = 1; };
+static void HeldFlung(HeldFling& f, double now) {
+    if (now < f.until) return;
+    if (now - f.until > 5) f.next = 1;
+    f.until = now + f.next, f.next = fminf(4.f, f.next * 2);
 }
 static HeldPull HeldSharePull(const Pose& t, const Pose& shared, float resp, float step) {
     HeldPull r = {};

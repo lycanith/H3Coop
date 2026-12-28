@@ -1,3 +1,4 @@
+static double g_toldAfter = -1;
 // Run by run_parts.sh beside "parts"
 static FClass kInputC{"Input"}, kAttC{"Attachment"}, kMountC{"AttachmentMount"};
 enum { AT_FITS = 0x20, AT_AT = 0x28, AT_NEAR = 0x30, AT_WAIT = 0x34, AT_ON = 0x38, AT_TURNS = 0x40, AT_RAIL = 0x44, AT_SLOT = 0x48, AT_FLIP = 0x4c, AT_INTER = 0x50, AT_SCREWED = 0x58, AT_INDEX = 0x5c };
@@ -62,7 +63,10 @@ static int AttachPlay(bool netHost, double secs) {
         if (g_havePeer) { static uint32_t seq = 0; StatePacket sp = {}; memcpy(sp.magic, "H3C1", 4); sp.version = kProtocol; sp.seq = ++seq; sp.sceneHash = 7; SendNoLoss(&sp, sizeof(sp)); }
         SendEvents(false);
         g_smooth[1] = {0.3f, 1.25f, 0.4f, 0, 0, 0, 1}; g_smooth[2] = {0.3f, 1.2f, 0.4f, 0, 0, 0, 1};
+        static double onAt = 0, toldAt = 0;
         if (host) {
+            if (!onAt && g_attached == 1) onAt = NowSec();
+            if (onAt && !toldAt && items() == 0) toldAt = NowSec(), g_toldAfter = toldAt - onAt;
             if (phase == 0 && t > 0.3) Hover(1, gun);  // seen where it lay: the friend's game puts its own away
             if (phase == 0 && t > 0.5) { phase = 1; Grab(1, gun); }
             if (phase == 1 && t > 4.0) {
@@ -122,6 +126,7 @@ static int AttachPlay(bool netHost, double secs) {
     printf("%s (attach): shared items %d, scopes %d, put on %d, longest doubled %.2f s\n", netHost ? "host" : "join", (int)g_net.size(), Seen("Item_Scope"), g_attached, longest);
     if (host) {
         check(hostOne, "the friend lets go of a scope at the pistol you hold: it's on it, once, and part of it (120)");
+        printf("  (told as part of the pistol %.0f ms after it was on)\n", g_toldAfter * 1000); check(g_toldAfter >= 0 && g_toldAfter < 0.1, "3833: ...and told as part of it at once, so the friend has it to turn without a wait (120)");
         check(right, "...on the right mount, at the place on the rail and the way round they had it (120)");
         check(tip, "...on a thread it's at the tip, to be turned on by hand (120)");
         check(hostAlone, "...and the pistol never left your hand (120)");

@@ -289,9 +289,11 @@ static bool ShownOpen(Il2CppObject* gun) {
         if (i.second.gun && i.second.shown && !i.second.want.locked && il2cpp_gchandle_get_target(i.second.gun) == gun) return true;
     return false;
 }
+static bool LinearHeld(Il2CppObject* gun, bool* full);  // partstate.inc
 static void hk_GunUpdate(Il2CppObject* gun, const MethodInfo* m) {
     bool open = true;
-    Il2CppObject* barrels = AC.breechOk && (ShownOpen(gun) || StateOpen(gun, &open)) ? RefAt(gun, AC.offBarrels) : nullptr;  // a trapdoor's own Update would swing it and throw the case out here too
+    const bool slides = LinearHeld(gun, &open);
+    Il2CppObject* barrels = AC.breechOk && (ShownOpen(gun) || slides || StateOpen(gun, &open)) ? RefAt(gun, AC.offBarrels) : nullptr;  // a trapdoor's own Update would swing it and throw the case out here too
     if (!barrels) return orig_GunUpdate(gun, m);
     void* a[1] = {&open};
     SafeCall(AC.mSetOpen, barrels, a, "opening the chambers of your friend's gun");
@@ -399,7 +401,8 @@ static void ResolveWork(Il2CppClass* F) {
     WK.offTr = FieldOff(F, "leverTransform"), WK.offEnd = FieldOff(F, "leverEnd"), WK.offAxis = FieldOff(F, "leverMotionAxis");
     WK.offResist = FieldOff(F, "leverOpenResistance"), WK.offEjectAt = FieldOff(F, "ejectThreshold"), WK.offEjectResist = FieldOff(F, "ejectResistance");
     WK.offRange = FieldOff(F, "leverAngleRange"), WK.offAnim = FieldOff(F, "leverAnimating"), WK.offAudio = FieldOff(F, "audio");
-    WK.mEject = FindMethod(F, "Eject", 2), WK.mPlay = FindMethod(F, "PlaySound", 2);
+    WK.mEject = FindMethod(F, "Eject", 2), WK.mPlay = nullptr;
+    if (Il2CppClass* M1 = FindClass("Footlong.FirearmModules", "FirearmModule")) WK.mPlay = FindMethod(M1, "PlaySound", 2);  // what a FallingBlock is made from: looked for in itself it was never found, and a friend's lever made no sound
     if (C) WK.mLoaded = FindMethod(C, "Loaded", 0);
     if (P) WK.offSndOpen = FieldOff(P, "_open"), WK.offSndShut = FieldOff(P, "_close");
     WK.offHover = FieldOff(H1, "hoverPos"), WK.offAnimator = FieldOff(H1, "animator"), WK.offNoGrab = FieldOff(H1, "doNotGrab");

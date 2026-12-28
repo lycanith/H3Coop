@@ -353,15 +353,19 @@ static void LobbySeats(double now) {
                 LOG("player %d was sent away before: out again", r.player + 1);
                 return LobbyAway(r.player, GS_AWAY, now);
             }
+    int taken = 1;
+    for (int k = 1; k < kMaxPlayers; k++) taken += !M_.s[k].secret.empty();
+    const bool full = taken >= MostMine();                   // then a seat kept for somebody who quit keeps somebody else out
     for (int k = 1; k < kMaxPlayers; k++) {                  // somebody from the list who isn't there: their seat is for the next one
         MeetSeat& s = M_.s[k];
-        if (s.secret.empty() || !s.detour || MeetLinkUp(s.link)) {
+        if (s.secret.empty() || (!s.detour && !LobbyBackOn()) || MeetLinkUp(s.link)) {
             s.lonely = 0;
             continue;
         }
         if (!s.lonely) s.lonely = now;
-        if (now - s.lonely < 120) continue;
-        LOG("player %d came from the list and hasn't been here for two minutes: their seat is free again", k + 1);
+        if (now - s.lonely < (s.detour || full ? 120 : 600)) continue;
+        if (s.detour) LOG("player %d came from the list and hasn't been here for two minutes: their seat is free again", k + 1);
+        else LOG("player %d hasn't been here for %s minutes: their seat is free again (129)", k + 1, full ? "two" : "ten");
         LobbyFreeSeat(k, true, now);
     }
 }

@@ -1812,8 +1812,22 @@ static void GridsOnPeerInstance() {
 }
 
 // ==== the same page for both ====
-struct PageSeen { GcHandle h; int page; int applied; };
+struct PageSeen { GcHandle h; int page; int applied; int want; };  // want: told while the page before was still sliding, or -1
 static std::vector<PageSeen> g_pagesSeen;
+static void TurnPageTo(size_t i, Il2CppObject* v, int page) {
+    g_pagesSeen[i].applied = page;
+    bool save = true;
+    void* a[2] = {&page, &save};
+    SafeInvoke(EA.mChangePage, v, a, "turning the storage's page");
+    // 77: else the little squares still show the page before
+    if (EA.mInterface && !TEST_SWITCH("PAGEDOTS_OFF")) SafeInvoke(EA.mInterface, v, nullptr, "showing which page it's on");
+    static int logs = 0;
+    if (LogMore(logs, 20)) LOG("storage: your friend turned to page %d; so does yours", page + 1);
+}
+static bool PageSlides(Il2CppObject* v) {  // InVentO.ChangePage does nothing at all while a page slides
+    static const bool off = TEST_SWITCH("PAGEWAIT_OFF");
+    return !off && EA.offChanging && *(bool*)((char*)v + EA.offChanging) && *(int*)((char*)v + EA.offTarget) >= 0;
+}
 static void PagesFrame() {
     if (!EA.offTarget || !EA.mChangePage) return;
     static double last = 0;
@@ -1825,16 +1839,23 @@ static void PagesFrame() {
     if (vs.size() != g_pagesSeen.size() || (vs.size() && il2cpp_gchandle_get_target(g_pagesSeen[0].h) != vs[0])) {
         for (auto& p : g_pagesSeen) il2cpp_gchandle_free(p.h);
         g_pagesSeen.clear();
-        for (auto* v : vs) g_pagesSeen.push_back({il2cpp_gchandle_new(v, false), *(int*)((char*)v + EA.offTarget), -1});
+        for (auto* v : vs) g_pagesSeen.push_back({il2cpp_gchandle_new(v, false), *(int*)((char*)v + EA.offTarget), -1, -1});
         return;
     }
     for (size_t i = 0; i < vs.size(); i++) {
         int page = *(int*)((char*)vs[i] + EA.offTarget);
         PageSeen& p = g_pagesSeen[i];
-        if (page == p.page) continue;
+        if (page == p.page) {
+            if (p.want < 0 || PageSlides(vs[i])) continue;
+            const int want = p.want;
+            p.want = -1;
+            TurnPageTo(i, vs[i], want);
+            continue;
+        }
         p.page = page;
         bool told = page == p.applied;
         p.applied = -1;
+        if (!told) p.want = -1;  // you turned it yourself since
         if (told && !IsHost()) continue;  // the host's: not sent back
         if (!PeerLive()) continue;
         QueueEvent(EV_PAGE, (uint32_t)page, (uint32_t)i | (uint32_t)vs.size() << 8, 0, 0, 0, 0);
@@ -1849,15 +1870,15 @@ static void OnPageEvent(const Ev& e) {
     if (vs.size() != n || i >= n || g_pagesSeen.size() != n || e.a > 999) return;
     Il2CppObject* v = vs[i];
     int page = (int)e.a;
+    g_pagesSeen[i].want = -1;
     if (*(int*)((char*)v + EA.offTarget) == page) return;
-    g_pagesSeen[i].applied = page;
-    bool save = true;
-    void* a[2] = {&page, &save};
-    SafeInvoke(EA.mChangePage, v, a, "turning the storage's page");
-    // 77: else the little squares still show the page before
-    if (EA.mInterface && !TEST_SWITCH("PAGEDOTS_OFF")) SafeInvoke(EA.mInterface, v, nullptr, "showing which page it's on");
-    static int logs = 0;
-    if (LogMore(logs, 20)) LOG("storage: your friend turned to page %d; so does yours", page + 1);
+    if (PageSlides(v)) {
+        g_pagesSeen[i].want = page;
+        static int logs = 0;
+        if (LogMore(logs, 20)) LOG("storage: your friend turned to page %d while yours still slides: right after that", page + 1);
+        return;
+    }
+    TurnPageTo(i, v, page);
 }
 
 // each part says so in the log when it took longer than a frame has: 52

@@ -174,7 +174,7 @@ static float NamesFade(float d) {
 }
 static void NamesFrame(double now) {
     if (NameTagsOff() || g_nm.bad) return;
-    const bool body = (g_dog.visible && Alive(g_dog.go)) || g_ghostVisible;  // hidden: dead, loading, elsewhere
+    const bool body = ((g_dog.visible && Alive(g_dog.go)) || g_ghostVisible) && !PressHidesName(NowSec());  // hidden: dead, loading, elsewhere
     const float dt = g_tag.was && now - g_tag.was < 0.25 ? (float)(now - g_tag.was) : 0.25f;
     g_tag.was = now;
     const bool named = NamesShown();

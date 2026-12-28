@@ -46,7 +46,7 @@ static void MagMixTest(const std::function<void(bool, const char*)>& check) {
     MG.mTick = MI(MM_TICK); MG.mUnaffix = MI(MM_UNAFFIX); MG.offInteg = MMW_INT; MG.offPos = 0x20; MG.offLockAt = MMW_LOCKAT;
     il2cpp_runtime_invoke = MagMixInvoke;
     auto& magEntry = g_partnerParts[kMagPart]; auto heldWas = magEntry.held;
-    const bool trace = getenv("MM_TRACE"); const int only = getenv("MM_SEED") ? atoi(getenv("MM_SEED")) : 0, steps = getenv("MM_STEPS") ? atoi(getenv("MM_STEPS")) : 4000, seeds = getenv("MM_SEEDS") ? atoi(getenv("MM_SEEDS")) : 30;
+    double frameTook = 0.011, clock = NowSec(); const int reps = getenv("MM_REPS") ? atoi(getenv("MM_REPS")) : 1; const bool trace = getenv("MM_TRACE"); const int only = getenv("MM_SEED") ? atoi(getenv("MM_SEED")) : 0, steps = getenv("MM_STEPS") ? atoi(getenv("MM_STEPS")) : 4000, seeds = getenv("MM_SEEDS") ? atoi(getenv("MM_SEEDS")) : 30;
     enum { F_OWNER, F_ROUNDS, F_TWO, F_STUCK, F_N }; int fails[F_N] = {}; enum { D_PUSH, D_HOLD, D_OUT, D_IN, D_PUP, D_GIFT, D_OWNIN, D_OWNOUT, D_GUN, D_LATE, D_FIRE, D_AGAIN, D_QUIET, D_N }; int did[D_N] = {}; timespec r0, r1; clock_gettime(CLOCK_MONOTONIC, &r0);
     const uint32_t fid[2] = {1302, 1306}, oid[2] = {1304, 1305};
     auto puppetOn = [](FObj* gp) { TestPuppet(1, gp); };  // partmag.inc of the tests
@@ -54,9 +54,10 @@ static void MagMixTest(const std::function<void(bool, const char*)>& check) {
     auto clean = [&]() {
         Drop(0); Drop(1); g_held[0] = {}; g_held[1] = {}; g_ms.grip = g_ms.push = g_ms.button = false; puppetOn(nullptr); myPuppet(false); magEntry.held = heldWas; EndHold(1, PE_GONE, NowSec()); g_net.clear(); g_net.reserve(16); M.out.clear(); g_partnerReqs.clear(); g_partnerDone.clear(); g_magGifts.clear(); g_magTell.clear();
         for (int h = 0; h < 2; h++) { g_magNat[h] = {}; g_magIn[h] = {}; g_magSlide[h] = {}; g_magSlideTheir[h] = {}; g_magTheir[h] = {}; g_magOut[h] = {}; g_magOff[h] = {}; g_magSlideSaid[h].ends = 0; } for (auto& r : g_magShow) r = MagShow(); g_magSoft.clear(); g_magNatBad = 0; for (auto& t : g_theirPart) t = TheirPart(); };
-    for (int seed = only ? only : 1; seed <= (only ? only : seeds); seed++) {
+    for (int n = 0, many = only ? 1 : seeds; n < many * reps; n++) {  // MM_REPS=n: so many times, each with pictures a hair longer
+        const int seed = only ? only : 1 + n % many; frameTook = 0.011 + 2e-6 * (n / many);
         uint32_t rs = 6151u * (uint32_t)seed + 29; auto R = [&](int n) { rs ^= rs << 13; rs ^= rs >> 17; rs ^= rs << 5; return (int)(rs % (uint32_t)n); };
-        int step = 0, firstBad = 0, stillAt[2][2] = {{-1, -1}, {-1, -1}}; auto fail = [&](int k, const char* what) { fails[k]++; if (firstBad++ < 3) printf("  magmix: seed %d step %d: %s (MM_SEED=%d)\n", seed, step, what, seed); };
+        int step = 0, firstBad = 0, stillAt[2][2] = {{-1, -1}, {-1, -1}}; auto fail = [&](int k, const char* what) { fails[k]++; if (firstBad++ < 3) printf("  magmix: seed %d step %d: %s (MM_SEED=%d, picture %d)\n", seed, step, what, seed, n / many + 0); };
         if (trace) printf("  magmix begins: %d\n", seed);
         clean(); const int kind = seed % 5;
         g_havePeer = g_haveRemote = true; g_mySession = 6; E.peerSession = 5; g_netLevel = 7; g_ms = MagSim(); g_ms.sides = kind == 4 ? 1 : 3;
@@ -94,7 +95,7 @@ static void MagMixTest(const std::function<void(bool, const char*)>& check) {
             d -= pu ? fmaxf(0.f, fminf(0.3f, d - (y - 0.82f) / 0.08f)) : ownOn ? 0.1f : 0.25f; if (d > 0) return;
             Unjoin(w2); if (ownOn && !pu) ownMag = i, ownOn = false, did[D_OWNOUT]++; if (pu) gift = i, giftAge = 0; };
         auto frame = [&](bool calm) {
-            g_skew += 0.011; const double now = NowSec(); g_lastRecv = now; if (!R(3) || calm) tell();
+            clock += frameTook, g_skew += clock - NowSec(); const double now = clock;  /* its own clock: a PC that's busy changes nothing */ g_lastRecv = now; if (!R(3) || calm) tell();
             const Vec3 at = {500, y, 0}; hand->pos = hp->pos = g_handT[1]->pos = at; const int fm = friendMag();
             for (int i = 0; i < 2; i++) { NetItem *f = NetById(fid[i]), *o = NetById(oid[i]); f->heldLocal = f->mine && (fm == i || (friendHas && inWell(0, i))); f->heldHand = fm == i ? 1 : 9; if (f->mine && fm == i && g_magNat[1].mag != f->id) mag[i][0]->go->pos = at; else if (f->mine && g_magNat[1].mag != f->id && KeyVrb(f->key) == f->key) mag[i][0]->go->pos = {500, -5, (float)i};
                 o->heldLocal = o->mine && (ownMag == i || (ownHeld && inWell(1, i))); o->heldHand = 9; if (o->mine) o->lastKind = inWell(1, i) ? NK_ITEM : ownMag == i ? NK_LEFT : NK_WORLD, o->lastParent = inWell(1, i) ? 1303 : 0; if (f->mine) f->lastKind = inWell(0, i) && mine(1301) ? NK_ITEM : fm == i ? NK_RIGHT : NK_WORLD, f->lastParent = f->lastKind == NK_ITEM ? 1301 : 0; }
@@ -114,7 +115,7 @@ static void MagMixTest(const std::function<void(bool, const char*)>& check) {
             if (g_magSlideSaid[1].sentAt != slideSaid && g_magSlideSaid[1].last.kind == PK_MAG) { slideSaid = g_magSlideSaid[1].sentAt; HandEntry e = g_magSlideSaid[1].last; e.id = 1303; e.a[1] = (float)swapV((uint32_t)e.a[1]); char buf[12 + sizeof(e)]; memcpy(buf, "H3J1", 4); memcpy(buf + 4, &E.peerSession, 4); memcpy(buf + 8, &g_netLevel, 4); memcpy(buf + 12, &e, sizeof(e)); if (R(100) >= 30) OnPartPacket(buf, sizeof(buf)); }
             for (int round = 0; round < 2; round++) {
                 std::vector<std::string> l; for (auto& f : M.out) l.push_back(f.data); M.out.clear();
-                for (auto& s : l) { const uint8_t t = s[0]; if (t != NM_PLEASE && t != NM_ANSWER && t != NM_CLAIM && t != NM_KEEP && t != NM_YES && t != NM_GONE) continue; const uint32_t id = swapId(s, 1); const int dir = id == 1301 || id == 1302 || id == 1306 ? 0 : 1; if (t == NM_PLEASE) swapId(s, 19); if (t == NM_ANSWER) swapId(s, 20);
+                for (auto& s : l) { const uint8_t t = s[0]; if (t != NM_PLEASE && t != NM_ANSWER && t != NM_CLAIM && t != NM_KEEP && t != NM_YES && t != NM_GONE && t != NM_ROUNDS) continue; const uint32_t id = swapId(s, 1); const int dir = id == 1301 || id == 1302 || id == 1306 ? 0 : 1; if (t == NM_PLEASE) swapId(s, 19); if (t == NM_ANSWER) swapId(s, 20);
                     uint32_t gave = 0; if (s.size() >= 24) memcpy(&gave, &s[20], 4); if (t == NM_ANSWER && s[13] == 1 && s[18] && pup >= 0 && gave == fid[pup]) /* that one: their real hand may still have the other one, that nobody took yet */ fail(F_TWO, "taken out for the friend with their real hand on it"); if (trace) printf("  %d: %s says %d for %u, what %d, yes %d\n", step, dir ? "owner" : "friend", t, id, s.size() > 13 ? s[13] : 0, s.size() > 18 ? s[18] : 0);
                     post(dir, s, now); if ((t == NM_PLEASE || t == NM_ANSWER) && !R(8)) post(dir, s, now); }
                 for (int dir = 0; dir < 2; dir++) while (!wire[dir].empty() && wire[dir].front().at <= now) {

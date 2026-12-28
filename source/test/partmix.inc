@@ -31,7 +31,7 @@ static void PartMixTest(const std::function<void(bool, const char*)>& check) {
     FObj *hand = g_hand[1], *hp = New(&kTr), *goWas = hand->go; Vec3 handWas = hand->pos, htWas = g_handT[1]->pos; auto rotWas = hand->rot; uint32_t levelWas = g_netLevel; auto held0 = g_held[0], held1 = g_held[1]; double skewWas = g_skew;
     PT.tried = PT.ok = true; PT.offHover = 0x30; PT.offAnimator = 0; PT.offNoGrab = 0; PT.mGrip = MI(RT_GRIP); PT.mTrigger = PT.mSetGrab = PT.mTimerSet = nullptr;
     IT.offHoldInteractable = O_HOLD_IN; g_netPlayer = (Il2CppObject*)g_player; hand->go = nullptr; hand->rot = {0, 0, 0, 1}; FLD(hand, 0x30, FObj*) = hp; NA.SelfLoading = (Il2CppClass*)&kFirearm; AC = ActApi(); AC.tried = true;
-    RK = RackApi(); RK.ok = !getenv("RACK_OFF"); RK.handleType = (Il2CppObject*)&kRackH;
+    PC2.tried = true; RK = RackApi(); RK.ok = !getenv("RACK_OFF"); RK.handleType = (Il2CppObject*)&kRackH;
     RK.hGun = RH_GUN; RK.hBolt = RH_BOLT; RK.hRef = RH_REF; RK.hMax = RH_MAX; RK.hDir = RH_DIR; RK.hScale = RH_SCALE; RK.hType = RH_TYPE; RK.hPoints = RH_POINTS; RK.hAnim = RH_ANIM; RK.hPos = RH_POS; RK.hVel = RH_VEL; RK.hHeld = RH_HELD; RK.hAnimDir = RH_ADIR;
     RK.gpGrab = 0x20; RK.gBolts = RG_BOLTS; RK.cOne = 0x20; RK.cMany = 0x28; RK.bLen = RB_LEN; RK.bPos = RB_POS; RK.bVel = RB_VEL; RK.bAcc = RB_ACC; RK.bMain = RB_MAIN; RK.bBuffer = RB_BUF; RK.bAnim = RB_ANIM;
     RK.aTr = RA_TR; RK.aCustom = RA_CUSTOM; RK.aStart = RA_START; RK.mMove = MI(RT_MOVE); RK.mDraw = MI(RT_DRAW); RK.mAnim = MI(RT_ANIM);

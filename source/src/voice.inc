@@ -12,7 +12,7 @@ static bool VoiceOff() {
 enum MicState : int { MIC_SHUT, MIC_OPENING, MIC_OPEN, MIC_FAILED };
 static struct {
     std::atomic<bool> want{false}, runs{false};
-    std::atomic<int> state{MIC_SHUT}, error{0};
+    std::atomic<int> state{MIC_SHUT}, error{0}, rate{0};
     std::atomic<uint32_t> zeros{0};  // samples in a row that are exactly nothing: no microphone behind it
     VoiceRing ring;
 } g_mic;
@@ -27,13 +27,22 @@ static void MicListen() {
 #undef AA
     void *b = nullptr, *s = nullptr;
     int r = -1;
+    VoiceTurn turn;
     if (_createStreamBuilder && StreamBuilder_setDirection && StreamBuilder_setFormat && StreamBuilder_setChannelCount && StreamBuilder_setSampleRate && StreamBuilder_openStream && StreamBuilder_delete &&
         Stream_requestStart && Stream_read && Stream_requestStop && Stream_close && Stream_getSampleRate && Stream_getChannelCount && Stream_getFormat && !(r = _createStreamBuilder(&b))) {
-        StreamBuilder_setDirection(b, 1), StreamBuilder_setFormat(b, 1), StreamBuilder_setChannelCount(b, 1), StreamBuilder_setSampleRate(b, kVoRate);  // input; 16 bit
+        StreamBuilder_setDirection(b, 1), StreamBuilder_setFormat(b, 1), StreamBuilder_setChannelCount(b, 1);  // input; 16 bit
         if (StreamBuilder_setInputPreset) StreamBuilder_setInputPreset(b, 7);  // voice: a headset takes its own sound out again
-        r = StreamBuilder_openStream(b, &s);
+        for (int rate : {kVoRate, 48000, 16000}) {  // not every microphone has every rate
+            StreamBuilder_setSampleRate(b, rate), s = nullptr;
+            r = StreamBuilder_openStream(b, &s);
+            const int is = r ? 0 : Stream_getSampleRate(s);
+            if (!r && (Stream_getChannelCount(s) != 1 || Stream_getFormat(s) != 1 || is < 8000 || is > 48000)) r = -2;
+            turn.from = is;
+            if (!r) break;
+            if (s) Stream_close(s), s = nullptr;
+        }
         StreamBuilder_delete(b);
-        if (!r && (Stream_getSampleRate(s) != kVoRate || Stream_getChannelCount(s) != 1 || Stream_getFormat(s) != 1)) r = -2;
+        g_mic.rate = r ? 0 : turn.from;
         if (!r) r = Stream_requestStart(s);
     }
     if (!r) {
@@ -49,7 +58,8 @@ static void MicListen() {
             for (int i = 0; i < k; i++) some |= x[i] != 0;
             if (some) g_mic.zeros = 0;
             else g_mic.zeros += k;
-            if (k > 0) g_mic.ring.put(x, k);  // nobody takes it, a level loads: gone
+            int16_t y[320];
+            if (k > 0) g_mic.ring.put(y, turn.run(x, k, y));  // nobody takes it, a level loads: gone
         }
         Stream_requestStop(s);
     }
@@ -109,7 +119,7 @@ static PerFriend<VoiceMouth> g_mouthOf;
 #define g_mouth g_mouthOf[g_who]
 static struct {
     bool read = false, on = false, told = false, asked = false, allowed = false, talks = false;
-    bool radio = false;      // held just now (voicewrist.inc)
+    bool radio = false, head = false;  // held just now: on the wrist (voicewrist.inc), at your head (headradio.inc)
     double askedAt = 0, lookAt = 0, triedAt = -1e9, sumAt = 0;
     const MethodInfo *has = nullptr, *ask = nullptr;
     int was = MIC_SHUT, sent = 0;
@@ -151,29 +161,36 @@ static void VoiceShut() {
     if (g_mouth.ch) VS.stop(g_mouth.ch);
     g_mouth.ch = nullptr;
 }
+static int VoiceChannel(VoiceIn& in, void*& dsp, void*& to) {  // a channel that plays what's in there, still paused. 0: it's there
+    Il2CppObject* core = SafeInvoke(VS.core, nullptr, nullptr, "voice chat");
+    void *sys = core ? *(void**)((char*)core + 0x10) : nullptr, *ch = nullptr;
+    int a = 0, b = 0, r = sys ? 0 : -1;
+    if (!r && !dsp) {
+        VoiceDspDesc d;
+        d.read = VoiceFill, d.user = &in;
+        if (!VS.rates(sys, &VS.rate, &a, &b) && VS.rate < 8000) VS.rate = 48000;
+        if (!(r = VS.createDsp(sys, &d, &dsp))) VS.format(dsp, 0, 1, 2);  // one channel, mono
+        else dsp = nullptr;
+    }
+    if (!r) r = VS.playDsp(sys, dsp, nullptr, 1, &ch);
+    if (r || !ch) return dsp = nullptr, r ? r : -1;
+    to = ch;
+    return 0;
+}
+static bool VoiceLoudThere();
+static float VoiceWant();
 static bool VoiceMouthOpen(bool flat, double now) {
     if (g_mouth.ch || now - g_mouth.tryAt < 2) return g_mouth.ch;
     g_mouth.tryAt = now;
     if (!VoiceSounds()) return false;
-    Il2CppObject* core = SafeInvoke(VS.core, nullptr, nullptr, "voice chat");
-    void *sys = core ? *(void**)((char*)core + 0x10) : nullptr, *ch = nullptr;
-    int a = 0, b = 0, r = sys ? 0 : -1;
-    if (!r && !g_mouth.dsp) {
-        VoiceDspDesc d;
-        d.read = VoiceFill, d.user = &g_mouth.in;
-        if (!VS.rates(sys, &VS.rate, &a, &b) && VS.rate < 8000) VS.rate = 48000;
-        if (!(r = VS.createDsp(sys, &d, &g_mouth.dsp))) VS.format(g_mouth.dsp, 0, 1, 2);  // one channel, mono
-        else g_mouth.dsp = nullptr;
-    }
-    if (!r) r = VS.playDsp(sys, g_mouth.dsp, nullptr, 1, &ch);
-    if (r || !ch) {
-        g_mouth.dsp = nullptr;
+    void* ch = nullptr;
+    if (const int r = VoiceChannel(g_mouth.in, g_mouth.dsp, ch)) {
         if (LogMore(g_mouth.logs, 5)) LOG("voice chat: player %d can't be heard: the sound engine says %d", TheirNumber() + 1, r);
         return false;
     }
     g_mouth.ch = ch;
     Vec3 at = VoiceHead(), still = {0, 0, 0};
-    VoiceFlat(flat), VS.range(ch, 4, 60), VS.doppler(ch, 0), VS.priority(ch, 0), VS.volume(ch, 1), VS.place(ch, &at, &still);
+    VoiceFlat(flat), VS.range(ch, VoiceLoudThere() ? 8 : 4, 60), VS.doppler(ch, 0), VS.priority(ch, 0), VS.volume(ch, 1), VS.place(ch, &at, &still);
     VS.pause(ch, 0);
     if (LogMore(g_mouth.logs, 5)) LOG("voice chat: player %d is heard%s", TheirNumber() + 1, flat ? ", over the radio" : "");
     return true;
@@ -207,6 +224,7 @@ static void OnVoicePacket(const char* buf, size_t n) {
     memcpy(&p, buf, n);
     const bool radio = p.flags & VF_RADIO;
     if (g_mouth.session != M.inSession) g_mouth.session = M.inSession, g_mouth.in.any = false;
+    g_mouth.in.want = VoiceWant();
     if (VoiceMuted(TheirNumber()) || (!radio && !FriendHere()) || !g_mouth.in.packet(p, n)) return;
     const double now = NowSec();
     g_mouth.heardAt = now;
@@ -225,6 +243,25 @@ static void VoiceMic(bool on) {
     if (on) g_vo.asked = false, g_vo.triedAt = -1e9;
     SwitchKeep("mic", "# mic: 1 = others hear you (voice chat), 0 = your microphone is closed (also on the wrist menu)\n", "your microphone", on);
 }
+// How loud the others are for you: a setting of your own
+static int g_voLoud = -1;
+static bool VoiceLoudThere() { return !VoiceOff() && !TEST_SWITCH("VOICELOUD_OFF"); }
+static int VoiceLoud() {  // 0 quieter, 1 normal, 2 louder
+    if (g_voLoud < 0 && g_dataDir[0]) g_voLoud = std::max(0, std::min(2, SwitchNumber("voices", 1)));
+    return g_voLoud < 0 ? 1 : g_voLoud;
+}
+static float VoiceWant() {
+    // VOICESOFT_OFF
+    static const bool as63 = TEST_SWITCH("VOICESOFT_OFF");
+    static const float to[2][3] = {{3500, 5250, 9000}, {3500, 7000, 11000}};
+    return VoiceLoudThere() ? to[as63][VoiceLoud()] : 0;
+}
+static void VoiceLoudNext() {
+    g_voLoud = (VoiceLoud() + 1) % 3;
+    LOG("voice chat: others are %s for you from now on", g_voLoud == 0 ? "quieter" : g_voLoud == 1 ? "as loud as usual" : "louder");
+    SwitchWrite("voices", "# voices: how loud others are in voice chat, 0 = quieter, 1 = normal, 2 = louder (also on the wrist menu)\n", "how loud voices are", g_voLoud);
+}
+static const char* VoiceLoudSays() { return VoiceLoud() == 0 ? TX("Quieter") : VoiceLoud() == 1 ? TX("Normal") : TX("Louder"); }
 // For the wrist menu: how it stands
 static const char* VoiceSays() {
     if (!VoiceMicOn()) return TX("Muted");
@@ -252,9 +289,56 @@ static bool VoiceAllowed(double now) {  // Android asks the player once; whoever
     }
     return g_vo.allowed || (g_vo.asked && now - g_vo.askedAt > 6);  // no answer: trying does no harm, it fails or is silent
 }
+// ==== what you hear of your own radio ====
+static struct {
+    VoiceIn in;
+    VoiceRadio fx;
+    void *dsp = nullptr, *ch = nullptr;
+    bool air = false, told = false;           // they hear you now; it was said that there's no microphone
+    double heldAt = 0, shutAt = 0, openAt = -1e9, tryAt = -1e9;
+    int bloops = 0;
+} g_ear;
+static void EarShut() {
+    if (g_ear.ch) VS.stop(g_ear.ch);
+    g_ear.ch = nullptr;
+}
+static void EarBloop(int kind, double now) {
+    static const bool off = TEST_SWITCH("RADIOBLOOP_OFF");
+    if (off || !VoiceSounds()) return;
+    int plays = 1;
+    if (g_ear.ch && (VS.playing(g_ear.ch, &plays) || !plays)) g_ear.ch = nullptr;  // taken away
+    if (!g_ear.ch) {
+        if (now - g_ear.tryAt < 2) return;
+        g_ear.in.ring.skip(VoiceRing::N);  // what's left of an earlier one: nobody reads it just now
+        if (VoiceChannel(g_ear.in, g_ear.dsp, g_ear.ch)) return void(g_ear.tryAt = now);
+        VS.mode(g_ear.ch, 0x8), VS.priority(g_ear.ch, 0), VS.volume(g_ear.ch, 1), VS.pause(g_ear.ch, 0);
+    }
+    if (g_ear.in.ring.here() > 300u * kVoMs) return;  // clicked again and again
+    int16_t s[130 * kVoMs];
+    static const bool notes = TEST_SWITCH("RADIOSTATIC_OFF");
+    g_ear.in.ring.put(s, notes ? g_ear.fx.bloop(s, kind) : g_ear.fx.keyed(s, kind)), g_ear.in.ended.store(true), g_ear.bloops++;
+    g_ear.shutAt = now + 1;
+}
+static void EarFrame(bool held, bool wants, double now) {  // held: you hold the radio; wants: the microphone is allowed and asked for
+    if (g_mic.want && g_mic.state == MIC_OPEN) g_ear.openAt = now;
+    const bool air = held && now - g_ear.openAt < (g_ear.air ? 0.4 : 0.001);  // let go and pressed again at once: it opens anew
+    static int logs = 0;
+    if (!held) g_ear.heldAt = now, g_ear.told = false;
+    if (air != g_ear.air) {
+        g_ear.air = air;
+        EarBloop(air ? 0 : 1, now);
+        if (LogMore(logs, 20)) LOG("voice chat: you're %s", air ? g_vo.head ? "on the radio, your hand at your head" : "on the radio, by the wrist menu" : "off the radio");
+    } else if (held && wants && !air && !g_ear.told && now - g_ear.heldAt > 1.5) {  // it opens within some hundredths of a second
+        g_ear.told = true;
+        EarBloop(2, now);
+        NoticeSay(TX("Your radio can't hear you: no microphone"), 4, true);
+        if (LogMore(logs, 20)) LOG("voice chat: you hold the radio, but there's no microphone");
+    }
+    if (g_ear.ch && !g_ear.air && now > g_ear.shutAt) EarShut();
+}
 static void VoiceFrame(double now) {  // before the frame's packets go out
     if (VoiceOff()) return;
-    const bool with = g_cfg.mode != Config::OFF && AnyLive(), on = VoiceMicOn(), radio = with && g_vo.radio;
+    const bool with = g_cfg.mode != Config::OFF && AnyLive(), on = VoiceMicOn(), radio = with && (g_vo.radio || g_vo.head);
     if (with && !g_vo.told) {
         g_vo.told = true;
         if (!on && SwitchNumber("mic", -1) < 0) NoticeSay(TX("Your microphone is off. Turn it on from your wrist menu"), 7, true);
@@ -266,8 +350,9 @@ static void VoiceFrame(double now) {  // before the frame's packets go out
     if (is != g_vo.was) {
         g_vo.was = is;
         static int logs = 0;
-        if (is != MIC_OPENING && LogMore(logs, 20)) LOG("voice chat: your microphone is %s", is == MIC_OPEN ? "open" : is == MIC_SHUT ? "closed" : ("not there: " + std::to_string(g_mic.error)).c_str());
+        if (is != MIC_OPENING && LogMore(logs, 20)) LOG("voice chat: your microphone is %s", is == MIC_OPEN ? ("open, " + std::to_string(g_mic.rate) + " a second").c_str() : is == MIC_SHUT ? "closed" : ("not there: " + std::to_string(g_mic.error)).c_str());
     }
+    EarFrame(radio, want, now);
     auto send = [&](const VoicePacket& p, size_t n) {
         g_vo.sent++;
         bool all = p.flags & VF_RADIO;
@@ -290,7 +375,7 @@ static void VoiceFrame(double now) {  // before the frame's packets go out
         static int logs = 0;
         uint32_t came = 0, lost = 0, gaps = 0, wait = 0;
         EachFriend([&] { auto& m = g_mouth.in; came += m.came, lost += m.lost, gaps += m.gaps, wait = std::max(wait, m.need.load()), m.came = m.lost = 0, m.gaps = 0, m.seen = 0; });
-        if ((g_vo.sent || came) && LogMore(logs, 30)) LOG("voice chat: a minute: %d packets sent, %u came, %u lost, ran dry %u times, heard %u ms late; your room is %.0f loud", g_vo.sent, came, lost, gaps, wait / 16, g_vo.out.quiet);
+        if ((g_vo.sent || came) && LogMore(logs, 30)) LOG("voice chat: a minute: %d packets sent, %u came, %u lost, ran dry %u times, heard %u ms late; your room is %.0f loud", g_vo.sent, came, lost, gaps, wait / kVoMs, g_vo.out.quiet);
         g_vo.sent = 0;
     }
 }

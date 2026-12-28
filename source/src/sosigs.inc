@@ -195,6 +195,31 @@ static void PlacePart(EnemyInfo& e, Il2CppObject* body, uint32_t i, Vec3 pos, Qu
     if (rb && H.mRbLinVel) ((void (*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(H.mRbLinVel))(rb, v, H.mRbLinVel);
     e.lastVel[i] = v;  // our doing, nobody's push
 }
+// 155: torn again and again
+static void StandElsewhere(EnemyInfo& e, Il2CppObject* body, double now) {
+    static const bool off = TEST_SWITCH("RESTAND_OFF");
+    Il2CppObject* nav = nullptr;
+    Il2CppObject* t = off || !S.moveOk || e.mends < 2 ? nullptr : EnemyFeet(e.sosig, &nav);
+    Vec3 core;
+    if (!t || !nav || !PartPos(body, 2, &core)) return;
+    const bool leads = Leads() || !PeerLive();
+    if (!leads && now - e.hostAt > 1.0) return;
+    Vec3 feet = leads ? GetPos(t) : e.hostPos, at;
+    if (!SaneF(feet.x) || !SaneF(feet.y) || !SaneF(feet.z)) return;
+    bool aside = false;
+    for (int i = 0; leads && e.mends > 2 && i < 8 && !aside; i++) {
+        const float turn = (float)(e.mends + i) * 0.7853982f, far = e.mends > 4 ? 2.5f : 1.3f;
+        if (!WalkFloor({feet.x + sinf(turn) * far, feet.y, feet.z + cosf(turn) * far}, 0.6f, &at)) continue;
+        const float dx = at.x - feet.x, dz = at.z - feet.z;
+        aside = fabsf(at.y - feet.y) < 0.6f && dx * dx + dz * dz > 0.8f;  // on this floor, and not the same spot again
+    }
+    if (!aside) at = feet;
+    ((void (*)(Il2CppObject*, Vec3, Vec3, const MethodInfo*))MethodPtr(S.mTeleport))(body, core, {at.x, at.y + g_coreHeight, at.z}, S.mTeleport);
+    ((bool (*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(S.mWarp))(nav, at, S.mWarp);
+    static int logs = 0;
+    if (LogMore(logs, 30)) LOG("155: that enemy (%08x) was torn %d times in a row, its middle %.1f m above its feet: all of it stands %s now", e.netId, e.mends, core.y - feet.y,
+        !leads ? "where the host's does" : aside ? "a step aside" : "where its feet are");
+}
 // Both games, some times a second: joined parts far apart for half a second are put together again
 static void KeepTogether(EnemyInfo& e, Il2CppObject* body, double now) {
     static const bool off = TEST_SWITCH("MENDPARTS_OFF");
@@ -216,6 +241,7 @@ static void KeepTogether(EnemyInfo& e, Il2CppObject* body, double now) {
     }
     if (!e.apartSince) e.apartSince = now;
     if (now - e.apartSince < 0.5 || now - e.mendAt < 1.0) return;
+    e.mends = now - e.mendAt < 5.0 ? e.mends + 1 : 1;
     e.mendAt = now;
     bool mine = now - e.gripMineAt < 0.3, theirs = now - e.gripAt < 0.3, stands = BodyState(body) == 0 && !BodyDead(body);
     auto joined = [&](uint32_t i) { return i && i < kBodyLinks && have[i] && have[i - 1] && StillJoined(body, i); };
@@ -246,6 +272,7 @@ static void KeepTogether(EnemyInfo& e, Il2CppObject* body, double now) {
         LOG("98: an enemy (%08x) was stretched, its parts %.1f m apart: put together again (%s, %s, %s)", e.netId, worst,
             BodyDead(body) ? "dead" : stands ? "standing" : "lying", mine ? "in your hand" : theirs ? "in your friend's hand" : "nobody holds it",
             Leads() ? "host" : now - e.bodyAt < 0.3 ? "its parts follow the host's" : "its parts follow nobody");
+    if (stands && !mine && !theirs) StandElsewhere(e, body, now);
 }
 
 // 75: clothes that stretch where a Sosig is torn, though its body is drawn torn

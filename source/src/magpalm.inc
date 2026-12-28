@@ -1,7 +1,19 @@
 // ==== palming: two magazines in one hand ====
 // MagazinePalming, one on each magazine
 
-static struct { bool tried = false, ok = false; Il2CppObject* type = nullptr; size_t offMag = 0, offIndex = 0, offOther = 0, offTimer = 0; const MethodInfo* mStop = nullptr; } PLM;
+static struct {
+    bool tried = false, ok = false;
+    Il2CppObject* type = nullptr;
+    size_t offMag = 0, offIndex = 0, offOther = 0, offTimer = 0, offInts = 0, offRegrab = 0, offLimits = 0, offMargin = 0, offMain = 0, offGrip = 0;
+    const MethodInfo *mStop = nullptr, *mRecent = nullptr, *mNearest = nullptr;
+} PLM;
+// 0.66 Why the fixes before didn't hold: they took the two apart at the well and imitated the rest
+static struct { uint32_t mag = 0, in = 0; Pose rel = {}; double at = 0, emptyAt = 0; } g_palmKeep[2];  // one that waits beside your hand (PalmKeepFrame)
+// So their game had it "lie on" that gun and took it, five times out of five, before the first one was in
+static int PalmKeepHand(uint32_t id) {
+    if (!id || (g_palmKeep[0].mag != id && g_palmKeep[1].mag != id) || !PieceOn("PALMTOLD_OFF")) return -1;
+    return g_palmKeep[0].mag == id ? 0 : 1;
+}
 static bool g_palmAway[2] = {};       // the two in your hand were away from their wells since you took the second one
 static void ResolvePalm() {
     PLM.tried = true;
@@ -9,8 +21,34 @@ static void ResolvePalm() {
         PLM.type = TypeObj(C), PLM.offMag = FieldOff(C, "_magazine"), PLM.offIndex = FieldOff(C, "ActiveMagPalmIndex");
         PLM.offOther = FieldOff(C, "OtherMagazinePalming"), PLM.offTimer = FieldOff(C, "_disabledTimer"), PLM.mStop = FindMethod(C, "StopMagPalming", 0);
     }
+    if (Il2CppClass* C = FindClass("Footlong", "MagazinePalming")) PLM.offInts = FieldOff(C, "_magPalmingInteractions"), PLM.offMain = FieldOff(C, "IsPrimary");
+    if (Il2CppClass* C = FindClass("Footlong", "MagazinePalming/MagPalmInteraction")) PLM.offRegrab = FieldOff(C, "_regrabAfter"), PLM.offGrip = FieldOff(C, "_magazinePalmGrabPoint");
+    if (Il2CppClass* C = FindClass("Footlong", "Magazine")) PLM.mRecent = FindMethod(C, "get_RecentlyRemoved", 0);
+    if (Il2CppClass* C = FindClass("Footlong", "MagazineWell")) PLM.mNearest = FindMethod(C, "GetNearestNormalizedPosition", 2), PLM.offLimits = FieldOff(C, "_magazineRotationLimits"), PLM.offMargin = FieldOff(C, "_insertionMargin");
+    LOG("two palmed magazines at your friend's gun, by the well's own rule: recently out %d, how deep %d, how turned %d, the grip after it %d (121)", PLM.mRecent != nullptr, PLM.mNearest != nullptr, PLM.offLimits != 0, PLM.offInts && PLM.offRegrab);
     PLM.ok = PLM.type && PLM.offMag && PLM.offIndex && PLM.offOther && PLM.mStop;
     LOG("a magazine palmed out of your friend's gun: %s (121)", !PLM.ok ? "missing" : PieceOn("MAGPALM_OFF") ? "on" : "off");
+}
+// 0.65 Would the game's own well take it, as it's held now?
+static bool PalmWellOn() { return PieceOn("PALMWELL_OFF"); }
+static const char* WellWhyNot(Il2CppObject* w, Il2CppObject* m) {
+    if (PLM.mRecent && BoxedTrue(SafeInvoke(PLM.mRecent, m, nullptr, "was a magazine just taken out"))) return "it just came out";
+    const Pose a = WellPose(w), b = GoPose(CallObj0(H.mCompGameObject, m));
+    Il2CppObject* lim = PLM.offLimits ? RefAt(w, PLM.offLimits) : nullptr;
+    for (uint32_t i = 0, c = lim ? il2cpp_array_length(lim) : 0; i < c && i < 16; i++) {
+        float v[7];  // RotationCheck: wellDirection, magazineDirection, minimumDot
+        memcpy(v, (char*)lim + 0x20 + i * sizeof(v), sizeof(v));
+        const Pose x = PoseMul({0, 0, 0, a.qx, a.qy, a.qz, a.qw}, {v[0], v[1], v[2], 0, 0, 0, 1}), y = PoseMul({0, 0, 0, b.qx, b.qy, b.qz, b.qw}, {v[3], v[4], v[5], 0, 0, 0, 1});
+        if (x.px * y.px + x.py * y.py + x.pz * y.pz < v[6]) return "it's turned too far";
+    }
+    if (PLM.mNearest) {
+        Vec3 p = PosOf(b);
+        float q[4] = {b.qx, b.qy, b.qz, b.qw};
+        void* in[2] = {&p, q};
+        Il2CppObject* r = SafeInvoke(PLM.mNearest, w, in, "how deep a magazine is");
+        if (r && *(float*)((char*)r + 0x10) < -(PLM.offMargin ? fabsf(*(float*)((char*)w + PLM.offMargin)) : 0.f)) return "it isn't at the mouth yet";
+    }
+    return nullptr;
 }
 static bool MagPalmOn() { return PLM.ok && PieceOn("MAGPALM_OFF"); }
 static Il2CppObject* PalmOf(Il2CppObject* mag) {
@@ -36,11 +74,60 @@ static int PalmHand(Il2CppObject* key) {  // whose hand of yours holds the body 
     }
     return -1;
 }
+// Your hand is closed round one magazine, right at the one in their gun, and nothing comes of it: why
+static void PalmWhyNot(int h, double now) {
+    static double since[2] = {}, said[2] = {};
+    Il2CppObject* ih = g_netPlayer && MagPalmOn() ? HandOf(g_netPlayer, h) : nullptr;
+    NetItem *mine = nullptr, *theirs = nullptr;
+    if (UAlive(ih) && now - said[h] > 5) for (auto& n : g_net) if (n.mine && n.heldLocal && n.heldHand == h && UAlive(n.key) && MagOf(n.key)) mine = &n;
+    if (mine && (!PT.mTrigger || !PT.mGrip || !BoxedBool(SafeInvoke(PT.mTrigger, ih, nullptr, "reading the trigger")) || !BoxedBool(SafeInvoke(PT.mGrip, ih, nullptr, "reading the grip")))) mine = nullptr;
+    float d = 0.15f;
+    if (mine) for (auto& n : g_net) {
+        if (n.mine || !UAlive(n.key) || !MagOf(n.key)) continue;
+        NetItem* g = HostOf(n);
+        if (!g || !GunInTheirHand(*g)) continue;
+        const float x = sqrtf(Dist2(GetPos(KeyTransform(n.key)), GetPos(KeyTransform(mine->key))));
+        if (x < d) d = x, theirs = &n;
+    }
+    if (!theirs) return void(since[h] = 0);
+    if (!since[h]) since[h] = now;
+    if (now - since[h] < 0.25) return;
+    said[h] = now, since[h] = 0;
+    Il2CppObject *a = PalmOf(MagOf(mine->key)), *b = PalmOf(MagOf(theirs->key));
+    const Pose p = GoPose(KeyGo(mine->key)), q = GoPose(KeyGo(theirs->key));
+    NLOG("your hand is closed round %s, %.0f cm from %s in their gun and %.0f degrees turned to it, and doesn't palm it: %s%s (121)", NN(*mine), d * 100, NN(*theirs), 2 * acosf(fminf(1.f, fabsf(p.qx * q.qx + p.qy * q.qy + p.qz * q.qz + p.qw * q.qw))) * 57.2958f,
+         UAlive(a) ? "" : "yours can't, ", UAlive(b) ? "theirs could" : "theirs can't");
+}
+typedef bool (*GunHeldFn)(Il2CppObject*, const MethodInfo*);
+static GunHeldFn orig_GunHeld = nullptr;
+static bool hk_GunHeld(Il2CppObject* gun, const MethodInfo* mi) {
+    if (orig_GunHeld(gun, mi)) return true;
+    if (!NetOn() || !UAlive(gun) || !MagPalmOn() || !PieceOn("PALMPISTOL_OFF")) return false;
+    const NetItem* n = NetItemAt(CallObj0(H.mCompTransform, gun));
+    return n && GunInTheirHand(*n);
+}
+static Il2CppObject* PalmRegrab(Il2CppObject* p) {  // the grip the game goes on with after palming (from it, it can palm again)
+    Il2CppObject* list = PLM.offInts && PLM.offRegrab && UAlive(p) ? RefAt(p, PLM.offInts) : nullptr;
+    const int i = list ? *(int*)((char*)p + PLM.offIndex) : -1;
+    Il2CppObject *e = i >= 0 && i < (int)il2cpp_array_length(list) ? (Il2CppObject*)ArrayAt(list, i) : nullptr, *gp = e ? RefAt(e, PLM.offRegrab) : nullptr;
+    return UAlive(gp) ? gp : nullptr;
+}
+static void PalmHandOn(NetItem& keep, int h, Il2CppObject* grip = nullptr) {  // your hand (back) on this one
+    Il2CppObject *ih = h >= 0 ? HandOf(g_netPlayer, h) : nullptr, *a = MagOf(keep.key);
+    if (!UAlive(ih) || !a || PalmHand(keep.key) == h) return;
+    if (UAlive(RefAt(ih, IT.offHoldInteractable)) && NA.mHandDrop) SafeInvoke(NA.mHandDrop, ih, nullptr, "letting go of a palmed magazine");
+    Vec3 where;
+    Il2CppObject *in = SafeInvoke(MG.mRoot, a, nullptr, "looking at a magazine"), *gp = !UAlive(in) ? nullptr : grip ? grip : MagGrip(keep, GetPos(CallObj0(H.mCompTransform, ih)), h, &where);
+    int input = 0;
+    void* g[3] = {in, gp, &input};
+    if (UAlive(in)) SafeInvoke(MG.mGrab, ih, g, "a magazine stays in your hand");
+}
 // Apart, and `keep` stays in the hand
 static bool PalmApart(NetItem& keep, NetItem& drop) {
     Il2CppObject *a = MagOf(keep.key), *b = MagOf(drop.key), *pa = PalmOf(a), *pb = PalmOf(b);
     if (!UAlive(pa) || !UAlive(pb)) return false;
     const int h = PalmHand(keep.key);
+    Il2CppObject* grip = PalmWellOn() ? PalmRegrab(pa) : nullptr;
     SafeInvoke(PLM.mStop, pa, nullptr, "taking palmed magazines apart");
     for (Il2CppObject* p : {pa, pb}) if (PT.mTimerSet && PLM.offTimer) {  // the hand is still closed, and would take it again
         float t = 0.6f;
@@ -48,22 +135,68 @@ static bool PalmApart(NetItem& keep, NetItem& drop) {
         SafeCall(PT.mTimerSet, (char*)p + PLM.offTimer, s, "palming again");
     }
     if (KeyVrb(keep.key) == KeyVrb(drop.key)) return false;
-    Il2CppObject* ih = h >= 0 ? HandOf(g_netPlayer, h) : nullptr;
-    if (!UAlive(ih) || PalmHand(keep.key) == h) return true;
-    if (UAlive(RefAt(ih, IT.offHoldInteractable)) && NA.mHandDrop) SafeInvoke(NA.mHandDrop, ih, nullptr, "letting go of a palmed magazine");
-    Vec3 where;
-    Il2CppObject *in = SafeInvoke(MG.mRoot, a, nullptr, "looking at a magazine"), *gp = UAlive(in) ? MagGrip(keep, GetPos(CallObj0(H.mCompTransform, ih)), h, &where) : nullptr;
-    int input = 0;
-    void* g[3] = {in, gp, &input};
-    if (UAlive(in)) SafeInvoke(MG.mGrab, ih, g, "a magazine stays in your hand");
+    PalmHandOn(keep, h, grip);
     return true;
 }
+static void PalmRest(NetItem& n, float t) {  // the game doesn't palm with this one for so long
+    Il2CppObject* q = UAlive(n.key) && PT.mTimerSet && PLM.offTimer ? PalmOf(MagOf(n.key)) : nullptr;
+    void* s[1] = {&t};
+    if (UAlive(q)) SafeCall(PT.mTimerSet, (char*)q + PLM.offTimer, s, "palming again");
+}
+// Your hand went from the two to their gun as one of them went in: back onto the grip that holds both
+static void PalmHandAgain(int h, NetItem& n) {
+    Il2CppObject *ih = HandOf(g_netPlayer, h), *p = PalmOf(MagOf(n.key));
+    if (UAlive(p) && PLM.offMain && !*(bool*)((char*)p + PLM.offMain)) p = RefAt(p, PLM.offOther);
+    Il2CppObject *list = UAlive(p) && PLM.offInts && PLM.offGrip ? RefAt(p, PLM.offInts) : nullptr, *mag = UAlive(p) ? RefAt(p, PLM.offMag) : nullptr;
+    const int i = list ? *(int*)((char*)p + PLM.offIndex) : -1;
+    Il2CppObject *e = i >= 0 && i < (int)il2cpp_array_length(list) ? (Il2CppObject*)ArrayAt(list, i) : nullptr, *gp = e ? RefAt(e, PLM.offGrip) : nullptr;
+    Il2CppObject* in = UAlive(mag) ? SafeInvoke(MG.mRoot, mag, nullptr, "looking at a magazine") : nullptr;
+    if (!UAlive(ih) || !UAlive(gp) || !UAlive(in) || UAlive(RefAt(ih, IT.offHoldInteractable))) return;
+    int input = 0;
+    void* a[3] = {in, gp, &input};
+    SafeInvoke(MG.mGrab, ih, a, "your hand back onto two magazines");
+}
+// The game palmed one your friend holds (in a hand, on their body): that isn't for you to take
+static bool PalmTheirs(NetItem& n) {
+    if (n.mine || !PieceOn("PALMTHEIRS_OFF")) return false;
+    NetItem *mine = PalmMateItem(n), *gun = n.kind == NK_ITEM ? NetById(n.parent) : nullptr;
+    if (!mine || !mine->mine || (gun && GunInTheirHand(*gun)) || !KeptByPeer(n)) return false;
+    const uint32_t id = n.id, own = mine->id;
+    if (!PalmApart(*mine, n)) return false;
+    static int logs = 0;
+    NetItem *t = NetById(id), *me = NetById(own);
+    if (t) MakeFollower(*t), HeldSwap(*t);
+    if (t && me && LogMore(logs, 20)) NLOG("your hand would have palmed %s, which your friend holds: it's theirs, yours stays in your hand (121)", NN(*t));
+    return true;
+}
+static bool g_palmShut[2] = {};  // the two are apart, and that hand hasn't opened since: closed on, it would palm the one just put in right out of their gun again
+static bool PalmPressed(int h) {
+    Il2CppObject* ih = g_netPlayer ? HandOf(g_netPlayer, h) : nullptr;
+    return UAlive(ih) && PT.mTrigger && PT.mGrip && BoxedBool(SafeInvoke(PT.mTrigger, ih, nullptr, "reading the trigger")) && BoxedBool(SafeInvoke(PT.mGrip, ih, nullptr, "reading the grip"));
+}
+static void PalmTheirsFrame(int h) {  // ...and it isn't tried again while the two are beside each other
+    if (!MagPalmOn() || !PieceOn("PALMTHEIRS_OFF")) return;
+    if (g_palmShut[h]) g_palmShut[h] = PalmPressed(h);
+    NetItem* mine = nullptr;
+    for (auto& n : g_net) if (n.mine && n.heldLocal && n.heldHand == h && UAlive(n.key) && MagOf(n.key)) mine = &n;
+    if (!mine || PalmMateItem(*mine)) return;
+    const Vec3 at = GetPos(KeyTransform(mine->key));
+    float held = 0.15f * 0.15f, other = held;
+    for (auto& n : g_net) {
+        if (n.id == mine->id || n.lookalike || !UAlive(n.key) || !MagOf(n.key)) continue;
+        const float d = Dist2(GetPos(KeyTransform(n.key)), at);
+        float& least = !n.mine && (n.kind == NK_LEFT || n.kind == NK_RIGHT) ? held : other;
+        if (d < least) least = d;
+    }
+    if (held < other || g_palmShut[h]) PalmRest(*mine, 0.2f);
+}
+static uint32_t g_palmOut[2] = {};  // the one you palmed out of their gun last: only that one has to be away from the well before it goes in
 // TakeJoined: this one of theirs was just palmed
-static void PalmTakes(NetItem& n) {
+static void PalmTakes(NetItem& n, int h) {
     NetItem* mine = n.mine ? nullptr : PalmMateItem(n);
     if (!mine) return;
-    const int h = PalmHand(n.key);
-    if (h >= 0) g_palmAway[h] = false;
+    if (h < 0) h = PalmHand(n.key);
+    if (h >= 0) g_palmAway[h] = false, g_palmOut[h] = n.id;
     NetItem* gun = n.kind == NK_ITEM ? NetById(n.parent) : nullptr;
     if (h < 0 || !gun || !GunInTheirHand(*gun)) return;
     Wr w;
@@ -73,18 +206,147 @@ static void PalmTakes(NetItem& n) {
     g_palmNo[no & 3] = no;
     NLOG("you palmed %s out of your friend's %s: their game is asked (121)", NN(n), NN(*gun));
 }
+// BeamHas: your hand seems to have their gun
+static bool PalmByGrip(NetItem& gun, int h, Il2CppObject* gp) {
+    if (!PieceOn("PALMGRIP_OFF") || !PieceOn("PALMKEEP_OFF") || !UAlive(gp) || !NA.offGpParents || !NA.mWellRemove || g_palmKeep[h].mag) return false;
+    NetItem *mine = nullptr, *t = nullptr;
+    for (auto& n : g_net) if (n.mine && n.heldLocal && n.heldHand == h && UAlive(n.key) && MagOf(n.key)) mine = &n;
+    int c = 0;
+    Il2CppObject* list = RefAt(gp, NA.offGpParents);
+    ListAt(list, 0, &c);
+    for (int i = 0; i < c && i < 4 && mine; i++) {
+        Il2CppObject *p = ListAt(list, i, &c), *go = UAlive(p) ? CallObj0(H.mCompGameObject, p) : nullptr;
+        for (auto& n : g_net) if (UAlive(go) && !n.mine && UAlive(n.key) && MagOf(n.key) && HostOf(n) == &gun && KeyGo(n.key) == go) t = &n;
+    }
+    Il2CppObject *m = t ? MagOf(t->key) : nullptr, *w = m ? RefAt(m, NA.offMagWell) : nullptr;
+    if (!UAlive(w)) return false;
+    const uint32_t id = t->id, own = mine->id, of = gun.id;
+    const Pose rel = PoseRel(PartnerHandPose(h), GoPose(KeyGo(t->key)));
+    if (Il2CppObject* p = PalmOf(m); UAlive(p) && *(int*)((char*)p + PLM.offIndex) >= 0) SafeInvoke(PLM.mStop, p, nullptr, "palming a magazine out of their gun");
+    bool no = false;
+    void* a[3] = {&no, &no, &no};
+    if (NA.mWellUnlock) SafeInvoke(NA.mWellUnlock, w, nullptr, "unlocking a palmed magazine");
+    WellRemove(w, a, "palming a magazine out of their gun");
+    if (g_copyWells.count(w)) WellTriggers(w, false);
+    NetItem* g = NetById(of);
+    if (!(t = NetById(id)) || !g || KeyVrb(t->key) == KeyVrb(g->key)) return false;
+    Wr q;
+    q.u32(id), q.u8((uint8_t)(MB_PALM | (h ? MB_RIGHT : 0))), q.u32(g_partnerNo + 1);
+    const uint32_t no1 = PartnerAsk(1, *g, q.s);
+    if (no1 && no1 != 0xFFFFFFFFu) g_palmNo[no1 & 3] = no1;
+    MakeMine(id);
+    MagMeetAgain(id, of);
+    g_palmAway[h] = false, g_palmOut[h] = id;
+    if (NetItem* me = NetById(own)) PalmHandOn(*me, h);
+    g_palmKeep[h].mag = id, g_palmKeep[h].in = own, g_palmKeep[h].rel = rel, g_palmKeep[h].at = NowSec(), g_palmKeep[h].emptyAt = 0;
+    NetItem *me = NetById(own), *it = NetById(id);
+    g = NetById(of);
+    NLOG("you palmed %s out of your friend's %s by its own grip: yours %s, that one goes along beside it; their game is asked (121)", it ? NN(*it) : "a magazine", g ? NN(*g) : "gun", me && PalmHand(me->key) == h ? "is in your hand" : "ISN'T in your hand");
+    return true;
+}
+static bool PalmOutOfGun(NetItem& gun, int h, Il2CppObject* gp = nullptr) {
+    if (!MagPalmOn() || !PieceOn("PALMHAND_OFF")) return false;
+    for (auto& n : g_net) {
+        if (!n.mine || !UAlive(n.key) || !MagOf(n.key)) continue;
+        NetItem* t = PalmMateItem(n);
+        if (!t || t->mine || HostOf(*t) != &gun) continue;
+        const uint32_t id = t->id, own = n.id, of = gun.id;
+        Il2CppObject *m = MagOf(t->key), *w = RefAt(m, NA.offMagWell);
+        bool no = false;
+        void* a[3] = {&no, &no, &no};
+        if (!UAlive(w) || !NA.mWellRemove) return false;
+        if (NA.mWellUnlock) SafeInvoke(NA.mWellUnlock, w, nullptr, "unlocking a palmed magazine");
+        WellRemove(w, a, "palming a magazine out of their gun");
+        if (g_copyWells.count(w)) WellTriggers(w, false);
+        if (!(t = NetById(id)) || KeyVrb(t->key) == KeyVrb(gun.key)) return false;
+        PalmTakes(*t, h);  // their gun is asked first, then it's claimed
+        MakeMine(id);
+        MagMeetAgain(id, of);
+        // along the well, as on your own gun: just short of its catch, and your hand pulls it out from there
+        if (PieceOn("PALMPAIR_OFF")) if (NetItem* it = NetById(id); it && it->mine && PalmMateItem(*it) && MagNatOut(h, *it, of)) NLOG("...the two slide out of their gun together, as far as you pull (121)");
+        NetItem *me = NetById(own), *g = NetById(of);
+        if (!me) return true;
+        const bool kept = PalmHand(me->key) == h;
+        PalmHandOn(*me, h);
+        t = NetById(id);
+        NLOG("...it's out of the copy of their %s, both in your hand: %s; %s (121)", g ? NN(*g) : "gun", PalmHand(me->key) == h ? "yes" : "no", !kept ? "your hand was put back on yours" : t && PalmMateItem(*t) ? "still palmed" : "apart");
+        return true;
+    }
+    return PalmByGrip(gun, h, gp);
+}
 // LoseItem: theirs after all
 static void PalmLost(NetItem& n) {
     NetItem* mine = PalmMateItem(n);
     if (!mine || !mine->mine) return;
+    const int h = PalmHand(mine->key);
     const bool apart = PalmApart(*mine, n);
+    if (h >= 0) g_palmShut[h] = true;
     NLOG("%s stays with your friend: %s (121)", NN(n), apart ? "your own magazine stays in your hand" : "it couldn't be taken off yours");
 }
-// Both in your hand at a free well of their gun: only the one at its mouth stays, and MagInFrame goes on with it
+// Your hand opens: it falls
+
+// So your hand opened and it hung in the air, and your friend's gun "had it lying on it"
+static void PalmLoose(NetItem& n) {
+    SetVrbFlagOnly(KeyVrb(n.key), false);
+    if (KeyVrb(n.key) != n.key && PalmWellOn()) SetVrbFlagOnly(n.key, false);
+}
+static void PalmKeepEnd(int h, bool toHand) {
+    auto k = g_palmKeep[h];
+    g_palmKeep[h] = {};
+    NetItem* n = NetById(k.mag);
+    if (!n || !n->mine || !UAlive(n->key)) return;
+    PalmLoose(*n);
+    if (toHand) PalmHandOn(*n, h);
+    NLOG("...the other one (%s): %s (121)", NN(*n), !toHand ? "your hand let go, it falls" : PalmHand(n->key) == h ? "in your hand again" : "it couldn't be taken into your hand");
+}
+static bool PalmBusy(int h, double now) {  // the first one is at their well or in it, or the two were just taken apart
+    const auto& k = g_palmKeep[h];
+    return now - k.at < 0.6 || g_magNat[h].mag == k.in || g_magSlide[h].mag == k.in;
+}
+static bool PalmKeepFrame(int h, double now) {  // true: there's one waiting beside your hand
+    auto& k = g_palmKeep[h];
+    if (!k.mag) return false;
+    NetItem* n = NetById(k.mag);
+    Il2CppObject* ih = g_netPlayer ? HandOf(g_netPlayer, h) : nullptr;
+    if (!n || !n->mine || !UAlive(n->key) || !UAlive(ih) || PalmHand(n->key) >= 0) {  // gone, or taken by your other hand
+        if (n && n->mine && UAlive(n->key)) PalmLoose(*n);
+        static int logs = 0;
+        if (LogMore(logs, 20)) NLOG("...the one waiting beside your hand (%s): %s (121)", n ? NN(*n) : "a magazine", !n ? "it's gone" : !n->mine ? "your friend has it now" : UAlive(n->key) && PalmHand(n->key) >= 0 ? "it's in a hand of yours already" : "it can't be moved");
+        k = {};
+        return false;
+    }
+    const bool full = UAlive(RefAt(ih, IT.offHoldInteractable)), grip = !PT.mGrip || BoxedBool(SafeInvoke(PT.mGrip, ih, nullptr, "reading the grip"));
+    if (!full && !k.emptyAt) k.emptyAt = now;
+    if (full) k.emptyAt = 0;
+    NetItem* in = NetById(k.in);
+    const bool went = !in || !in->mine || KeyVrb(in->key) != in->key;
+    if (!full && !grip) return PalmKeepEnd(h, false), false;
+    if (!full && (went || now - k.emptyAt > 0.3)) return PalmKeepEnd(h, true), false;
+    if (full && in && PalmHand(in->key) != h && now - k.at > 0.2) return PalmKeepEnd(h, false), false;  // something else in it by now
+    const Pose p = PoseMul(PartnerHandPose(h), k.rel);
+    if (PieceOn("PALMTOLD_OFF")) {
+        // the hand is still closed: the game would palm the two again, half a second later, with one of them in the well
+        if (went || PalmBusy(h, now)) for (NetItem* x : {n, in}) if (Il2CppObject* q = x && UAlive(x->key) && PT.mTimerSet && PLM.offTimer ? PalmOf(MagOf(x->key)) : nullptr; UAlive(q)) {
+            float t = 0.3f;
+            void* s[1] = {&t};
+            SafeCall(PT.mTimerSet, (char*)q + PLM.offTimer, s, "palming again");
+        }
+        if (MagMeetOn()) for (auto& g : g_net)  // held still beside your hand, it shoved their gun
+            if (GunInTheirHand(g) && Dist2(GetPos(KeyTransform(g.key)), PosOf(p)) < 0.45f * 0.45f) MagMeetWant(*n, KeyVrb(g.key), false, now);
+    }
+    SetVrbFlagOnly(KeyVrb(n->key), true);
+    SetPosRot(KeyTransform(n->key), PosOf(p), {p.qx, p.qy, p.qz, p.qw});
+    return true;
+}
+// Both in your hand at a free well of their gun: only the one at its mouth goes on into it, the other one waits
 static void PalmAtWell(int h) {
-    if (!MagPalmOn()) return;
-    NetItem *best = nullptr, *other = nullptr;
+    if (!MagPalmOn() || g_palmKeep[h].mag) return;
+    NetItem *best = nullptr, *other = nullptr, *into = nullptr;
+    Il2CppObject *well = nullptr, *part = nullptr;
+    int wellNo = 0;
+    const char* why = nullptr;
     bool near = false;
+    float least = 1e9f;  // both can be near enough: the one straight at the mouth goes in, not the first one looked at
     for (auto& n : g_net) {
         if (!n.mine || !UAlive(n.key) || !MagOf(n.key) || PalmHand(n.key) != h) continue;
         NetItem* mate = PalmMateItem(n);
@@ -93,17 +355,63 @@ static void PalmAtWell(int h) {
         const Pose at = GoPose(CallObj0(H.mCompGameObject, m));
         for (auto& g : g_net) {
             if (!GunInTheirHand(g) || Dist2(GetPos(KeyTransform(g.key)), PosOf(at)) > 0.8f * 0.8f) continue;
+            int wi = -1;
             for (Il2CppObject* w : WellsOf(g)) {
+                wi++;
                 if (!MagAtWell(w, at)) continue;
                 near = true;
-                if (!best && WellTakes(w, m) && !WellSeemsFull(g, w) && MagWellFree(g, w, false, false)) best = &n, other = mate;
+                MagWay way;
+                const float off = MagAlong(w, at, &way) ? way.off + way.turn * 0.0005f : 1.f;
+                if ((best && !(PieceOn("PALMTOLD_OFF") && off < least)) || !WellTakes(w, m) || WellSeemsFull(g, w) || !MagWellFree(g, w, false, false)) continue;
+                if (PalmWellOn()) {
+                    if (!g_palmAway[h] && n.id == g_palmOut[h]) continue;  // it just came out of there
+                    if (const char* no = WellWhyNot(w, m)) { why = no; continue; }
+                }
+                best = &n, other = mate, least = off, into = &g, well = w, part = m, wellNo = wi;
             }
         }
     }
     if (!near) g_palmAway[h] = true;
-    if (!best || !g_palmAway[h]) return;
-    const uint32_t id = best->id;
+    static double nearAt[2] = {};
+    if (!near || best) nearAt[h] = 0;
+    else if (!nearAt[h]) nearAt[h] = NowSec();
+    else if (NowSec() - nearAt[h] > 1.0) {
+        static int logs = 0;
+        nearAt[h] = 0;
+        if (why && LogMore(logs, 20)) NLOG("two magazines in your hand near their gun's well for a second, both stay in it: %s (121)", why);
+    }
+    if (!best || (!g_palmAway[h] && !PalmWellOn())) return;
+    if (PieceOn("PALMPAIR_OFF") && MagNatOn() && g_magNatBad != into->id) {
+        if (Unanswered(*best) || g_magNat[1 - h].gun == into->id || !MagWellFree(*into, well, false, true)) return;
+        const uint32_t mag = best->id, to = into->id;
+        std::vector<Il2CppObject*> all = MagScripts(best->key);
+        int which = 0;
+        for (size_t i = 0; i < all.size() && i < 16; i++) if (all[i] == part) which = (int)i;
+        const bool in = MagNatPut(h, *best, *into, well, wellNo, part, which, -1, NowSec());
+        NetItem *n = NetById(mag), *g = NetById(to);
+        static int logs = 0;
+        if (in && n && g) {
+            const bool two = PalmMateItem(*n) != nullptr;
+            NLOG("two magazines in your hand: %s goes into the well of your friend's %s, the other one %s it; your hand %s (121)", NN(*n), NN(*g), two ? "still on" : "ISN'T on", PalmHand(n->key) == h ? "has both" : "LOST them");
+        } else if (n && LogMore(logs, 20)) NLOG("two magazines in your hand at their gun's well: it doesn't take %s (121)", NN(*n));
+        return;
+    }
+    const uint32_t id = best->id, second = other->id;
+    const Pose rel = PoseRel(PartnerHandPose(h), GoPose(KeyGo(other->key))), held = GoPose(CallObj0(H.mCompGameObject, part));
+    const uint32_t gun = into->id;
     if (!PalmApart(*best, *other)) return void(g_palmAway[h] = false);
     g_magIn[h] = {}, g_magIn[h].mag = id, g_magIn[h].away = true;
-    if ((best = NetById(id))) NLOG("two magazines in your hand at their gun's well: %s goes in, the other one falls (121)", NN(*best));
+    const bool keep = PieceOn("PALMKEEP_OFF");
+    if (keep) g_palmKeep[h].mag = second, g_palmKeep[h].in = id, g_palmKeep[h].rel = rel, g_palmKeep[h].at = NowSec(), g_palmKeep[h].emptyAt = 0;
+    if ((best = NetById(id))) NLOG("two magazines in your hand at their gun's well: %s goes in, the other one %s (121)", NN(*best), keep ? "waits beside your hand" : "falls");
+    // Into the well in the same moment, from where it was (your hand has it by another grip now, and it would swing over to that first)
+    NetItem *n = NetById(id), *g = NetById(gun);
+    if (!PalmWellOn() || !n || !g || !MagNatOn() || g_magNatBad == gun || KeyVrb(n->key) != n->key || MagOf(n->key) != part || Unanswered(*n) || g_magNat[1 - h].gun == gun || !MagWellFree(*g, well, false, true)) return;
+    const Pose whole = PoseMul(held, MagWhole(part, *n));
+    SetPosRot(KeyTransform(n->key), PosOf(whole), {whole.qx, whole.qy, whole.qz, whole.qw});
+    if (MagNatPut(h, *n, *g, well, wellNo, part, 0, -1, NowSec())) NLOG("your %s goes into the well of your friend's %s, as it would into yours (121)", NN(*n), NN(*g));
+    else {
+        const char* no = WellWhyNot(well, part);
+        NLOG("...the well didn't take it: %s (121)", no ? no : "your hand has it by a grip it can't go in with");
+    }
 }

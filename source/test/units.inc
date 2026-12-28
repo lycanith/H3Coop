@@ -34,7 +34,7 @@ static int Units(bool host) {
         part("sights", [&] { SightsTest(check); }); part("capsules", [&] { CapsulesTest(check); MenuTextTest(check); });
         part("lids", [&] { LidsTest(check); }); part("acts", [&] { SosigActsTest(check); }); part("world48", [&] { World48Test(check); }); part("fuzz", [&] { FuzzTest(check); });
         part("pwounds", [&] { PlayerWoundsTest(check); }); part("world49", [&] { World49Test(check); }); part("world50", [&] { World50Test(check); }); part("morelevel", [&] { MoreLevelTest(check); }); part("level57", [&] { Level57Test(check); }); part("pvp", [&] { PvpTest(check); }); part("fair", [&] { FairPlayTest(check); });
-        part("voice", [&] { VoiceTest(check); }); part("handpass", [&] { HandPassTest(check), GripReachTest(check); }); part("rounds120", [&] { RackRoundsTest(check); }); part("arms", [&] { NA.offInStorage = 0x70, SosigGunsTest(check); });
+        part("voice", [&] { VoiceTest(check); }); part("handpass", [&] { HandPassTest(check), GripReachTest(check); }); part("rounds120", [&] { RackRoundsTest(check); }); part("speedload", [&] { SpeedloadTest(check); }); part("arms", [&] { NA.offInStorage = 0x70, SosigGunsTest(check); });
         if (n > was) done();
     }
     double now = NowSec();
@@ -138,9 +138,10 @@ static int Units(bool host) {
     if (some) n = bad = 0;
     part("grips", [&] { PartnerTest(check); }, true);  // partner.inc: 120
     part("puppet", [&] { PuppetTest(check); }, true);  // puppet.inc: 120
-    part("mag", [&] { MagTest(check), MagMixTest(check), MagMeetTest(check); }, true);  // partmag.inc, magmix.inc: 120; magmeet.inc: 5
+    part("mag", [&] { MagTest(check), MagMixTest(check), MagMeetTest(check), SeatGrabTest(check); }, true);  // partmag.inc, magmix.inc: 120; magmeet.inc: 5
     part("rack", [&] { PartRackTest(check); }, true);  // partrack.inc: 120
     part("bolt", [&] { PartBoltTest(check); }, true);  // partbolt.inc: 120
+    part("casing", [&] { CasingTest(check); }, true);  // casings.inc: 68
     part("thread", [&] { PartTurnTest(check); }, true);  // partturn.inc: 120
     part("more", [&] { PartMoreTest(check); }, true);  // partmore.inc: 120
     part("mix", [&] { PartMixTest(check); }, true);  // partmix.inc: 120
@@ -329,7 +330,7 @@ static int Units(bool host) {
                 {   // ---- W1: what's in containers. c1 has just come out of one, c2 is still in one
                     g_remote.sceneHash = 7; E.peerSession = 5; g_haveRemote = true; auto modeWas = g_cfg.mode; double t0 = NowSec();
                     auto frame = [&](double at) { g_lastRecv = NowSec(); LooseLootFrame(7, t0 + at); };
-                    auto told = [&](uint32_t fl) { std::vector<std::string> v; for (auto& f : M.out) { Rd r(f.data); if (r.u8() == NM_LOOSE && (r.u32(), r.u32() == fl) && !r.bad) v.push_back(f.data); } return v; };
+                    auto told = [&](uint32_t fl) { std::vector<std::string> v; std::string whole; for (auto& f : M.out) { if (f.flags & 1) whole.clear(); whole += f.data; if (!(f.flags & 2)) continue; Rd r(whole); if (r.u8() == NM_LOOSE && (r.u32(), r.u32() == fl) && !r.bad) v.push_back(whole); } return v; };  // over 1000 bytes it comes in pieces
                     auto hear = [&](const std::string& m) { Rd r(m); r.u8(); r.u32(); uint32_t fl = r.u32(); r.u32(); OnLooseLoot(r, fl); };
                     g_cfg.mode = Config::HOST; M.out.clear(); frame(0); auto in = told(2);
                     check(in.size() == 1, "host: what lies in the containers still closed is told, once (W1)");
@@ -440,7 +441,7 @@ static int Units(bool host) {
     World50Test(check);
     Level57Test(check);  // a vent's bars
     VoiceTest(check);
-    HandPassTest(check), GripReachTest(check), RackRoundsTest(check);
+    HandPassTest(check), GripReachTest(check), RackRoundsTest(check), SpeedloadTest(check);
     PvpTest(check);
     FairPlayTest(check);  // a guest that floods
     SosigActsTest(check);
@@ -506,6 +507,19 @@ static int Units(bool host) {
         };
         for (int copy = 0; copy < 3; copy++) for (int slot = 1; slot < kMaxPlayers; slot++) packet(slot, 7), packet(slot, 8);
         check(NetOn() && g_fxNew - before == 6, "3012: three friends' sounds, three copies of each in turn: each is heard once (22)");
+        {   // 3758, 3759: three players and a round into a friend's gun: only its owner is asked, only the asker is answered (LOADTO_OFF)
+            uint32_t peers[kMaxPlayers]; std::deque<OutFrag> outs[kMaxPlayers]; const auto netWas = g_net; const auto inWas = g_spdIn; const auto putsWas = g_spdPuts; const bool splWas = SPL.ok; SPL.ok = true; g_net.clear();
+            for (int s = 1; s < kMaxPlayers; s++) { Who who(s); peers[s] = E.peerSession, E.peerSession = 70 + s; outs[s].assign(std::make_move_iterator(M.out.begin()), std::make_move_iterator(M.out.end())); M.out.clear(); }
+            auto told = [](uint8_t what) { std::string l; for (int s = 1; s < kMaxPlayers; s++) { Who who(s); int n = 0; for (auto& f : M.out) n += f.data.size() > 13 && f.data[0] == NM_LOAD && (uint8_t)f.data[13] == what; l += (char)('0' + n); M.out.clear(); } return l; };
+            auto answered = [&](int from) { { Who who(from); Wr w; w.u8(LOAD_PUT), w.u32(5), w.u8(0), w.u32(9), w.u8(0); Rd r(w.s); OnLoadMsg(r, nullptr, 4711); } return told(LOAD_NO); };
+            auto asked = [&](int from) { { Who who(from); Wr w; w.u8(LOAD_ASK), w.u32(6), w.u8(0), w.u32(1), w.u32(9), w.pose(kNoPose), w.u32(0); Rd r(w.s); OnLoadMsg(r, nullptr, 4711); } return told(LOAD_NO); };
+            const std::string a = answered(2), b = asked(1); printf("  (answers go to: %s and %s)\n", a.c_str(), b.c_str());
+            check(a == "010" && b == "100", "3758: three players: whoever asked whether a round goes in is answered, and nobody else");
+            const auto holderWas = NA.offChamberHolder; FObj* st = MakeItem("Item_Pistol", {93, 0, 0}, 0); SetChamber(st->go, MkRound(false)); g_net.emplace_back(); NetItem& n = g_net.back(); n.id = 4712, n.who = 2, n.key = (Il2CppObject*)VrbOf(st); g_spdPuts.clear(); g_spdIn.gun = 4712, g_spdIn.at = NowSec(); g_spdIn.loader = 0;
+            { Who who(2); g_haveRemote = true, g_lastRecv = NowSec(); RoundPutIn(n, 0, ChamberHolder(BarrelsOf(n), 0), NowSec()); } const std::string c = told(LOAD_PUT); printf("  (the question goes to: %s)\n", c.c_str());
+            check(c == "010", "3759: ...and only the gun's owner is asked: a third game's no came first, and the round was there twice"); NA.offChamberHolder = holderWas;
+            g_net = netWas; g_spdIn = inWas; g_spdPuts = putsWas; SPL.ok = splWas; for (int s = 1; s < kMaxPlayers; s++) { Who who(s); E.peerSession = peers[s]; M.out.assign(std::make_move_iterator(outs[s].begin()), std::make_move_iterator(outs[s].end())); }
+        }
         FX.tried = triedWas, g_cfg.mode = modeWas;
     }
     {   // ---- 108, 93: the friend's chip in a vending machine's slot
@@ -755,6 +769,9 @@ static int Units(bool host) {
                 PushTake(0, b, HrAt(HeldSeat(b), front), palmAt, {0, 1, 0}); frames(20, 0); palmAt.y += 0.1f; frames(4, 0); const float soon = tip(theirsS).y; frames(60, 0); const float here = tip(theirsS).y, there = tip(mineS).y;
                 float shake = 0, last = here; for (int q = 0; q < 60; q++) frames(1, 0), shake = fmaxf(shake, fabsf(tip(theirsS).y - last)), last = tip(theirsS).y;
                 float low = 9, high = 0; for (int q = 0; q < 200; q++) { palmAt.x = theirsS->go->pos.x; frames(1, 0.9f * cosf(q * 0.05f)); if (q > 60) low = fminf(low, tip(mineS).y), high = fmaxf(high, tip(mineS).y); }
+                {   // 5431: PUSHLONG_OFF
+                    ShareOut s; s.a = InPose(HeldSeat(b), HrAt(HeldSeat(b), front)); const Vec3 spot = HrAt(HeldSeat(b), s.a); Vec3 off = spot; off.x += 0.3f; s.in.raw = 0.4f; const bool deep = PushStill(s, b, spot), gone = PushStill(s, b, off); s.in.raw = 0.1f, s.in.side = 0.2f; const bool side = PushStill(s, b, spot);
+                    s.in.side = 0.6f; check(deep && side && !gone && !PushStill(s, b, spot), "5431: a push in earnest goes on for as long as your hand is at their gun, not for a tenth of a second (133, PUSHLONG_OFF)"); }
                 palmAt.y -= 0.25f; frames(60, 0); const float back = tip(mineS).y, back2 = tip(theirsS).y;
                 printf("  (pressed 10 cm in: %.3f soon, %.3f here, %.3f in theirs, shaking %.4f; moved about %.3f to %.3f; the hand 15 cm below: %.3f, %.3f)\n", soon - 1, here - 1, there - 1, shake, low - 1, high - 1, back - 1, back2 - 1);
                 check(soon > 1.03f && here > 1.08f && here < 1.12f && fabsf(here - there) < 0.01f && shake < 0.001f, "3247: your open hand presses on what they hold: it gives way at once here, and as far in their game, without shaking");
@@ -898,7 +915,8 @@ static int Units(bool host) {
             {   // your own hands meet their body and hands (0.48); what your friend is told of yours
                 const auto was0 = g_held[0], was1 = g_held[1]; g_held[0] = g_held[1] = {};
                 const size_t nc = NU.offHandCol, a0 = HB.offHolding, b0 = HB.offClear, w0 = HB.offWrist; void* h0[2]; NU.offHandCol = 0x30, HB.offHolding = 0x20, HB.offClear = 0x21, HB.offWrist = 0x22; FObj* hc[2]; for (int h = 0; h < 2; h++) h0[h] = FLD(g_hand[h], 0x30, void*), hc[h] = New(&kObj, "hc"), FLD(g_hand[h], 0x30, FObj*) = hc[h];
-                const size_t p0 = HB.offPalm, f0 = HB.offFinger; HB.offPalm = 0x38, HB.offFinger = 0x40; FObj *palm = shape("palm"), *tip = shape("tip"); FLD(hc[0], 0x38, FObj*) = palm, FLD(hc[0], 0x40, FObj*) = tip; run(0.3f);
+                const size_t p0 = HB.offPalm, f0 = HB.offFinger; HB.offPalm = 0x38, HB.offFinger = 0x40; FObj *palm = shape("palm"), *tip = shape("tip"); FLD(hc[0], 0x38, FObj*) = palm, FLD(hc[0], 0x40, FObj*) = tip; const size_t m0 = HB.offMask; HB.offMask = 0x28; FLD(hc[0], 0x28, uint32_t) = 1u << 3 | 1u << kMyBodyLayer; FLD(hc[1], 0x28, uint32_t) = 1u << 3; run(0.3f);
+                check(FLD(hc[0], 0x28, uint32_t) == (1u << 3 | 1u << kDogSolid | 1u << kDogHands | 1u << kHitLayer | 1u << kFleshLayer) && FLD(hc[1], 0x28, uint32_t) == FLD(hc[0], 0x28, uint32_t), "5941: ...and both hands look for them, or the game puts the hand straight through; not for your own body (133, HANDMASK_OFF)"); HB.offMask = m0;
                 check(meets[palm] == (1u << kDogSolid | 1u << kDogHands | 1u << kHitLayer | 1u << kFleshLayer) && meets[tip] == meets[palm], "2023: your own hand meets your friend's body and hands, though no item does (0.48)"); HB.offPalm = p0, HB.offFinger = f0;
                 const int free = MyHandsSolid(g_netPlayer); FLD(hc[1], 0x20, bool) = true; const int one = MyHandsSolid(g_netPlayer); FLD(hc[0], 0x21, bool) = true; const int none = MyHandsSolid(g_netPlayer); FLD(hc[0], 0x21, bool) = FLD(hc[1], 0x20, bool) = false; FLD(hc[0], 0x22, bool) = true; const int menu = MyHandsSolid(g_netPlayer);
                 check(free == 3 && one == 1 && none == 0 && menu == 2, "2033: your friend is told which of your hands is solid: not one that holds something, has just let go or is on the wrist menu");

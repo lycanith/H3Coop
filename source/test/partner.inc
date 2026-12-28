@@ -77,6 +77,21 @@ static void GripsTest(const std::function<void(bool, const char*)>& check) {
     two = take(1, 0.3f) && take(0, 0.6f); M.out.clear(); NetById(1301)->kind = NK_WORLD; frame();
     check(two && NetById(1301)->mine && claims() == 1 && grabs == 2 && FLD(g_hand[1], 0x88, FObj*) == gp[0][1] && FLD(g_hand[0], 0x88, FObj*) == gp[0][2], "they let go of the gun: it's yours once, in both your hands, where they were (120)");
     check(NetById(1301)->epoch == 4, "...claimed once (120)");
+    {   // 5945 to 5948: your hand is on its slide, its bolt...
+        auto fresh = [&]() { for (int h = 0; h < 2; h++) { Drop(h); FLD(g_hand[h], 0x88, FObj*) = nullptr; FLD(g_hand[h], O_HOLD_IN, FObj*) = nullptr; open(h); } setup(); M.out.clear(); grabs = 0; };
+        FObj *slide = New(&kGripC), *sat = New(&kGO); sat->pos = {500.15f, 1, 0}; slide->go = sat; FLD(slide, 0x20, char*) = MkList({InterOf(gun[0])}); g_pt.part = New(&kTr); g_pt.part->pos = sat->pos; g_pt.gp = slide; g_pt.ended = 0;
+        auto grab = [&]() { to(1, 0.15f); closed[1] = false; frame(); closed[1] = true; frame(); return PartnerHolding(1) && g_partHold[1].entry != kGripPart; };
+        fresh(); bool had = grab(); NetById(1301)->kind = NK_WORLD; frame();
+        check(had && NetById(1301)->mine && claims() == 1 && grabs == 1 && FLD(g_hand[1], 0x88, FObj*) == slide && !PartnerHolding(1) && g_pt.ended == 1 && g_pt.why == PE_THEIRS, "5945: they let go of the grip with your hand on the slide: the gun hangs from your hand, by the slide (120, HOLDSTAY_OFF)");
+        fresh(); had = grab(); NetById(1301)->kind = NK_BODY; frame(); check(had && !NetById(1301)->mine && !grabs && !claims() && !PartnerHolding(1), "5946: ...they put it in its holster: it stays theirs (120)");
+        fresh(); had = grab(); closed[1] = false; frame(); NetById(1301)->kind = NK_WORLD; frame(); check(had && !NetById(1301)->mine && !grabs, "5947: ...your hand is open by then: it falls (120)");
+        fresh(); had = grab() && take(0, 0.6f); NetById(1301)->kind = NK_WORLD; frame(); check(had && NetById(1301)->mine && claims() == 1 && grabs == 2 && FLD(g_hand[1], 0x88, FObj*) == slide && FLD(g_hand[0], 0x88, FObj*) == gp[0][2], "5948: ...one hand on the slide and one on the barrel: yours in both, claimed once (120, HOLDSTAY_OFF)");
+        fresh(); FLD(slide, 0x20, char*) = MkList({InterOf(gun[1])}); had = grab(); NetById(1301)->kind = NK_WORLD; frame(); check(had && !NetById(1301)->mine && !grabs, "5949: ...a place that isn't the gun's own holds nothing (120)");
+        // the other way round: you hold yours by the slide only, and they take the main grip: it's theirs, and your hand stays on the slide
+        fresh(); FLD(slide, 0x20, char*) = MkList({InterOf(gun[0])}); closed[1] = true; to(1, 0.15f); g_gripGift = {}; g_gripGift.id = 1301; g_gripGift.until = NowSec() + 2; g_gripGift.on[1] = true; g_gripGift.gp[1] = (Il2CppObject*)slide; PartGripFrame(NowSec());
+        check(PartnerHolding(1) && on(1) == slide && g_partHold[1].entry != kGripPart, "5950: your friend takes the main grip while you have the gun by its slide: it's theirs, and your hand stays on the slide (120, HOLDSTAY_OFF)");
+        g_gripGift = {}; g_pt.part = g_pt.gp = nullptr; EndHold(1, PE_GONE, NowSec());
+    }
     // ==== handed over: your hand on the main grip, theirs only on the foregrip (what 8) ====
     Drop(0); Drop(1); FLD(g_hand[0], 0x88, FObj*) = FLD(g_hand[1], 0x88, FObj*) = nullptr; FLD(g_hand[0], O_HOLD_IN, FObj*) = FLD(g_hand[1], O_HOLD_IN, FObj*) = nullptr; open(0); open(1); setup(); M.out.clear(); g_partnerReqs.clear(); g_partnerDone.clear(); grabs = 0;
     auto mgWas = MG; auto faWas = NA.firearmType; MG.offMainGrip = 0x70; NA.firearmType = (Il2CppObject*)&kFirearm; for (int i = 0; i < 2; i++) FLD(CompOf(gun[i]->go, &kFirearm), 0x70, FObj*) = gp[i][0];

@@ -206,7 +206,7 @@ static void StretchTest(bool host, EnemyInfo* ei, Il2CppObject* b, double now) {
     auto lay = [&](int state) {
         FLD(b, OFF_BODY_STATE, int) = state;
         for (int i = 0; i < 4; i++) l[i]->pos = {50, 1 + 0.3f * i, 50}, l[i]->severed = l[i]->exploded = 0, FLD(l[i], 0x70, Vec3) = Vec3{0, 0, 0}, ei->bodyPose[i] = {50, 1 + 0.3f * i, 50, 0, 0, 0, 1}, ei->bodyVel[i] = {0, 0, 0};
-        ei->bodyHave = 15; ei->bodyAt = NowSec(); ei->hostAt = 0; ei->gripAt = ei->gripMineAt = 0; ei->gripLinks = ei->mineLinks = 0; ei->apartSince = ei->mendAt = ei->apartLogAt = 0; ei->bodyMine = false; ei->bodyMineAt = 0;
+        ei->bodyHave = 15; ei->bodyAt = NowSec(); ei->hostAt = 0; ei->gripAt = ei->gripMineAt = 0; ei->gripLinks = ei->mineLinks = 0; ei->apartSince = ei->mendAt = ei->apartLogAt = 0; ei->mends = 0; ei->bodyMine = false; ei->bodyMineAt = 0;
         ei->pushAt = 0; ei->pushSent = ei->pushedAt = 0; ei->snapAt = 0; ei->driveAt = 0; ei->handNearAt = 0; for (double& j : ei->jumpAt) j = 0;
     };
     auto gap = [&]() { float g = 0; for (int i = 1; i < 4; i++) g = fmaxf(g, sqrtf(Len2(Minus(l[i]->pos, l[i - 1]->pos)))); return g; };
@@ -219,6 +219,23 @@ static void StretchTest(bool host, EnemyInfo* ei, Il2CppObject* b, double now) {
     Check(gap() < 0.35f && l[2]->pos.x == 80, name("...at the part you hold (98)"));
     lay(0); l[2]->pos = {53, 1.6f, 50}; watch(0); watch(0.6);
     Check(gap() < 0.35f && l[0]->pos.x == 53, name("...a standing one at its middle, where the game holds it (98)"));
+    {   // 155: torn again and again: its feet are 2 m below, under what it stands on
+        Il2CppObject* nav = nullptr; FObj* feet = (FObj*)EnemyFeet(ei->sosig, &nav); const Vec3 f0 = feet ? feet->pos : Vec3{}, hp = ei->hostPos; const double ha = ei->hostAt;
+        // the game's own Teleport moves every part by the same way
+        const MethodInfo* tp = S.mTeleport;
+        auto all = +[](Il2CppObject* body, Vec3 from, Vec3 to, const MethodInfo*) { for (int i = 0; i < 4; i++) { FObj* x = (FObj*)BodyLink(body, i); x->pos = {x->pos.x + to.x - from.x, x->pos.y + to.y - from.y, x->pos.z + to.z - from.z}; } }; void* fake[2] = {(void*)all, nullptr}; S.mTeleport = (const MethodInfo*)fake;
+        auto tear = [&](double at) { l[0]->pos.y -= 2; watch(at); watch(at + 0.6); };
+        auto whole = [&](Vec3 f) { return gap() < 0.35f && fabsf(l[2]->pos.x - f.x) < 0.01f && fabsf(l[2]->pos.y - f.y - g_coreHeight) < 0.01f && fabsf(l[2]->pos.z - f.z) < 0.01f; };
+        lay(0); if (feet) feet->pos = {50, -1, 50.5f}; ei->hostPos = {47, 0, 50}; ei->hostAt = now;
+        tear(0); const bool first = gap() < 0.35f && l[2]->pos.x == 50 && l[2]->pos.z == 50;
+        ei->hostAt = now + 2; tear(2); const bool again = whole(host ? Vec3{50, -1, 50.5f} : Vec3{47, 0, 50});
+        Check(nav && first && again, name("torn twice in a row: the parts first, then all of it where it can stand (155, 3600)"));
+        lay(0); ei->hostAt = now + 20; tear(0); tear(20); Check(l[2]->pos.x == 50 && l[2]->pos.z == 50, name("...once in a while: only the parts, as before (155, 3601)"));
+        lay(0); ei->hostAt = now + 2; ei->gripLinks = 4; ei->gripAt = now + 0.6; tear(0); ei->gripAt = now + 2.6; tear(2); Check(l[2]->pos.x == 50 && l[2]->pos.z == 50, name("...in a hand it's left there (155, 3602)"));
+        S.mTeleport = tp;
+        if (feet) feet->pos = f0;
+        ei->hostPos = hp; ei->hostAt = ha;
+    }
     lay(1); l[3]->pos = {80, 5, 50}; l[3]->severed = 1; watch(0); watch(0.6);
     Check(l[3]->pos.x == 80, name("...but a part that's torn off stays where it is (98)"));
     lay(1); l[3]->pos.y += 0.5f; watch(0); watch(0.6);

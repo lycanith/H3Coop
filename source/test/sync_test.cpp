@@ -851,6 +851,11 @@ int main(int argc, char** argv) {
                     bool all = !ei->gripLinks; for (int i = 0; i < 4; i++) all &= fabsf(w->links[i]->pos.z - from[i].z - 0.5f) < 0.1f;
                     printf("  (a fallen one the friend is at: %.2f %.2f %.2f %.2f m of 0.50; standing: %.2f)\n", w->links[0]->pos.z - from[0].z, w->links[1]->pos.z - from[1].z, w->links[2]->pos.z - from[2].z, w->links[3]->pos.z - from[3].z, lied);
                     Check(all && fabsf(lied) < 0.1f, "2860: a fallen enemy the friend pushes about lies where theirs does, every part; one that stands isn't pulled");
+                    {   // 3767: a bayonet on a long rifle: the blade is 1.3 m from the gun's own middle, where the enemy hangs on it
+                        const auto keep = *ei; GripPacket q = {}; memcpy(q.magic, "H3G1", 4); q.levelKey = g_enemyLevelKey; q.count = 1; GripEntry& g = q.e[0]; g.id = ei->netId, g.link = 1, g.pad[0] = 3, g.item = 0x7778;
+                        g.px = from[1].x, g.py = from[1].y, g.pz = from[1].z, g.qw = 1, g.rz = 1.3f, g.rqw = 1; ei->handled = 0, ei->gripLinks = 0; OnGripPacket((const char*)&q, offsetof(GripPacket, e) + sizeof(GripEntry)); const bool on = ei->cutItem[1] == 0x7778;
+                        g.rz = 2.5f; OnGripPacket((const char*)&q, offsetof(GripPacket, e) + sizeof(GripEntry)); Check(on && !ei->cutItem[1], "3767: an enemy on a friend's bayonet hangs on it, also on a long rifle; a place that can't be isn't taken"); *ei = keep;
+                    }
                     FLD(w->body, OFF_BODY_STATE, int) = st;
                 }
             }

@@ -118,7 +118,7 @@ static void Pay50(const std::function<void(bool, const char*)>& check) {
     FLD(fac, 0x90, FObj*) = own; FLD(own, 0x20, void*) = MkStr("order-level");
     R.offConfig = 0x10, R.offMulti = 0x20, R.offSingle = 0x18, R.offResults = 0x60, R.offEndType = 0x10, R.offToHub = 0x14; R.mCfgMode = MI(2601);
     FLD(run, 0x10, FObj*) = cfg, FLD(run, 0x18, FObj*) = lvl, FLD(lvl, 0x60, FObj*) = res; FLD(res, 0x10, int) = 1; FLD(res, 0x14, bool) = true; FLD(g_pay50.mode, 0x45, bool) = true;
-    DA = DeadApi(); DA.tried = DA.orderOk = DA.lineOk = true; DA.offFacOrder = 0x90, DA.offOwnRef = 0x20, DA.offModeProgress = 0x45; DA.mTotal = MI(2602), DA.mNow = MI(2603), DA.mLine = MI(2604);
+    DA = DeadApi(); DA.tried = DA.lineOk = true; DA.offFacOrder = 0x90, DA.offOwnRef = 0x20, DA.offModeProgress = 0x45; DA.mTotal = MI(2602), DA.mNow = MI(2603), DA.mLine = MI(2604);
     DA.lnDate = 0x10, DA.lnBiome = 0x18, DA.lnLevel = 0x1c, DA.lnDied = 0x20, DA.lnScore = 0x24;
     il2cpp_runtime_invoke = [](const MethodInfo* m, void* s, void** a, Il2CppObject** exc) -> Il2CppObject* {
         *exc = nullptr; static FObj* box = New(&kObj);
@@ -192,6 +192,12 @@ static void Lock50(const std::function<void(bool, const char*)>& check) {
         g_cfg.mode = Config::JOIN; g_hostSet.theirs = false; g_inHub.is = true; frame(false); os->go->active = true; frame(false);
         check(!os->go->active && !g_menuOn, "3318: a vendo that's off for the guest: whatever switches its screen on, it goes off again (134)");
         g_hostSet.theirs = true; os->go->active = true; frame(false); check(os->go->active, "3319: ...allowed: left alone");
+        {   // the game's second switch for the screen, a box before the machine
+            auto allWas = H.mGetComponentsInternal; auto enWas = H.mBehaviourEnabled; static FObj *box, *other; box = New(&kObj), other = New(&kObj); box->go = New(&kGO), other->go = New(&kGO); FLD(box, 0x28, FObj*) = os; FLD(other, 0x28, FObj*) = other;
+            box->active = other->active = true; VD.volumeType = (Il2CppObject*)New(&kObj), VD.offVolCanvas = 0x28; vd->go = New(&kGO); H.mBehaviourEnabled = MI(+[](Il2CppObject* c, bool on, const MethodInfo*) { ((FObj*)c)->active = on; });
+            H.mGetComponentsInternal = MI(+[](Il2CppObject*, Il2CppObject*, bool, bool, bool, bool, void*, const MethodInfo*) -> void* { return MkArray({other, box}); }); g_hostSet.theirs = false; frame(false); const bool rests = !box->active && other->active; frame(false); g_hostSet.theirs = true; frame(false);
+            check(rests && box->active && !v.volume, "3610: a vendo that's off: the box before it that switches its screen on rests, and only that one; allowed again it works (134)");
+            VD.volumeType = nullptr, VD.offVolCanvas = 0; H.mBehaviourEnabled = enWas; H.mGetComponentsInternal = allWas; }
         g_cfg.mode = Config::HOST; auto msgWas = g_vendoMsgs; auto scrWas = g_vendoScrollMsgs; g_vendoMsgs.clear(), g_vendoScrollMsgs.clear(); const double offAtWas = HG.offAt; HG.offAt = -1e9;
         auto say = [&](bool may) { HG.on = may; Wr p; p.f(5), p.f(0), p.f(5), p.str("Spawnr"), p.u8(0), p.u8(0), p.u32(0), p.u32(0), p.str(""); Rd a(p.s); OnVendoMsg(a, NM_VENDO, 40);
             Wr q; q.f(5), q.f(0), q.f(5), q.u32(7), q.f(0), q.f(0), q.u32(1), q.u8(1), q.u16(0), q.u8(0), q.u8(VSF_PRESS); Rd b(q.s); OnVendoScroll(b); };

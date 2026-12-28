@@ -1,6 +1,7 @@
 // Part of "units": the bolt of the friend's bolt action, worked by your hand (120, src/partbolt.inc)
 static FClass kBoltGun{"BoltActionFirearm"};
-enum { BT_DRAW = 2101, BT_HELD, BT_GRIP, BT_SET, BT_TIMER };
+enum { BT_DRAW = 2101, BT_HELD, BT_GRIP, BT_SET, BT_TIMER, BT_PALM, BT_LIMIT };
+static FObj* g_boltFrame = nullptr; static float g_boltClip = 0;
 enum { BG_BOLT = 0x70, BA_GP = 0x20, BA_TR = 0x28, BA_TURN = 0x30, BA_USE = 0x38, BA_LEN = 0x3c, BA_MOTION = 0x40, BA_AXIS = 0x44, BA_MOVE = 0x48, BA_ROT = 0x4c, BA_RAD = 0x50, BA_ANG = 0x54, BA_PULL = 0x58, BA_PULL0 = 0x5c, BA_LIFT = 0x60, BA_LIFT0 = 0x64 };
 struct BoltSim { FObj* bolt = nullptr; int chamber = 1, breech = 0, mag = 5, thrown = 0, jumps = 0; float stop = 0; bool held = false; };
 static BoltSim g_bs; static int g_boltCopyRan = 0; static bool g_boltGrip = false; static decltype(il2cpp_runtime_invoke) g_boltWas = nullptr;
@@ -29,6 +30,8 @@ static Il2CppObject* BoltInvoke(const MethodInfo* m, void* self, void** a, Il2Cp
     if (m == BO.mHeld) { box.v = g_bs.held && g_bs.bolt && o == FLD(g_bs.bolt, BA_GP, FObj*); return (Il2CppObject*)&box; }
     if (m == PT.mGrip) { box.v = g_boltGrip && o == g_hand[1]; return (Il2CppObject*)&box; }
     if (m == PT.mSetGrab || m == PT.mTimerSet) return nullptr;
+    if (m == BO.mPalm) { static struct { void* k; void* mon; Vec3 v; } at = {}; at.v = InPose(ReadPose((Il2CppObject*)g_boltFrame), ((FObj*)a[0])->pos); return (Il2CppObject*)&at; }
+    if (m == CN.mStop) { box.v = g_boltClip > 0; *(float*)a[0] = g_boltClip; return (Il2CppObject*)&box; }
     return g_boltWas(m, self, a, exc);
 }
 static FObj* MakeBoltGun(FObj** bolt, bool straight) {
@@ -39,12 +42,12 @@ static FObj* MakeBoltGun(FObj** bolt, bool straight) {
 }
 static void PartBoltTest(const std::function<void(bool, const char*)>& check) {
     auto ptWas = PT; auto acWas = AC; auto boWas = BO; auto wasInvoke = il2cpp_runtime_invoke; g_boltWas = wasInvoke; auto origWas = orig_BoltUpdate; Il2CppObject* playerWas = g_netPlayer; size_t holdIn = IT.offHoldInteractable;
-    FObj *hand = g_hand[1], *hp = New(&kTr), *an = New(&kObj), *goWas = hand->go; static FObj* frameTr; frameTr = New(&kTr); frameTr->pos = {0, 1, 0}; frameTr->rot = {0, 0, 0, 1}; Vec3 handWas = hand->pos, htWas = g_handT[1]->pos; uint32_t levelWas = g_netLevel; auto held0 = g_held[0], held1 = g_held[1];
+    FObj *hand = g_hand[1], *hp = New(&kTr), *an = New(&kObj), *goWas = hand->go; static FObj* frameTr; frameTr = New(&kTr); frameTr->pos = {0, 1, 0}; frameTr->rot = {0, 0, 0, 1}; g_boltFrame = frameTr; Vec3 handWas = hand->pos, htWas = g_handT[1]->pos; uint32_t levelWas = g_netLevel; auto held0 = g_held[0], held1 = g_held[1];
     PT.tried = PT.ok = true; PT.offHover = 0x30; PT.offAnimator = 0x38; PT.offOnGp = 0x20; PT.offNoGrab = 0x60; PT.mGrip = MI(BT_GRIP); PT.mTrigger = nullptr; PT.mSetGrab = MI(BT_SET); PT.mTimerSet = MI(BT_TIMER);
     IT.offHoldInteractable = O_HOLD_IN; g_netPlayer = (Il2CppObject*)g_player; hand->go = nullptr; hand->rot = {0, 0, 0, 1}; FLD(hand, 0x30, FObj*) = hp; FLD(hand, 0x38, FObj*) = an; Drop(0); Drop(1);
     AC = ActApi(); AC.tried = true; BO = {}; BO.ok = !getenv("BOLT_OFF"); BO.gunType = (Il2CppObject*)&kBoltGun; BO.gBolt = BG_BOLT; BO.grab = BA_GP; BO.tr = BA_TR; BO.trTurn = BA_TURN; BO.useTurn = BA_USE; BO.len = BA_LEN;
     BO.motion = BA_MOTION; BO.axis = BA_AXIS; BO.move = BA_MOVE; BO.rot = BA_ROT; BO.radius = BA_RAD; BO.angle = BA_ANG; BO.pull = BA_PULL; BO.pullWas = BA_PULL0; BO.lift = BA_LIFT; BO.liftWas = BA_LIFT0;
-    BO.mDraw = MI(BT_DRAW); BO.mHeld = MI(BT_HELD); BO.mLocal = MI(+[](Il2CppObject*, const MethodInfo*) { return (Il2CppObject*)frameTr; });
+    BO.mDraw = MI(BT_DRAW); BO.mHeld = MI(BT_HELD); BO.mPalm = MI(BT_PALM); bool spin = false; BO.mLocal = MI(+[](Il2CppObject*, const MethodInfo*) { return (Il2CppObject*)frameTr; });
     il2cpp_runtime_invoke = BoltInvoke; orig_BoltUpdate = [](Il2CppObject* g, const MethodInfo*) { SimBoltUpdate(FLD((FObj*)g, BG_BOLT, FObj*)); };
     for (int straight = 0; straight < 2; straight++) {
         g_net.clear(); g_net.reserve(8); g_actItems.clear(); g_bolted.clear(); M.out.clear(); E.outbox.clear(); g_havePeer = g_haveRemote = true; g_lastRecv = NowSec(); g_mySession = 6; E.peerSession = 5; g_netLevel = g_actLevel = 7;
@@ -57,7 +60,7 @@ static void PartBoltTest(const std::function<void(bool, const char*)>& check) {
         auto X = [&](FObj* b) { return BoltX((Il2CppObject*)b); };
         auto place = [&](float x) {  // your hand, for the bolt at x of its way
             float u = x < 1 ? x : 1, p = x > 1 ? x - 1 : 0, a = (10 + 60 * u) * 0.0174533f; Vec3 w = straight ? Vec3{0.05f, 1 + 0.03f * u, -0.08f * p} : Vec3{0.05f * cosf(a), 1 + 0.05f * sinf(a), -0.08f * p};
-            hand->pos = hp->pos = g_handT[1]->pos = w; };
+            hand->pos = hp->pos = g_handT[1]->pos = w; const float t = spin ? 60 * u * 0.00872665f : 0; hand->rot = {0, 0, sinf(t), cosf(t)}; };
         auto frame = [&](float x) {
             double now = NowSec(); g_lastRecv = now; place(x); if (lag >= 0) { const float g = 1 - expf(-(float)fmin(now - lookAt, 0.05) * 40); lookAt = now; auto& ps = g_net[0].parts[1]; while (!wayBack.empty() && wayBack[0].first <= now) { const Pose& p = wayBack[0].second; ps.lp = {p.px, p.py, p.pz}, ps.lq = {p.qx, p.qy, p.qz, p.qw}; wayBack.erase(wayBack.begin()); }
                 t1->pos = curP = LerpV(curP, ps.lp, g); t1->rot = curQ = QNlerp(curQ, ps.lq, g); while (!way.empty() && way[0].first <= now) { HandEntry e = way[0].second; way.erase(way.begin()); char buf[12 + sizeof(e)]; memcpy(buf, "H3J1", 4); memcpy(buf + 4, &E.peerSession, 4); memcpy(buf + 8, &g_netLevel, 4); memcpy(buf + 12, &e, sizeof(e)); OnPartPacket(buf, sizeof(buf)); } }
@@ -124,6 +127,18 @@ static void PartBoltTest(const std::function<void(bool, const char*)>& check) {
             g_boltGrip = false; run(0.2, 0, 0); NetItem& n = g_net[0]; ShowBolt((Il2CppObject*)b1, 2); const bool inside = X(b1) == 0; n.mine = true; const int t = g_bs.thrown; BoltFrame(NowSec()); const float x = X(b1), p0 = FLD(b1, BA_PULL0, float); const float z = t1->pos.z; n.mine = false; BoltFrame(NowSec());
             check(inside && fabsf(x - 2) < 0.06f && fabsf(p0 - 1) < 0.06f && g_bs.thrown == t && fabsf(z + 0.08f) < 0.006f, "you pick up their rifle with its bolt back: it's back inside too, so rounds go in (120, 4831)");
             ShowBolt((Il2CppObject*)b1, 0); n.mine = true; BoltFrame(NowSec()); check(X(b1) < 0.06f, "...and one that's shut is shut (120, 4832)"); n.mine = false; }
+        {   // ---- 5921 to 5925
+            g_boltGrip = false; run(0.2, 0, 0); SetBoltX((Il2CppObject*)b2, 1); frame(0); SetBoltX((Il2CppObject*)b2, 0); run(0.4, 0, 0); g_bs.mag = 5; g_bs.breech = 0; g_bs.chamber = 1; g_boltEnds = 0; spin = true; const int t = g_bs.thrown; auto seen = [&] { return 2 * asinf(t1->rot.z) * 57.29578f / 60; }; float worst = 0, step = 0, was = 0; int low = 0;
+            grab(0); for (float x : {0.25f, 0.5f, 0.75f, 0.5f, 0.25f}) { run(0.15, x, x); worst = fmaxf(worst, fabsf(seen() - x)); }
+            printf("  (the handle where the hand is, off by %.2f of its way at most)\n", worst);
+            check(worst < 0.03f, "you turn the handle of their bolt: it's where your hand is all the way up, and down again (120, 5921)");
+            run(0.1, 0, 0); was = seen(); for (int i = 1; i <= 60; i++) frame(i / 60.f), step = fmaxf(step, fabsf(seen() - was)), was = seen(); run(0.1, 1, 1);
+            printf("  (the biggest step of the handle in one picture: %.2f of its way)\n", step);
+            check(step < 0.12f && fabsf(seen() - 1) < 0.03f, "...it never jumps up or down (120, 5922)");
+            run(0.1, 0, 0); frame(0); g_bs.chamber = 1; g_bs.breech = 0; g_bs.mag = 5; frame(2.0f); const float at1 = seen(), z1 = t1->pos.z; for (int i = 0; i < 12; i++) frame(2.0f), low += t1->pos.z < -0.002f && seen() < 0.95f; const float z2 = t1->pos.z;
+            printf("  (a hand that's back in one picture: the handle at %.2f, pulled %.0f mm; then %.0f mm)\n", at1, z1 * -1000, z2 * -1000);
+            check(at1 < 0.99f && z1 > -0.03f && !low && z2 < -0.078f, "...a very quick hand: no faster than the game moves a bolt, and first up, then back (120, 5923)");
+            run(0.2, 2, 0); g_boltGrip = false; run(0.4, 0, 0); check(g_bs.thrown == t + 1 && g_bs.chamber == 1 && X(b2) == 0, "...and in their game it was worked once (120, 5924)"); spin = false; hand->rot = {0, 0, 0, 1}; }
         g_boltGrip = false; Kill(his->go); Kill(mine->go);
     }
     g_net.clear(); g_actItems.clear(); g_bolted.clear(); M.out.clear(); E.outbox.clear(); for (auto& t : g_theirPart) t = TheirPart(); for (auto& r : g_myBolt) r = MyBolt();

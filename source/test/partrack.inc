@@ -18,6 +18,7 @@ static void SimMove(float to) {
 static FClass kBarCol{"BoxCollider"}; static std::set<std::pair<void*, void*>> g_barLets;
 static FClass kBarrelPoint{"GrabPoint"}; static bool g_barrelHeld = false, g_shellIn = false; static FObj* g_rackLook = nullptr;  // what your fingers are shown on
 static decltype(il2cpp_runtime_invoke) g_rackWas = nullptr;
+static bool g_pcButton = false; static void* g_pcId[2] = {}; static float g_pcPose[2] = {-1, -1};  // looking into the chamber: B, the pose of the press and of the touch
 static Il2CppObject* RackInvoke(const MethodInfo* m, void* self, void** a, Il2CppObject** exc) {
     static struct { void* k; void* mon; union { bool v; float f; }; } box = {}; FObj* o = (FObj*)self; *exc = nullptr;
     if (m == RK.mMove) { if (o == g_rs.bolt) SimMove(*(float*)a[0]); else g_copyMoved++; return nullptr; }
@@ -25,6 +26,8 @@ static Il2CppObject* RackInvoke(const MethodInfo* m, void* self, void** a, Il2Cp
     if (m == PT.mGrip) { box.f = 0; box.v = g_rackGrip && o == g_hand[1]; return (Il2CppObject*)&box; }
     if (m == PT.mSetGrab) { g_rackLook = (FObj*)a[0]; return nullptr; }
     if (m == PT.mTimerSet) return nullptr;
+    if (PC2.mBlend && m == PC2.mBlend) { (a[0] == g_pcId[0] ? g_pcPose[0] : g_pcPose[1]) = *(float*)a[1]; return nullptr; }
+    if (PC2.mBlend && m == MG.mButton) { box.f = 0; box.v = g_pcButton && *(int*)a[0] == 1 && *(int*)a[1] == 1; return (Il2CppObject*)&box; }
     if (BX.mIsTrigger && m == BX.mIsTrigger) { box.f = 0; box.v = FLD(o, 0x20, bool); return (Il2CppObject*)&box; }
     if (BX.mIsTrigger && m == BL.mIgnore) { std::pair<void*, void*> k(a[0], a[1]); if (*(bool*)a[2]) g_barLets.insert(k); else g_barLets.erase(k); return nullptr; }
     if (m == BX.mHeld) { box.f = 0; box.v = g_barrelHeld; return (Il2CppObject*)&box; }
@@ -50,7 +53,7 @@ static void PartRackTest(const std::function<void(bool, const char*)>& check) {
     IT.offHoldInteractable = O_HOLD_IN; g_netPlayer = (Il2CppObject*)g_player; hand->go = nullptr; hand->rot = {0, 0, 0, 1}; FLD(hand, 0x30, FObj*) = hp; FLD(hand, 0x38, FObj*) = an; Drop(0); Drop(1);
     NA.SelfLoading = (Il2CppClass*)&kFirearm; AC = ActApi(); AC.tried = AC.hingeOk = true; AC.gunType = (Il2CppObject*)&kCoach2; AC.offHinge = 0x30; AC.offBarrel = 0x20; AC.offBarrels = 0x38; AC.offOne = 0x28; AC.offMany = 0x30;
     AC.mLocked = MI(RT_LOCKED); AC.mLock = MI(RT_LOCK); AC.mGetAngle = MI(RT_GETANG); AC.mSetAngle = MI(RT_SETANG); AC.mUnlock = MI(RT_LOCK + 100);
-    RK = RackApi(); RK.offMuzzle = 0x20; RK.barrelOk = !getenv("BARRELSHUT_OFF"); RK.ok = !getenv("RACK_OFF"); RK.handleType = (Il2CppObject*)&kRackH;
+    PC2.tried = true; RK = RackApi(); RK.offMuzzle = 0x20; RK.barrelOk = !getenv("BARRELSHUT_OFF"); RK.ok = !getenv("RACK_OFF"); RK.handleType = (Il2CppObject*)&kRackH;
     RK.hGun = RH_GUN; RK.hBolt = RH_BOLT; RK.hRef = RH_REF; RK.hMax = RH_MAX; RK.hDir = RH_DIR; RK.hScale = RH_SCALE; RK.hType = RH_TYPE; RK.hPoints = RH_POINTS; RK.hAnim = RH_ANIM; RK.hPos = RH_POS; RK.hVel = RH_VEL; RK.hHeld = RH_HELD; RK.hAnimDir = RH_ADIR;
     RK.gpGrab = 0x20; RK.gpHands = RG_HANDS; RK.gBolts = RG_BOLTS; RK.cOne = 0x20; RK.cMany = 0x28; RK.bLen = RB_LEN; RK.bPos = RB_POS; RK.bVel = RB_VEL; RK.bAcc = RB_ACC; RK.bMain = RB_MAIN; RK.bBuffer = RB_BUF; RK.bAnim = RB_ANIM;
     RK.aTr = RA_TR; RK.aCustom = RA_CUSTOM; RK.aStart = RA_START; RK.mMove = MI(RT_MOVE); RK.mDraw = MI(RT_DRAW); RK.mAnim = MI(RT_ANIM);
@@ -95,6 +98,15 @@ static void PartRackTest(const std::function<void(bool, const char*)>& check) {
     { int t = g_rs.thrown; g_rackGrip = false; frame(0); g_rackGrip = true; frame(0); run(0.2, 0, 0.02f); run(0.15, 0.02f, 0.02f); float at = FLD(b2, RB_POS, float), sh = s1->pos.z; run(0.1, 0.02f, 0); g_rackGrip = false; run(0.4, 0, 0);
       check(fabsf(at - 0.4f) < 0.06f && g_rs.thrown == t && g_rs.chamber == 1, "you pull it a little and hold it there: theirs stands there too, no round is lost (120)");
       check(fabsf(sh + 0.02f) < 0.003f && fabsf(s1->pos.z) < 1e-4f, "...the slide you see follows your hand at once, and is back in its place after (120)"); }
+    {   // 5424, 5425: B behind the slide: the game's own look into the chamber, seen by the one who does it as well (PRESSCHECK_OFF)
+      const auto pcWas = PC2; const auto mgWas = MG; FObj *pt = ((FObj**)((char*)FLD(h1, RH_POINTS, void*) + 0x20))[0], *id1 = New(&kObj), *id2 = New(&kObj), *in = New(&kObj); PC2 = {}; PC2.tried = PC2.ok = true; PC2.can = 0x40; PC2.mm = 0x44; PC2.reach = 0x48; PC2.press = 0x4c; PC2.hasMid = 0x50; PC2.midAt = 0x54; PC2.midId = 0x58; PC2.touchId = 0x60; PC2.pressId = 0x68; PC2.mBlend = MI(RT_LOCK + 200);
+      MG.tried = true; MG.inputType = (Il2CppObject*)&kObj; MG.mButton = MI(RT_LOCK + 201); MG.input = il2cpp_gchandle_new((Il2CppObject*)in, false); FLD(pt, 0x40, bool) = true; FLD(pt, 0x44, float) = 10; FLD(pt, 0x48, float) = FLD(pt, 0x4c, float) = 0.05f; FLD(pt, 0x60, FObj*) = id2; FLD(pt, 0x68, FObj*) = id1; g_pcId[0] = id1; g_pcId[1] = id2;
+      const int t = g_rs.thrown; g_rackGrip = false; frame(0); g_rackGrip = true; frame(0); run(0.1, 0, 0); const float before = -s1->pos.z; g_pcButton = true; run(0.3, 0, 0); const float in1 = -s1->pos.z, p1 = g_pcPose[0], q1 = g_pcPose[1]; g_pcButton = false; run(0.4, 0, 0); const float out = -s1->pos.z;
+      g_pcButton = true; run(0.2, 0, 0); g_rackGrip = false; run(0.4, 0, 0); g_pcButton = false; const float gone = -s1->pos.z, p2 = g_pcPose[0], q2 = g_pcPose[1];
+      printf("  (a look into the chamber: the slide %.1f mm back, B held %.1f with the finger at %.2f and %.2f, let go %.1f; your hand off it with B down %.1f, the finger %.2f and %.2f)\n", before * 1000, in1 * 1000, p1, q1, out * 1000, gone * 1000, p2, q2);
+      check(fabsf(before) < 5e-4f && fabsf(in1 - 0.01f) < 5e-4f && p1 > 0.95f && q1 > 0.95f && fabsf(out) < 5e-4f, "5424: B behind your friend's slide: you see it go back by a centimetre too, and your finger press (120)");
+      check(fabsf(gone) < 5e-4f && p2 == 0 && q2 == 0 && g_rs.thrown == t, "5425: ...your hand off it: shut, the finger is as before, no round is lost (120)");
+      FreeHandle(MG.input); MG = mgWas; PC2 = pcWas; }
     { int t = g_rs.thrown, k = g_racks; FLD(h2, RH_HELD, bool) = true; rack(0.4); FLD(h2, RH_HELD, bool) = false; run(0.3, 0, 0); check(RK.ok && g_rs.thrown == t && g_racks == k, "their own hand is on the slide: it goes first, yours does nothing, now or later (120)"); }
     { int t = g_rs.thrown; g_rackGrip = false; frame(0); g_rackGrip = true; frame(0); run(0.2, 0, 0); FLD(b2, RB_POS, float) = 0; SimMove(1.f); run(0.2, 0, 0); g_rackGrip = false; run(0.4, 0, 0); check(g_rs.thrown == t + 1 && g_rs.chamber == 1 && RK.ok, "your hand only lies on it and they fire: it cycles as ever (120)"); }
     { g_rs.locked = true; g_rs.mag = 5; int t = g_rs.thrown; g_rackGrip = false; frame(0); g_rackGrip = true; frame(0); run(0.2, 0, 0.05f); run(1.0, 0.05f, 0.05f); bool still = fabsf(s1->pos.z) < 1e-3f && g_myRack[1].stuck; g_rackGrip = false; run(0.4, 0, 0); g_rs.locked = false;
