@@ -29,13 +29,13 @@ Your health, power-ups, vending machine settings and your own save stay yours.
 
 Your microphone is off until you turn it on, left of the tabs on your wrist menu. People near you hear you from your head.
 
-Hold the radio button above it to talk to the whole lobby, wherever they are.
+To talk to the whole lobby, wherever they are, put your hand at the right side of your head until it buzzes, then hold the trigger and talk. A bloop tells you when it starts and ends. The radio button above the microphone does the same.
 
 To mute somebody, press their name on the **Co-op** page.
 
 ## PvP
 
-Off by default. You can only hurt each other if you've both turned it on, on the wrist menu.
+Off by default. You can only hurt each other if you've both turned it on, on the wrist menu. Armor protects you, the better kinds more.
 
 ## Hosting
 
@@ -43,5 +43,6 @@ On the wrist menu's **Co-op** page you can:
 
 - kick someone from this lobby, or ban them from all of yours
 - choose who can spend your money and use your storage
+- let everybody take things from each other's belts and vests (off by default; what's spawnlocked can't be taken)
 - set the max players, and more enemies and loot for bigger groups
 - make the lobby public or private, or close it
