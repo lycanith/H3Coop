@@ -3,8 +3,8 @@
 static const int kWristPage = 40;  // the game's own are 0 to 3
 enum : uint8_t { WP_MAIN, WP_PLAYER, WP_SET, WP_BANNED, WP_WHITE, WP_LEAVE };
 enum : uint8_t { WK_TEXT, WK_ROW, WK_BUTTON, WK_GO, WK_RED };  // a row looks like a button without a frame, and can't be pressed
-enum { WB_NONE, WB_GO, WB_CODE, WB_SET, WB_LEAVE, WB_YES, WB_BACK, WB_NAMES, WB_ALERTS, WB_PVP, WB_PUBLIC, WB_STORE, WB_WHITE, WB_BANNED, WB_PWHITE, WB_KICK, WB_BAN,
-       WB_MORE, WB_LEVELS, WB_MOST, WB_MIC, WB_MUTE, WB_BELT, WB_VOICES, WB_SEAT0 = 100, WB_ITEM0 = 200 };
+enum { WB_NONE, WB_GO, WB_CODE, WB_SET, WB_LEAVE, WB_YES, WB_BACK, WB_NAMES, WB_PVP, WB_PUBLIC, WB_STORE, WB_WHITE, WB_BANNED, WB_PWHITE, WB_KICK, WB_BAN,
+       WB_MORE, WB_MIC, WB_MUTE, WB_BELT, WB_VOICES, WB_SEAT0 = 100, WB_ITEM0 = 200 };
 struct WcLine {
     uint8_t kind = WK_TEXT;
     int id = WB_NONE;
@@ -322,9 +322,8 @@ static void WcPlayer(WcPage& p, double now) {
     if (!VoiceOff()) p.line(WK_BUTTON, WB_MUTE, VoiceMuted(g_wcp.seat) ? TX("Unmute") : TX("Mute"));
     if (!WcHost()) return p.foot(WK_BUTTON, WB_BACK, TX("Back"));
     if (HostSetThere()) {
-        const bool all = HostEveryone(), white = HostWhite(g_wcp.seat);
-        p.line(WK_BUTTON, WB_PWHITE, TX("Whitelist"), WcOn(white), 9, 0.5f);
-        p.small(white ? TX("May use your resources") : all ? TX("Everyone may use your resources") : TX("May not use your resources"));
+        const bool white = HostWhite(g_wcp.seat);
+        if (!HostEveryone()) p.line(WK_BUTTON, WB_PWHITE, TX("Whitelist"), WcOn(white), 9, 0.5f), p.small(white ? TX("May use your resources") : TX("May not use your resources"));
     }
     const int sure = now < g_wcp.sureTill ? g_wcp.sure : 0;
     p.line(WK_RED, WB_KICK, sure == WB_KICK ? TX("Press again to kick") : TX("Kick"), "", 9, 0.5f), p.small(TX("Can't come back into this lobby"));
@@ -333,26 +332,22 @@ static void WcPlayer(WcPage& p, double now) {
 }
 static void WcSettings(WcPage& p) {
     const bool host = WcHost();
-    if (!NameTagsOff()) p.half(WB_NAMES, TX("Names Above Heads"), WcOn(NamesShown()), -1), p.half(WB_ALERTS, TX("Alerts"), WcOn(NoticesShown()), 1);
-    else p.line(WK_BUTTON, WB_ALERTS, TX("Alerts"), WcOn(NoticesShown()));
-    if (VoiceLoudThere()) p.line(WK_BUTTON, WB_VOICES, TX("Voices of Others"), VoiceLoudSays());
+    // A new switch has to be worth its place here
+    const bool voices = VoiceLoudThere();
+    if (!NameTagsOff() && voices) p.half(WB_NAMES, TX("Names and Health"), WcOn(NamesShown()), -1), p.half(WB_VOICES, TX("Voices of Others"), VoiceLoudSays(), 1);
+    else if (!NameTagsOff()) p.line(WK_BUTTON, WB_NAMES, TX("Names and Health"), WcOn(NamesShown()));
+    else if (voices) p.line(WK_BUTTON, WB_VOICES, TX("Voices of Others"), VoiceLoudSays());
     if (PvpThere() && !M_.stopped) p.line(WK_BUTTON, WB_PVP, WcCut(PvpWords(PauseName(host ? std::max(1, PauseGuest()) : 0)), 88));
     if (host) {
         p.head(TX("Only the host sees these"));
-        const std::string open = LobbyIsPublic() ? TX("Public") : LobbyWantsPublic() ? TX("Going public...") : TX("Private"), most = std::to_string(MostMine());
-        if (CoopLobbies() && MostThere()) p.half(WB_PUBLIC, TX("Lobby"), open, -1), p.half(WB_MOST, TX("Max Players"), most, 1);
-        else if (CoopLobbies()) p.line(WK_BUTTON, WB_PUBLIC, TX("Lobby"), open);
-        else if (MostThere()) p.line(WK_BUTTON, WB_MOST, TX("Max Players"), most);
-        if (HostSetThere()) {
-            p.line(WK_BUTTON, WB_STORE, TX("Who Can Use My Resources"), HostEveryone() ? TX("Everyone") : TX("Whitelist"));
-        }
+        if (CoopLobbies()) p.line(WK_BUTTON, WB_PUBLIC, TX("Lobby"), LobbyIsPublic() ? TX("Public") : LobbyWantsPublic() ? TX("Going public...") : TX("Private"));
+        const bool white = HostSetThere() && !HostEveryone(), banned = !LobbyBanned().empty();
+        if (HostSetThere()) p.line(WK_BUTTON, WB_STORE, TX("Who Can Use My Resources"), HostEveryone() ? TX("Everyone") : TX("Whitelist"));
         if (BeltThere()) p.line(WK_BUTTON, WB_BELT, TX("Share Belts and Vests"), WcOn(BeltMay()));
-        if (MoreThere()) p.line(WK_BUTTON, WB_LEVELS, TX("Enemies and Loot"), g_plainLevels ? TX("Default") : TX("More with more players"));
-        if (HostSetThere()) {
-            g_whitelist.load();
-            p.half(WB_WHITE, TX("Whitelist"), std::to_string(g_whitelist.all.size()) + "  >", -1);
-            p.half(WB_BANNED, TX("Banned"), std::to_string(LobbyBanned().size()) + "  >", 1);
-        } else p.line(WK_BUTTON, WB_BANNED, TX("Banned Players"), std::to_string(LobbyBanned().size()) + "  >");
+        if (white) g_whitelist.load(), p.half(WB_WHITE, TX("Whitelist"), std::to_string(g_whitelist.all.size()) + "  >", -1);
+        if (white && banned) p.half(WB_BANNED, TX("Banned"), std::to_string(LobbyBanned().size()) + "  >", 1);
+        else if (white) p.y -= 10;  // a left half leaves the line open
+        else if (banned) p.line(WK_BUTTON, WB_BANNED, TX("Banned Players"), std::to_string(LobbyBanned().size()) + "  >");
         if (g_pp.tried && !CoopOpen()) p.small(CoopLobbyWhy(g_lobbySay));
     } else if (M_.say == MS_CONNECTED) p.small(HostLetsStorage() ? TX("You can use the host's resources") : TX("The host isn't sharing resources")), p.small(BeltMay() ? TX("You can take things from each other's belts and vests") : TX("Belts and vests are off limits to others"));
     p.foot(WK_BUTTON, WB_BACK, TX("Back"));
@@ -498,20 +493,17 @@ static void WcPressed(int id, double now) {
         case WB_LEAVE: WcTo(WP_LEAVE, now); break;
         case WB_YES:
             PauseLeave(now);
-            if (g_pp.wasHost) NoticeSay(TX("Your lobby is closed."), 5, true);
-            else if (g_pp.stuck) NoticeSay(TX("You've left. Go to the main menu yourself: Return To Hub, then Return To Title."), 8, true);
+            if (g_pp.wasHost) NoticeSay(TX("Your lobby is closed."), 5);
+            else if (g_pp.stuck) NoticeSay(TX("You've left. Go to the main menu yourself: Return To Hub, then Return To Title."), 8);
             WcTo(WP_MAIN, now);
             break;
         case WB_BACK: WcTo(g_wcp.page == WP_BANNED || g_wcp.page == WP_WHITE ? WP_SET : WP_MAIN, now); break;
         case WB_NAMES: NamesShow(!NamesShown()); break;
-        case WB_ALERTS: NoticesShow(!NoticesShown()); break;
         case WB_PVP: PvpSet(!PV.mine); break;
         case WB_PUBLIC: PausePublic(!CoopOpen()); break;
         case WB_STORE: HostSetStorage(!HostEveryone()); break;
         case WB_BELT: BeltSet(!BeltMay()); break;
         case WB_WHITE: WcTo(WP_WHITE, now); break;
-        case WB_LEVELS: MoreShow(g_plainLevels); break;
-        case WB_MOST: MostNext(); break;
         case WB_BANNED: WcTo(WP_BANNED, now); break;
         case WB_MORE: WcTo(g_wcp.page, now, g_wcp.from + kWcPerPage); break;  // past the end: from the beginning, WcList
         case WB_PWHITE: HostSetWhite(g_wcp.seat, !HostWhite(g_wcp.seat)); break;

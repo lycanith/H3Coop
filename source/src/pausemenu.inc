@@ -175,7 +175,7 @@ static void PauseWrite(double now) {
         put(PB_SET, TX("Settings"));
         put(PB_CODE, g_pp.showCode ? TX("Hide the Code") : TX("Show the Code"));
     } else if (g_pp.page == PP_SET) {
-        put(PB_NAMES, NamesShown() ? TX("Names above heads: on") : TX("Names above heads: off"));
+        put(PB_NAMES, NamesShown() ? TX("Names and health: on") : TX("Names and health: off"));
         put(PB_PVP, PvpWords(PauseName(host ? std::max(1, PauseGuest()) : 0)));
         put(PB_PUBLIC, LobbyIsPublic() ? TX("This lobby: public") : LobbyWantsPublic() ? TX("This lobby: going public...") : TX("This lobby: private"));
         put(PB_STORE, HostEveryone() ? TX("Guests use my resources: on") : TX("Guests use my resources: off"));
@@ -310,7 +310,7 @@ static void OutNote(bool banned) {  // before the names are forgotten
     g_out = {}, g_out.why = banned ? OUT_BANNED : OUT_KICKED, g_out.who = who;
 }
 // The host kicked or banned you: out of their level at once, and in the main menu nothing of co-op is left but the words
-static void NoticeSay(const std::string& text, double seconds, bool always);  // notice.inc
+static void NoticeSay(const std::string& text, double seconds);  // notice.inc
 // 0.65 The host's game is gone for a minute (crashed, no internet) while you're in a level
 static bool OutLost() {
     if (!PieceOn("HOSTLOST_OFF") || g_atTitle || !R.startOk || M_.role != MEET_JOIN) return false;
@@ -324,7 +324,7 @@ static void OutFrame(bool menu, double now) {
     if (!g_out.why) return;
     if (!menu) {
         if (M_.role == MEET_NOBODY) return void(g_out = {});  // it's over already, and this is a game of your own, whether you pressed OK or not
-        if (!g_out.said) g_out.said = true, NoticeSay(CoopWordsNow().say, 8, true);
+        if (!g_out.said) g_out.said = true, NoticeSay(CoopWordsNow().say, 8);
         EC.wantHub = false;
         if (!R.startOk || g_here.loading || now < g_out.next) return;
         g_out.next = now + 4;  // asked again until the menu is there

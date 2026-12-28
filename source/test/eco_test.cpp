@@ -113,6 +113,8 @@ int main(int argc, char** argv) {
     if (host) {
         Check(JText(JMerge(P("{\"a\":1,\"l\":[1]}"), P("{\"a\":2,\"l\":[1,2]}"), P("{\"a\":1,\"l\":[1,3]}"), "")) == "{\"a\":2,\"l\":[1,3,2]}", "merge: what either of you changed is in");
         Check(JText(JMerge(P("[1,2]"), P("[2]"), P("[1,2,3]"), "")) == "[2,3]", "merge: what one took out stays out");
+        { const J was = P("{\"Flags\":{\"a/FoundMerchant_1_PocketMeat\":2,\"a/FoundMerchant_0_StarterMeat\":1,\"a/x\":3}}"); J to = P("{\"Flags\":{\"a/FoundMerchant_1_PocketMeat\":1,\"a/FoundMerchant_0_StarterMeat\":2,\"a/x\":2}}"); const int n = KeepersStay(&to, was);
+          Check(n == 1 && JText(to) == "{\"Flags\":{\"a/FoundMerchant_1_PocketMeat\":2,\"a/FoundMerchant_0_StarterMeat\":2,\"a/x\":2}}", "5961: a shopkeeper who died in your friend's game only stays in your save; one they rescued counts (125)"); }
         Check(JText(JMerge(P("{\"ObjectiveProgress\":{\"k\":3}}"), P("{\"ObjectiveProgress\":{\"k\":5}}"), P("{\"ObjectiveProgress\":{\"k\":4}}"), "")) == "{\"ObjectiveProgress\":{\"k\":6}}", "merge: progress of both adds up");
         // a storage page, as the game writes it: positions come out a little different every time
         auto it = [](int x, const char* def, const char* z) { return std::string("{\"contents\":{\"Objects\":[{\"ItemDef\":\"") + def + "\"}]},\"rectMin\":[" + std::to_string(x) + ",0],\"position\":[0.5," + z + "]}"; };

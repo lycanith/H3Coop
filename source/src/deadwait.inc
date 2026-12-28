@@ -444,12 +444,12 @@ static void BackChoice(const Place& p, const FallenAll& f, int what, uint32_t to
     if (i >= 0 && !g_backClass.pick[i].ref.empty() && g_backClass.poorFor != g_backClass.pick[i].ref) {
         g_backClass.poorFor = g_backClass.pick[i].ref;
         LOG("the class you picked costs %d: there isn't that much money (L1)", g_backClass.pick[i].cost);
-        NoticeSay(TX("Not enough money for that class. Pick another one."), 5, true);
+        NoticeSay(TX("Not enough money for that class. Pick another one."), 5);
     }
     if (g_dead.saidFor == to && g_dead.saidWhat == state) return;
     g_dead.saidFor = to, g_dead.saidWhat = state;
-    if (state == RB_CLASS) NoticeSay(TX("Pick a class in the Hub to join the run."), 5, true);
-    else if (state == RB_READY && !g_dead.asked) NoticeSay(g_dead.join ? TX("You can join the run. Check your wrist menu.") : TX("You can go back in. Check your wrist menu."), 5, true);
+    if (state == RB_CLASS) NoticeSay(TX("Pick a class in the Hub to join the run."), 5);
+    else if (state == RB_READY && !g_dead.asked) NoticeSay(g_dead.join ? TX("You can join the run. Check your wrist menu.") : TX("You can go back in. Check your wrist menu."), 5);
     const StagePos at = UnpackStage(to);
     LOG("somebody is in stage %d-%d: you may go in%s (L1)", at.biome, at.stage, state == RB_CLASS ? " once you've picked a class" : g_dead.asked ? ", as you asked" : "");
 }

@@ -666,6 +666,9 @@ static void FallenFrame(double now, bool together) {
         Pose at = ReadPose(tr);
         Vec3 p = {at.px, at.py, at.pz};
         if (due) {
+            // It waits
+            static const bool late = !TEST_SWITCH("HATLATE_OFF");
+            if (late && !together && lead && f.id.slot == BL_WORN && HatReal(st)) { f.tellAt = now + 0.5; continue; }
             if (together && lead && f.id.slot == BL_WORN && HatReal(st)) {
                 if (one) continue;
                 one = true;

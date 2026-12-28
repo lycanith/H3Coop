@@ -196,6 +196,10 @@ static void SosigGunsTest(const std::function<void(bool, const char*)>& check) {
         check(!early && alone.size() == 1, "2103: friend: it fell off the copy alone: the host is told, once it's clear that theirs didn't");
         dress(true); for (auto& m : alone) ReadMessage(m); frames(0.4);
         check(!FLD(wear, 0x18, int) && spawns().size() == 1, "2104: ...the host's loses it too, and it's one shared thing");
+        { // ---- 5951 (HATLATE_OFF), 5952: nobody else here yet as it falls off
+          const bool r0 = g_haveRemote; dress(true); g_haveRemote = false; on(false); frames(3); const bool quiet = spawns().empty() && said(AM_DROP).empty(); g_haveRemote = r0; frames(1.2);
+          check(quiet && spawns().size() == 1 && NetSharedAlready((Il2CppObject*)hat) && g_net[0].fromEnemy == 11, "5951: host: a hat that fell off while you were alone is one shared thing once a friend is here (110)");
+          frames(1.2); check(spawns().size() == 1 && said(AM_REST).empty(), "5952: ...once, and no second one is told of (110)"); }
         level(); g_lateTwins.clear(); g_enemies[0].worn = 0; on(true); as(false);
         { uint32_t d = 0, o = 0; ItemIdentity((Il2CppObject*)hat, &d, &o, nullptr, 0); g_lateTwins.push_back({11, d, {20, 2, 0}, NowSec()}); }
         frames(0.4); bool stays = Live(hat) && g_lateTwins.size() == 1; NoteBelonging(g_enemies[0], (Il2CppObject*)hat, BL_WORN); frames(0.5);
@@ -222,6 +226,18 @@ static void SosigGunsTest(const std::function<void(bool, const char*)>& check) {
         dress(false); on(false); frames(1.0); check(said(AM_DROP).empty() && said(AM_REST).empty(), "friend: it fell off the copy alone: not told, the host says where (110, 1375)");
         level(); on(true); g_enemies[0].worn = 0; as(true); frames(0.05); on(false); frames(0.1); check(said(AM_DROP).empty(), "host: a piece that isn't known as this enemy's is left alone (110, 1376)");
         g_sgWorn = nullptr; S.offWearing = 0; SQ.mUndress = nullptr; g_hatReal = real;
+    }
+    { // ---- 5962 to 5966 (KEEPERS_OFF): characters that went with their place aren't dead, and nobody is told so
+        const double settled = g_levelSettled; const auto box = E.outbox; g_levelSettled = 1; as(true);
+        auto told = [&](uint8_t type) { int n = 0; for (auto& e : E.outbox) n += e.type == type; return n; };
+        auto put = [&](int n) { g_enemies.clear(); std::vector<FObj*> v; for (int i = 0; i < n; i++) { v.push_back(SgMake(21 + i).sosig); g_enemies.back().npc = g_enemies.back().based = true; } E.outbox.clear(); return v; };
+        auto two = put(3); for (int i = 0; i < 2; i++) il2cpp_gchandle_free(g_enemies[i].handle), g_enemies[i].handle = il2cpp_gchandle_new((Il2CppObject*)two[i], false), Kill(two[i]);
+        TellEnemies(true); check(!told(EV_SOSIG_DIE) && !told(EV_SOSIG_GONE) && told(EV_SOSIG_SPAWN) == 1, "5962: a friend comes as your Hub has just gone: its characters aren't told as dead (125)");
+        E.outbox.clear(); WithTheirScene(); check(g_enemies.size() == 1 && E.outbox.empty(), "5963: two characters gone at once went with their place: nobody hears of it (125)");
+        two = put(3); Kill(two[1]); WithTheirScene(); check(g_enemies.size() == 3, "5964: ...one alone was taken away (125)");
+        g_enemies[1].deadSent = g_enemies[1].gone = true; E.outbox.clear(); TellEnemies(true); check(told(EV_SOSIG_GONE) == 1 && !told(EV_SOSIG_DIE), "5965: ...and whoever comes later hears that it's gone, not that it died (125)");
+        g_enemies[1].gone = false; E.outbox.clear(); TellEnemies(true); check(told(EV_SOSIG_DIE) == 1 && !told(EV_SOSIG_GONE), "5966: ...one that was killed is told as dead (125)");
+        g_levelSettled = settled; E.outbox = box;
     }
     level(); g_enemies.clear(); il2cpp_runtime_invoke = g_sgWas;
 }

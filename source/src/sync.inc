@@ -788,6 +788,7 @@ struct EnemyInfo {
     float trauma, stagger, stunEnd;  // 73: dizzy, staggered, stunned as last seen (Time.time for the stun's end)
     double stateSent;
     double diedAt;               // when it was seen dead
+    bool npc, gone;              // a character (a shopkeeper...); it was taken away, nobody saw it die
     double bodyAt;               // joiner: how the host's lies, and when that was heard
     uint8_t bodyHave;
     bool bodyMine;               // joiner: you touched it since it fell: it moves freely here
@@ -888,7 +889,7 @@ struct HostSpawn {
     bool matched;
     // what the host told us about this enemy before we found it here
     float dmg;
-    bool dead;
+    bool dead, gone;             // gone: taken away, not killed
     uint64_t exploded, severed;  // link index bit masks
     PartsHurt parts;             // only what's owed
     double since;
@@ -1064,24 +1065,30 @@ static void TellState(EnemyInfo& e) {
         if (e.exploded >> i & 1) QueueEnemyEvent(EV_SOSIG_LINK, e.netId, i | (1u << 8));
         else if (e.severed >> i & 1) QueueEnemyEvent(EV_SOSIG_LINK, e.netId, i | (2u << 8));
     }
-    if (e.deadSent || EnemyIsDead(e)) QueueEnemyEvent(EV_SOSIG_DIE, e.netId, 0);
+    if (e.deadSent || EnemyIsDead(e)) QueueEnemyEvent(e.gone ? EV_SOSIG_GONE : EV_SOSIG_DIE, e.netId, 0);
     TellParts(e, true);
     QueueWoundHistory(e);
 }
 
 static void SosigArmsAgain(const EnemyInfo& e, bool details);  // sosigguns.inc (S1)
+// A Sosig that isn't there any more isn't a dead one
+static bool KeepersOn() {
+    static const bool off = TEST_SWITCH("KEEPERS_OFF");
+    return !off;
+}
 static void TellEnemies(bool details) {
     int n = 0, dead = 0;
     const bool lead = Leads();
     for (auto& e : g_enemies) {
         e.seedTold = false;
         if (!e.netId || (!lead && !MyStray(e.netId))) continue;  // whoever doesn't lead here: only its own
+        if (KeepersOn() && !Alive(e.sosig) && !e.deadSent && !e.diedAt) continue;  // gone with its scene, or about to be told: WatchEnemies
         AnnounceEnemy(e);
         SosigArmsAgain(e, details);
         n++;
         bool isDead = e.deadSent || EnemyIsDead(e);
         if (details) TellState(e);
-        else if (isDead) QueueEnemyEvent(EV_SOSIG_DIE, e.netId, 0);
+        else if (isDead) QueueEnemyEvent(e.gone ? EV_SOSIG_GONE : EV_SOSIG_DIE, e.netId, 0);
         dead += isDead;
     }
     if (n) LOG("re-announced %d enemies (%d dead) to your friend", n, dead);
@@ -1229,6 +1236,7 @@ static EnemyInfo& TrackEnemy(Il2CppObject* s) {
     Vec3 feet = GetPos(CallObj0(H.mCompTransform, s));
     if (!EnemyCorePos(s, &e.spawnPos)) e.spawnPos = feet;
     else if (e.spawnPos.y - feet.y > 0.3f && e.spawnPos.y - feet.y < 2.f) g_coreHeight = e.spawnPos.y - feet.y;
+    e.npc = IsNpc(s);
     SetupOnTrack(e);
     g_enemies.push_back(e);
     return g_enemies.back();
@@ -1283,6 +1291,7 @@ static void ScanEnemies(uint32_t scene) {
 
 static void ApplyDamage(EnemyInfo* en, float amount, float bleed = 0);
 static void ApplyDeath(EnemyInfo* en);
+static void ApplyGone(EnemyInfo* en);
 static bool LinkSpace(Il2CppObject* link, Vec3* p, bool toWorld);  // wounds.inc
 static uint32_t HitKind(const EnemyInfo& e, Vec3 at);  // wounds.inc
 static void WatchStates(EnemyInfo& e, Il2CppObject* body, double now);  // 73, below
@@ -1373,6 +1382,7 @@ static void CatchUp(EnemyInfo* en, const HostSpawn& hs) {
         if (hs.severed >> i & 1) ApplyLink(en, i, 2);
     }
     if (hs.dead) ApplyDeath(en);
+    else if (hs.gone) ApplyGone(en);
     const PartsHurt& p = hs.parts;
     for (int i = 0; i < kBodyLinks; i++) {
         en->parts.owed[i] += p.owed[i], en->parts.owedCut[i] += p.owedCut[i];
@@ -2958,8 +2968,26 @@ static void SendNewLinks(EnemyInfo& e, Il2CppObject* body, double now) {
 }
 
 static void DespawnedWhole(EnemyInfo& e, double now);  // below
+// Two characters or more that weren't dead, gone from one look to the next: that was their scene
+static void WithTheirScene() {
+    if (!KeepersOn()) return;
+    auto gone = [](const EnemyInfo& e) { return e.npc && !e.deadSent && !e.diedAt && !Alive(e.sosig); };
+    int n = 0;
+    for (auto& e : g_enemies) n += gone(e);
+    if (n < 2) return;
+    for (size_t i = g_enemies.size(); i-- > 0;) {
+        EnemyInfo& e = g_enemies[i];
+        if (!gone(e)) continue;
+        if (e.handle) il2cpp_gchandle_free(e.handle);
+        if (e.rends) il2cpp_gchandle_free(e.rends);
+        g_enemies.erase(g_enemies.begin() + (long)i);
+    }
+    static int logs = 0;
+    if (LogMore(logs, 20)) LOG("125: %d characters went with their place: nobody is told that they're gone, no shop loses its keeper", n);
+}
 static void WatchEnemies() {
     double now = NowSec();
+    WithTheirScene();
     static uint32_t turn = 0;
     turn++;
     uint32_t nth = 0;
@@ -2986,6 +3014,7 @@ static void WatchEnemies() {
         }
         if (!Alive(e.sosig)) {  // taken away (a despawner, a grinder), not killed
             if (e.netId && e.based && g_levelSettled > 0 && !g_levelLeaving) {
+                e.gone = KeepersOn();
                 e.deadSent = true;
                 QueueEnemyEvent(EV_SOSIG_GONE, e.netId);
             }
@@ -3814,6 +3843,7 @@ static bool Muted(const Ev& e) {
 }
 
 static void ApplyGone(EnemyInfo* en) {
+    en->gone = KeepersOn() && !en->deadSent;
     en->deadSent = true;
     if (!Alive(en->sosig) || !S.mDestroySosig || !Alive(g_aiManager)) return;
     void* a[1] = {en->sosig};
@@ -3896,7 +3926,7 @@ static void ApplyEvent(const Ev& e) {
                 uint32_t idx = e.b & 0xff;
                 if (e.type == EV_SOSIG_DMG) hs->dmg += e.f[0];
                 else if (e.type == EV_SOSIG_PART) OweParts(hs->parts, e);
-                else if (e.type == EV_SOSIG_DIE || e.type == EV_SOSIG_GONE) hs->dead = true;
+                else if (e.type == EV_SOSIG_DIE || e.type == EV_SOSIG_GONE) (KeepersOn() && e.type == EV_SOSIG_GONE ? hs->gone : hs->dead) = true;
                 else if (e.type == EV_SOSIG_LINK && idx < 64) ((e.b >> 8) == 1 ? hs->exploded : hs->severed) |= 1ull << idx;
             } else OldNumber(e);
             break;

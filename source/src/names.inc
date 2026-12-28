@@ -4,6 +4,7 @@
 #include "../test/menu_lobby.inc"
 #endif
 static float VoiceTalks();                                                // voice.inc: g_who speaks
+static void HealthBarHide(), HealthBarGone(), HealthBarFrame(Vec3 head, float alpha, double now);  // healthbar.inc
 static void VoiceSignFrame(Il2CppObject* name, float alpha);              // voicewrist.inc: the sign above it
 static Il2CppObject* NamesText();                                         // pausemenu.inc: the text that's copied; null: not there now
 static std::string CoopPlain(const std::string& s, size_t most = 24);  // coopmenu.inc
@@ -28,7 +29,7 @@ static bool NameTagsOff() {
 }
 
 // ==== the setting: one line of h3coop.cfg, the rest of the file stays as it is ====
-static const char kNamesSays[] = "# names: 1 = the other player's name stands above their head, 0 = it doesn't (also in the pause menu, under Co-op)\n";
+static const char kNamesSays[] = "# names: 1 = the other player's name stands above their head and their health beside it, 0 = they don't (also in the pause menu, under Co-op)\n";
 static bool SwitchFile(const char* key, std::string* text, size_t* at, size_t* end) {  // at, end: the line, without its line break; at npos: not in it
     *at = std::string::npos;
     FILE* f = g_dataDir[0] ? fopen((std::string(g_dataDir) + "/h3coop.cfg").c_str(), "rb") : nullptr;
@@ -90,7 +91,7 @@ static void NamesShow(bool on) {
     NamesRead();
     if (g_nm.shown == on) return;
     g_nm.shown = on;
-    SwitchKeep("names", kNamesSays, "names above heads", on);
+    SwitchKeep("names", kNamesSays, "names and health", on);
 }
 
 // ==== the name itself ====
@@ -119,6 +120,7 @@ static bool NamesReady() {
     return g_nm.ok;
 }
 static void NamesGone() {
+    HealthBarGone();
     if (UAlive(g_tag.go)) ((void (*)(Il2CppObject*, const MethodInfo*))MethodPtr(H.mDestroyImmediate))(g_tag.go, H.mDestroyImmediate);
     g_tag.from = nullptr, g_tag.go = nullptr, g_tag.tr = nullptr, g_tag.text = nullptr, g_tag.pen = nullptr;
     g_tag.says.clear();
@@ -162,6 +164,7 @@ static bool NamesMake(Il2CppObject* src) {
     return UAlive(g_tag.pen);
 }
 static void NamesOn(bool on) {
+    if (!on) HealthBarHide();
     if (g_tag.on == on) return;
     g_tag.on = on;
     if (!on) g_tag.alpha = -1;  // said anew when it's back
@@ -232,5 +235,6 @@ static void NamesFrame(double now) {
         WorldTint(g_tag.pen, alpha, "a name above a head");
     }
     VoiceSignFrame(g_tag.tr, alpha);
+    HealthBarFrame(head, alpha, now);
     if (!g_nm.told) g_nm.told = true, LOG("names above heads: one is shown, %.1f m away", d);
 }

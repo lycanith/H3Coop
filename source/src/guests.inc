@@ -185,7 +185,7 @@ static const uint8_t* LobbyLastingId(int seat) {
     return nullptr;
 }
 
-static void NoticeSay(const std::string& text, double seconds, bool always);
+static void NoticeSay(const std::string& text, double seconds);
 static void FairFrame(double now) {  // host: whose game floods is named, and sent away if it doesn't stop (fairplay.inc)
     FairLog(now);
     if (M_.role != MEET_HOST || FairOff()) return;
@@ -199,11 +199,11 @@ static void FairFrame(double now) {  // host: whose game floods is named, and se
             LOG("fair play: player %d's game kept flooding yours with %s: sent away", s + 1, kFair[p.worst].what);
             LobbyKick(s);
             FairNew(s);
-            NoticeSay(TF("{1}'s game was flooding yours, so they were removed", {who}), 10, true);
+            NoticeSay(TF("{1}'s game was flooding yours, so they were removed", {who}), 10);
         } else if (!p.told) {
             p.told = true;
             LOG("fair play: the host is told about player %d (%s)", s + 1, kFair[p.worst].what);
-            NoticeSay(TF("{1}'s game sends far too much. You can kick or ban them in Co-op", {who}), 10, true);
+            NoticeSay(TF("{1}'s game sends far too much. You can kick or ban them in Co-op", {who}), 10);
         }
     }
 }

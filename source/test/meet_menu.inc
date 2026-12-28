@@ -31,7 +31,9 @@ static FakeObj* CloneOf(FakeObj* o, FakeObj* on) {
             if (!call) continue; FakeObj* c2 = new FakeObj(*call); c2->f[4] = new FakeObj(*(FakeObj*)call->f[4]);
             FakeObj t{}; std::swap(t, *d); std::vector<FakeObj*> keep = n->comps; n->comps.clear(); FakeObj* b = ButtonOf(n, {c2}); n->comps = keep; *d = *b; d->go = n; d->k = c->k;
         } }
-    for (FakeObj* k : o->kids) CloneOf(k, n)->a = k->a;  // only the copied thing itself is called "(Clone)", as in Unity
+    for (FakeObj* k : o->kids) CloneOf(k, n)->a = k->a;
+    for (FakeObj* c : n->comps) if (c->k == K("PlayerHealthDisplay")) for (FakeObj* k : n->kids) if (k->a == "fill") c->f[1] = k->comps.front();  // it points into its own copy
+    // only the copied thing itself is called "(Clone)", as in Unity
     return n; }
 static void Deep(FakeObj* o, void* k, std::vector<void*>& out) { for (auto* c : o->comps) if (c->k == k) out.push_back(c); for (auto* x : o->kids) Deep(x, k, out); }
 static void* f_deep(Il2CppObject* go, Il2CppObject* type, bool, bool, bool, bool, void*, const MethodInfo*) {

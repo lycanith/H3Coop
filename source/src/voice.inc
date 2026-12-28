@@ -111,8 +111,8 @@ struct VoiceMouth {
     VoiceIn in;
     void *dsp = nullptr, *ch = nullptr;
     bool flat = false;       // the radio: from nowhere
-    double heardAt = -1e9, lookAt = 0, tryAt = 0;
-    int logs = 0;
+    double heardAt = -1e9, lookAt = 0, tryAt = 0, wallAt = 0;
+    int logs = 0, casts = 0;
     uint32_t session = 0;    // whose game: a new one counts its packets from the start
 };
 static PerFriend<VoiceMouth> g_mouthOf;
@@ -190,10 +190,36 @@ static bool VoiceMouthOpen(bool flat, double now) {
     }
     g_mouth.ch = ch;
     Vec3 at = VoiceHead(), still = {0, 0, 0};
-    VoiceFlat(flat), VS.range(ch, VoiceLoudThere() ? 8 : 4, 60), VS.doppler(ch, 0), VS.priority(ch, 0), VS.volume(ch, 1), VS.place(ch, &at, &still);
+    // VOICEFADE_OFF
+    static const bool as66 = TEST_SWITCH("VOICEFADE_OFF");
+    VoiceFlat(flat), VS.range(ch, !VoiceLoudThere() ? 4 : as66 ? 8 : 5, as66 ? 60 : 45), VS.doppler(ch, 0), VS.priority(ch, 0), VS.volume(ch, 1), VS.place(ch, &at, &still);
     VS.pause(ch, 0);
     if (LogMore(g_mouth.logs, 5)) LOG("voice chat: player %d is heard%s", TheirNumber() + 1, flat ? ", over the radio" : "");
     return true;
+}
+// Walls dull a voice
+static bool VoiceBlocked(Vec3 from, Vec3 to, float shy, float* dist = nullptr) {  // shy: so far before its end it's looked for
+    const Vec3 way = VAdd(to, from, -1.f);
+    const float len = sqrtf(VDot(way, way)) - shy;
+    if (!(len > 0.05f) || !isfinite(len)) return false;
+    alignas(8) char hit[96] = {};  // RaycastHit
+    g_mouth.casts++;
+    const bool any = ((bool (*)(Vec3, float, Vec3, void*, float, int, int, const MethodInfo*))MethodPtr(g_mSphereCast))(from, 0.03f, VNorm(way), hit, len, g_bodyMask, 1 /* ignore triggers */, g_mSphereCast);
+    if (any && dist) memcpy(dist, hit + 28, 4);
+    return any;
+}
+static float VoiceWallNow(Vec3 me, Vec3 head) {
+    static const bool off = TEST_SWITCH("VOICEWALL_OFF");
+    if (off || !g_mSphereCast || !g_bodyMask) return 0;
+    const Vec3 way = VAdd(head, me, -1.f);
+    const float len = sqrtf(VDot(way, way));
+    float mine = 0, theirs = 0;
+    if (!(len < 100) || !VoiceBlocked(me, head, 0.2f, &mine)) return 0;
+    VoiceBlocked(head, me, 0.2f, &theirs);
+    const Vec3 side = QRot(YawQuat(atan2f(way.x, way.z)), {0.7f, 0, 0});
+    const int around = VoiceBlocked(me, VAdd(head, side, 1.f), 0) + VoiceBlocked(me, VAdd(head, side, -1.f), 0) + VoiceBlocked(me, {head.x, head.y + 0.7f, head.z}, 0);
+    const float solid = len - mine - theirs;
+    return VoiceWallOf(true, around, isfinite(solid) ? solid : 0);
 }
 static void VoiceMouthFrame(double now) {
     if (!g_mouth.ch) return;
@@ -203,9 +229,15 @@ static void VoiceMouthFrame(double now) {
         if (VS.playing(g_mouth.ch, &plays) || !plays) return void(g_mouth.ch = nullptr);  // taken away: made anew with the next word
     }
     if (!PeerLive() || now - g_mouth.heardAt > 5 || (!g_mouth.flat && !FriendHere())) return VoiceShut();
-    if (g_mouth.flat) return;
+    if (g_mouth.flat) return g_mouth.in.wall.store(0);
     Vec3 at = VoiceHead(), still = {0, 0, 0};
     VS.place(g_mouth.ch, &at, &still);
+    if (now - g_mouth.wallAt < 0.2 || now - g_mouth.heardAt > 1) return;
+    g_mouth.wallAt = now;
+    const float was = g_mouth.in.wall, is = VoiceWallNow(g_myHeadPos, at);
+    g_mouth.in.wall = is;
+    static int logs = 0;
+    if ((was > 0) != (is > 0) && LogMore(logs, 20)) LOG("voice chat: player %d is %s (%.2f) (157)", TheirNumber() + 1, is > 0 ? "behind a wall: duller" : "in the open again", is);
 }
 
 // ==== muted here ====
@@ -331,7 +363,7 @@ static void EarFrame(bool held, bool wants, double now) {  // held: you hold the
     } else if (held && wants && !air && !g_ear.told && now - g_ear.heldAt > 1.5) {  // it opens within some hundredths of a second
         g_ear.told = true;
         EarBloop(2, now);
-        NoticeSay(TX("Your radio can't hear you: no microphone"), 4, true);
+        NoticeSay(TX("Your radio can't hear you: no microphone"), 4);
         if (LogMore(logs, 20)) LOG("voice chat: you hold the radio, but there's no microphone");
     }
     if (g_ear.ch && !g_ear.air && now > g_ear.shutAt) EarShut();
@@ -341,7 +373,7 @@ static void VoiceFrame(double now) {  // before the frame's packets go out
     const bool with = g_cfg.mode != Config::OFF && AnyLive(), on = VoiceMicOn(), radio = with && (g_vo.radio || g_vo.head);
     if (with && !g_vo.told) {
         g_vo.told = true;
-        if (!on && SwitchNumber("mic", -1) < 0) NoticeSay(TX("Your microphone is off. Turn it on from your wrist menu"), 7, true);
+        if (!on && SwitchNumber("mic", -1) < 0) NoticeSay(TX("Your microphone is off. Turn it on from your wrist menu"), 7);
     }
     const bool want = (radio || (with && on && FriendsHere())) && VoiceAllowed(now);
     g_mic.want = want;

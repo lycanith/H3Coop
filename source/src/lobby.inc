@@ -183,7 +183,7 @@ static void OnBuildMsg(const std::string& msg) {
     LOG("DIFFERENT GAMES: yours is version %s, player %d's is %s", g_builds.mine.c_str(), TheirNumber() + 1, theirs.c_str());
     // they're dates: the later one is the newer
     const std::string who = PlayerName(TheirNumber());
-    NoticeSay(theirs > g_builds.mine ? TF("Your H3VR2 is older than {1}'s. Update it", {who}) : TF("{1}'s H3VR2 is older than yours", {who}), 12, true);
+    NoticeSay(theirs > g_builds.mine ? TF("Your H3VR2 is older than {1}'s. Update it", {who}) : TF("{1}'s H3VR2 is older than yours", {who}), 12);
 }
 static void NameTell() {                                     // to g_who
     auto& t = g_names.told[g_who];

@@ -242,11 +242,35 @@ struct VoiceLevel {
     }
 };
 
+// ==== a wall in between: duller, and a little quieter. much: 0 none, 1 thick ones ====
+struct VoiceWall {
+    float is = 0, g = 1, a = 0, b = 0;
+    int left = 0;
+    float run(float x, float much, int rate) {
+        if (--left < 0) {
+            left = 31;
+            is += (much - is) * (1 - expf(-32.f / (0.08f * rate)));  // 80 ms
+            g = tanf(3.1415927f * std::min(0.4f * rate, 12000 * expf(-3.2f * is)) / rate);  // 12,000 Hz down to 490
+        }
+        const float h = (x - 1.4142136f * a - g * a - b) / (1 + 1.4142136f * g + g * g), m = g * h + a, l = g * m + b;  // 12 dB an octave
+        a = g * h + m, b = g * m + l;
+        const float in = std::min(1.f, is * 20);
+        return (x + (l - x) * in) * (1 - 0.3f * is);
+    }
+};
+// How much of a wall there is. mid
+static inline float VoiceWallOf(bool mid, int around, float solid) {
+    if (!mid) return 0;
+    const float thick = 0.8f + 0.2f * std::max(0.f, std::min(1.f, (solid - 0.5f) / 5));
+    return thick * (0.4f + 0.2f * around);  // round a corner: less
+}
+
 // ==== what comes in. packet(): the game's thread. render(): the sound's ====
 struct VoiceIn {
     VoiceRing ring;
     std::atomic<uint32_t> need{70 * kVoMs}, gaps{0};  // so much is collected before a word is heard (70 ms); how often it wasn't enough
     std::atomic<bool> ended{true};
+    std::atomic<float> wall{0};  // between you (VoiceWallOf)
     // the game's thread
     VoiceRadio fx;
     uint16_t last = 0;
@@ -288,12 +312,15 @@ struct VoiceIn {
     bool on = false;
     float h[4] = {}, amp = 0;
     double at = 0;
+    VoiceWall walls;
     void render(float* out, int n, int rate, int ch) {
         const bool done = ended.load();  // before the count: what ended is all in there
         uint32_t have = ring.here();
         const uint32_t want = need.load();
         if (have > 800u * kVoMs) ring.skip(have - want), have = want;  // nobody listened for a while: too far away
         if (!on && have && (done || have >= want)) on = true;
+        const float between = wall.load();
+        if (!on && amp < 0.001f) walls.is = between;  // from the first word on
         const double step = (double)kVoRate / rate * (have > want + 100 * kVoMs ? 1.06 : 1);  // falling behind: a little faster
         for (int i = 0; i < n; i++) {
             for (at += step; at >= 1; at -= 1) {
@@ -306,7 +333,8 @@ struct VoiceIn {
             }
             amp += ((on ? 1.f : 0.f) - amp) * 0.02f;
             const float t = (float)at, a = h[1] + 0.5f * t * (h[2] - h[0] + t * (2 * h[0] - 5 * h[1] + 4 * h[2] - h[3] + t * (3 * (h[1] - h[2]) + h[3] - h[0])));
-            for (int k = 0; k < ch; k++) out[i * ch + k] = a * (on ? 1.f : amp);
+            const float v = walls.run(a * (on ? 1.f : amp), between, rate);
+            for (int k = 0; k < ch; k++) out[i * ch + k] = v;
         }
     }
 };

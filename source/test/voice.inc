@@ -41,7 +41,7 @@ static float VoTone(const std::vector<float>& s, int rate, double hz) {  // how 
     for (size_t i = 0; i < s.size(); i++) a += s[i] * cos(6.28318 * hz * i / rate), b += s[i] * sin(6.28318 * hz * i / rate);
     return (float)(2 * sqrt(a * a + b * b) / s.size());
 }
-static struct { int made = 0, plays = 0, stops = 0, playing = 1; unsigned mode = 0; Vec3 at = {}; VoiceIn* user = nullptr; void* fns[12] = {}; } g_vof;
+static struct { int made = 0, plays = 0, stops = 0, playing = 1; unsigned mode = 0; float near = 0, far = 0; Vec3 at = {}; VoiceIn* user = nullptr; void* fns[12] = {}; } g_vof;
 static int VoUser(void**, void** u) { *u = g_vof.user; return 0; }
 static void VoiceTest(const std::function<void(bool, const char*)>& check) {
     check(!VoiceOff(), "3370: voice chat is built in (VOICE_OFF: none of it)");
@@ -135,6 +135,18 @@ static void VoiceTest(const std::function<void(bool, const char*)>& check) {
         check(now.first > was.first * 1.5f && more.first > now.first * 1.15f, "5412: a quiet friend is brought up, more with the setting");
         check(shout.first < more.first * 1.6f && shout.second < 1, "5413: one who shouts isn't much louder than that, and nothing is cut off");
     }
+    {   // 5975-5977: a wall between you (VOICEWALL_OFF: in the mod, below)
+        VoiceOut o; const auto v = VoSay(o, VoSpeech(4, 3000), false); static VoiceIn in[3]; std::vector<float> h[3]; const float much[3] = {0, 0.8f, 1};
+        auto part = [](const std::vector<float>& s, double lo, double hi) { double e = 0; for (double f = lo; f < hi; f *= 1.03) e += pow(VoTone(s, 48000, f), 2); return sqrt(e); };
+        double low[3], up[3], all[3]; for (int i = 0; i < 3; i++) { in[i].wall = much[i]; h[i] = hear(in[i], v, 48000, 4, 1, 0, 0); low[i] = part(h[i], 100, 200), up[i] = part(h[i], 1600, 3000), all[i] = 0; for (float x : h[i]) all[i] += x * x; all[i] = sqrt(all[i] / h[i].size()); }
+        VoWav("wall", h[1], 48000), VoWav("walls", h[2], 48000);
+        printf("  (deep: %.4f, a wall %.4f, thick ones %.4f; high: %.4f, %.5f, %.5f; loudness %.3f, %.3f, %.3f)\n", low[0], low[1], low[2], up[0], up[1], up[2], all[0], all[1], all[2]);
+        check(low[1] > 0.6 * low[0] && up[1] < 0.3 * up[0] && up[2] < up[1] && all[2] > 0.2 * all[0], "5975: a voice behind a wall: its high part is gone, its deep part isn't, and it can still be heard (157)");
+        static VoiceIn turn; std::vector<float> t; { size_t k = 0; for (int i = 0; i + 512 <= 48000 * 4; i += 512) { for (; k < v.size() && v[k].at <= i / 48000.0; k++) turn.packet(v[k].p, v[k].n); turn.wall = (i / 24000) % 2 ? 0.8f : 0; float o2[512]; turn.render(o2, 512, 48000, 1); t.insert(t.end(), o2, o2 + 512); } }
+        float jump = 0, was = 0; for (size_t i = 1; i < t.size(); i++) jump = fmaxf(jump, fabsf(t[i] - t[i - 1])); for (size_t i = 1; i < h[0].size(); i++) was = fmaxf(was, fabsf(h[0][i] - h[0][i - 1]));
+        check(jump <= was * 1.1f, "5976: in and out of a doorway all the time: no clicks (157)");
+        check(VoiceWallOf(false, 3, 9) == 0 && VoiceWallOf(true, 0, 0) < 0.4f && VoiceWallOf(true, 3, 0.2f) > 0.75f && VoiceWallOf(true, 3, 9) > 0.99f && VoiceWallOf(true, 3, 9) <= 1.001f, "5977: nothing between you: as ever; round a corner: a little; a wall: clearly; several rooms: most (157)");
+    }
     {   // the radio
         VoiceOut o;
         const auto quiet = VoSay(o, VoNoise(1, 100), true);
@@ -183,7 +195,7 @@ static void VoiceTest(const std::function<void(bool, const char*)>& check) {
     VS.createDsp = [](void* s, VoiceDspDesc* d, void** o) { g_vof.made += s == (void*)0x99 && d->sdk == 110 && d->read == VoiceFill; g_vof.user = (VoiceIn*)d->user; *o = (void*)0x11; return 0; };
     VS.playDsp = [](void*, void*, void*, int, void** o) { g_vof.plays++; *o = (void*)0x22; return 0; };
     VS.format = [](void*, unsigned, int, int) { return 0; }; VS.rates = [](void*, int* r, int*, int*) { *r = 24000; return 0; }; VS.mode = [](void*, unsigned m) { g_vof.mode = m; return 0; };
-    VS.range = [](void*, float, float) { return 0; }; VS.place = [](void*, Vec3* p, Vec3*) { g_vof.at = *p; return 0; }; VS.volume = VS.doppler = [](void*, float) { return 0; }; VS.priority = VS.pause = [](void*, int) { return 0; };
+    VS.range = [](void*, float a, float b) { g_vof.near = a, g_vof.far = b; return 0; }; VS.place = [](void*, Vec3* p, Vec3*) { g_vof.at = *p; return 0; }; VS.volume = VS.doppler = [](void*, float) { return 0; }; VS.priority = VS.pause = [](void*, int) { return 0; };
     VS.playing = [](void*, int* p) { *p = g_vof.playing; return 0; }; VS.stop = [](void*) { g_vof.stops++; return 0; };
     static int opened; opened = 0;
     g_micStart = [] { opened++; g_mic.runs = true, g_mic.state = MIC_OPEN; };
@@ -208,6 +220,14 @@ static void VoiceTest(const std::function<void(bool, const char*)>& check) {
     }
     g_smooth[0].px = 12; frame();
     check(fabsf(g_vof.at.x - 12) < 0.01f, "3387: ...and it goes with them");
+    {   // 5978, 5979 (VOICEWALL_OFF), 5980 (VOICEFADE_OFF)
+        static int blocked, asks; const auto castWas = g_mSphereCast; const int maskWas = g_bodyMask; const Vec3 headWas = g_myHeadPos; blocked = 1, asks = 0; g_bodyMask = 1, g_myHeadPos = {4, 1.6f, 20};
+        g_mSphereCast = MI(+[](Vec3, float, Vec3, void* hit, float len, int, int, const MethodInfo*) { asks++; const float d = 3; if (blocked && len > d) return memcpy((char*)hit + 28, &d, 4), true; return false; });
+        g_mouth.heardAt = NowSec() + 60; g_mouth.wallAt = 0; for (int i = 0; i < 100; i++) frame(); const float behind = g_mouth.in.wall; const int often = asks; blocked = 0; for (int i = 0; i < 30; i++) frame(); const float open = g_mouth.in.wall;
+        check(behind > 0.75f && !open, "5978: they speak behind a wall: duller, and clear again in the open (157)");
+        g_mouth.heardAt = NowSec() - 3; asks = 0; for (int i = 0; i < 50; i++) frame(); check(often >= 20 && often <= 40 && !asks, "5979: ...looked for five times a second, and only while they speak (157)");
+        check(g_vof.near == 5 && g_vof.far == 45, "5980: a voice gets quieter from 5 m on, and is gone at 45 (157)");
+        g_mSphereCast = castWas, g_bodyMask = maskWas, g_myHeadPos = headWas, g_mouth.heardAt = NowSec(); }
     come(r[0]);
     check(g_vof.mode == 0x8, "3388: the radio comes from nowhere");
     come(r.back());

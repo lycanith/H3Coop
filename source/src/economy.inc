@@ -306,6 +306,21 @@ static J JMerge(const J& base, const J& mine, const J& theirs, const std::string
     return theirs;
 }
 
+// 125: only the host's own game says that a shopkeeper died (the save's FoundMerchant_...: 2 rescued, 1 not, or no more)
+static bool KeepersOn();  // sync.inc
+static int KeepersStay(J* to, const J& was) {
+    int n = 0;
+    if (!KeepersOn() || to->t != 'o' || was.t != 'o') return 0;
+    for (auto& p : to->o) {
+        const J* w = was.get(p.first);
+        if (!w) continue;
+        long long a, b;
+        if (p.first.find("FoundMerchant_") == std::string::npos) n += KeepersStay(&p.second, *w);
+        else if (JInt(p.second, &a) && JInt(*w, &b) && a < b) p.second = *w, n++;
+    }
+    return n;
+}
+
 // ==== the game's side ====
 
 struct EcoApi {
@@ -1964,6 +1979,7 @@ static bool DocStep(DocJob& q) {  // true: done with it
                 }
                 q.to = JMerge(h->second, q.text, d.base, "");
                 if (i == DOC_ORDERS) FinishObjectives(q.to);
+                if (int n = i == DOC_FLAGS ? KeepersStay(&q.to, d.base) : 0) LOG("125: %d shopkeeper(s) died in your friend's game only: they stay in your save", n);
                 if (!JEq(q.to, d.base)) q.step = DS_WRITE;
                 return false;
             }

@@ -584,7 +584,9 @@ static void hk_CatchSlap(Il2CppObject* self, Il2CppObject* other, const MethodIn
     w.u8((uint8_t)k);
     if (!PartnerAsk(kCatchWhat, *n, w.s)) NLOG("...but their game cannot be asked now (120)");
 }
+static void InstallSlaps();  // slaps.inc
 static void InstallCatchSlap() {
+    InstallSlaps();
     Il2CppClass *T = FindClass("Footlong", "BoltCatchReleaseTrigger"), *G = FindClass("Footlong", "SelfLoadingFirearm"), *C = G ? ElementClass(FieldClass(G, "boltCatches")) : nullptr, *O = C ? FieldClass(C, "boltHoldOpen") : nullptr;
     const MethodInfo* enter = T ? FindMethod(T, "OnTriggerEnter", 1) : nullptr;
     if (O && enter && MethodPtr(enter)) {

@@ -1,15 +1,14 @@
 // notice.inc: a short line of text low in view for a few seconds: who came, left, went elsewhere or was sent away
 // Writing and plate are copies of the pause menu's, on a canvas of their own
-struct NoticeWait { std::string text; double secs, at, age; bool always; };  // age: seconds in which it could have been seen
+struct NoticeWait { std::string text; double secs, at, age; };  // age: seconds in which it could have been seen
 struct NoticeUp {
     std::string text;
     double left;
-    bool always;
     int slot;                      // which of the three writings
     float alpha = 0, y = 0;
 };
 static struct {
-    bool read = false, shown = true, looked = false, ok = false, bad = false, told = false, none = false, on = false;
+    bool looked = false, ok = false, bad = false, told = false, none = false, on = false;
     const MethodInfo* find = nullptr;
     Il2CppObject* graphicType = nullptr;
     std::vector<NoticeWait> wait;
@@ -31,25 +30,11 @@ static bool NoticeOff() {
     static const bool off = TEST_SWITCH("NOTICE_OFF");
     return off;
 }
-static bool NoticesShown() {
-    SwitchRead("notices", &g_no.read, &g_no.shown);
-    return g_no.shown && !NoticeOff();
-}
-static void NoticesShow(bool on) {
-    SwitchRead("notices", &g_no.read, &g_no.shown);
-    if (g_no.shown == on) return;
-    g_no.shown = on;
-    SwitchKeep("notices", "# notices: 1 = a line in view says who joins, leaves or goes elsewhere, 0 = none\n", "lines in view", on);
-    if (on) return;
-    g_no.wait.erase(std::remove_if(g_no.wait.begin(), g_no.wait.end(), [](const NoticeWait& n) { return !n.always; }), g_no.wait.end());
-    for (auto& u : g_no.up)
-        if (!u.always) u.left = 0;
-}
 #ifdef MENU_TEST
 static std::vector<std::string> g_noticeSaid;
 #endif
-static void NoticeSay(const std::string& text, double seconds, bool always) {
-    if (NoticeOff() || text.empty() || (!always && !NoticesShown())) return;
+static void NoticeSay(const std::string& text, double seconds) {
+    if (NoticeOff() || text.empty()) return;
     const double now = NowSec();
     for (int i = 0; i < 4; i++)
         if (g_no.last[i] == text && now - g_no.lastAt[i] < 3) return;
@@ -58,7 +43,7 @@ static void NoticeSay(const std::string& text, double seconds, bool always) {
     g_noticeSaid.push_back(text);
 #endif
     if (g_no.wait.size() >= 12) g_no.wait.erase(g_no.wait.begin());
-    g_no.wait.push_back({text, fmax(1, fmin(30, seconds)), now, 0, always});
+    g_no.wait.push_back({text, fmax(1, fmin(30, seconds)), now, 0});
 }
 
 // ==== the thing itself ====
@@ -233,7 +218,7 @@ static void NoticeFrame(Il2CppObject* player, uint32_t scene, bool menu, double 
         LOG("lines in view: made, from the pause menu's own writing%s", g_no.plate ? "" : ", without a plate");
     }
     while (!g_no.wait.empty() && g_no.up.size() < 3) {
-        NoticeUp u = {g_no.wait[0].text, g_no.wait[0].secs, g_no.wait[0].always, 0};
+        NoticeUp u = {g_no.wait[0].text, g_no.wait[0].secs, 0};
         for (bool used = true; used; u.slot += used) {
             used = false;
             for (auto& o : g_no.up) used |= o.slot == u.slot;

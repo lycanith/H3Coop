@@ -130,6 +130,29 @@ static void PartMoreTest(const std::function<void(bool, const char*)>& check) {
         stands(true); press(Q); check(freed == 1 && asked <= 1, "5934: ...a hand that closes there does nothing either (120)"); grip = false; frame({0, 0, 5});
         speed = 2; FLD(hold[1], 0x36, bool) = true; slap(1, 2); check(FLD(cat[1], 0x50, bool) && FLD(hold[1], 0x36, bool), "5935: your own gun's: the game's own, untouched (120)");
         CS = csWas; orig_CatchSlap = slapWas; }
+      { // ---- 5953-5961 (CARRIERSLAP_OFF, HANDLESLAP_OFF, EJECTSLAP_OFF): the same for a shell release, a cocking handle and an ejector rod
+        static float speed; static int pressed; pressed = 0; const auto was = SLO; SlapKind kinds[3]; for (int k = 0; k < 3; k++) kinds[k] = g_slaps[k];
+        static FClass kT[3] = {{"MagazineCarrierHoldOpenReleaseTrigger"}, {"CyclicBoltHandleSlapInteraction"}, {"RevolverEjectorTrigger"}}; static decltype(il2cpp_runtime_invoke) inner; inner = il2cpp_runtime_invoke;
+        SLO.carrier = 0x20; SLO.press = 0x48; SLO.mPress = MI(5953); SLO.handle = 0x20; SLO.lock = 0x28; SLO.locks = 0x30; SLO.pos = 0x7c; SLO.past = 0x1c; SLO.going = 0x44; SLO.speed = 0x40; SLO.takes = 0x48;
+        il2cpp_runtime_invoke = [](const MethodInfo* m, void* self, void** a, Il2CppObject** exc) -> Il2CppObject* { if (m != SLO.mPress) return inner(m, self, a, exc); *exc = nullptr; pressed++; FLD((FObj*)self, 0x48, float) = 9; return nullptr; };
+        FObj *tr[3][2], *on[2][2];
+        for (int k = 0; k < 3; k++) { g_slaps[k].ok = true; g_slaps[k].type = (Il2CppObject*)&kT[k]; g_slaps[k].at = -1e9; for (int i = 0; i < 2; i++) { FObj* go = s[i].gun->go; tr[k][i] = New(&kT[k]); tr[k][i]->go = go; go->comps.push_back(tr[k][i]); if (k < 2) { on[k][i] = New(&kObj); FLD(tr[k][i], 0x20, FObj*) = on[k][i]; } } }
+        for (int i = 0; i < 2; i++) { FObj* l = New(&kObj); FLD(l, 0x1c, float) = 0.9f; FLD(on[1][i], 0x30, void*) = MkArray({l}); }
+        g_slaps[0].orig = [](Il2CppObject* t, Il2CppObject*, const MethodInfo*) { if (speed > 1) FLD(FLD((FObj*)t, 0x20, FObj*), 0x48, float) = 7; };
+        g_slaps[1].orig = [](Il2CppObject* t, Il2CppObject*, const MethodInfo*) { FObj* h = FLD((FObj*)t, 0x20, FObj*); if (fabsf(FLD(h, 0x7c, float)) >= 0.9f && speed > 1) FLD(h, 0x7c, float) = 0; };
+        g_slaps[2].orig = [](Il2CppObject* t, Il2CppObject*, const MethodInfo*) { FObj* o = (FObj*)t; if (!FLD(o, 0x44, bool) && speed > 1) FLD(o, 0x44, bool) = true, FLD(o, 0x40, float) = speed, FLD(o, 0x48, float) = 0.05f; };
+        void (*const hit[3])(Il2CppObject*, Il2CppObject*, const MethodInfo*) = {hk_Slap<0>, hk_Slap<1>, hk_Slap<2>};
+        auto slap = [&](int k, int i, float v) { speed = v; asked = 0; hit[k]((Il2CppObject*)tr[k][i], (Il2CppObject*)tr[k][i], nullptr); run(0.25, {0, 0, 5}, {0, 0, 5}); return asked; };
+        int a = slap(0, 0, 2); check(a == 1 && pressed == 1 && FLD(on[0][0], 0x48, float) == 0, "5953: you slap the shell release of your friend's SPAS-12: their game presses it, once, and your copy stays as it was (120)");
+        a = slap(0, 0, 0.3f); check(!a && pressed == 1, "5954: ...only touched: nothing (120)");
+        FLD(on[1][1], 0x7c, float) = 1; a = slap(1, 0, 2); check(a == 1 && FLD(on[1][1], 0x7c, float) == 0 && FLD(on[1][0], 0x7c, float) == 0, "5955: you slap the locked cocking handle of your friend's MP5: it's out of its notch in their game (120)");
+        FLD(on[1][1], 0x7c, float) = 0.4f; FLD(on[1][0], 0x7c, float) = 0.2f; a = slap(1, 0, 2); check(a == 1 && FLD(on[1][1], 0x7c, float) == 0.4f && FLD(on[1][0], 0x7c, float) == 0.2f, "5956: ...one that isn't locked stays where it is (120)");
+        a = slap(1, 0, 0.3f); check(!a, "5957: ...nor does a hand laid on it do anything (120)");
+        a = slap(2, 0, 3); check(a == 1 && FLD(tr[2][1], 0x44, bool) && FLD(tr[2][1], 0x40, float) == 3 && FLD(tr[2][1], 0x48, float) == 0.05f && !FLD(tr[2][0], 0x44, bool), "5958: you slap the ejector rod of your friend's revolver: it goes in their game, as fast as yours was hit (120)");
+        FLD(tr[2][1], 0x40, float) = 1; a = slap(2, 0, 4); check(a == 1 && FLD(tr[2][1], 0x40, float) == 1, "5959: ...one that's on its way isn't hit again (120)");
+        FLD(tr[2][1], 0x44, bool) = false; a = slap(2, 1, 5); check(!a && FLD(tr[2][1], 0x44, bool) && FLD(tr[2][1], 0x40, float) == 5, "5960: your own gun's: the game's own, untouched (120)");
+        for (int i = 0; i < 2; i++) { auto& cs = s[i].gun->go->comps; for (size_t k = cs.size(); k--;) for (auto& c : kT) if (k < cs.size() && cs[k]->k == &c) { cs.erase(cs.begin() + k); break; } }
+        il2cpp_runtime_invoke = inner; SLO = was; for (int k = 0; k < 3; k++) g_slaps[k] = kinds[k]; }
       grip = false; frame({0, 0, 5}); il2cpp_runtime_invoke = before; BC = bcWas;
       for (int i = 0; i < 2; i++) { auto& cs = s[i].gun->go->comps; for (size_t k = cs.size(); k--;) if (cs[k]->k == &kSelfG) cs.erase(cs.begin() + k); } }
     { // ---- 1220: a trapdoor (TRAPDOORHAND_OFF)

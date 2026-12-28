@@ -343,7 +343,6 @@ struct LevelFor {
     bool made;
 };
 static std::vector<LevelFor> g_levelFor;
-static bool g_moreShown = true, g_moreRead = false;
 static bool MorePlain() { return IsHost() ? g_plainLevels : g_heardPlain; }  // the host wants levels as they are
 static LevelFor* LevelForFind(int32_t seed, uint32_t stage) {
     for (auto& l : g_levelFor)

@@ -11,9 +11,6 @@ static struct {
     int n = 1;
 } g_ml;
 
-static void SwitchRead(const char* key, bool* read, bool* on);  // names.inc
-static void SwitchKeep(const char* key, const char* says, const char* what, bool on);
-
 static void ResolveMore() {
     if (ML.tried) return;
     ML.tried = true;
@@ -170,14 +167,4 @@ static Il2CppObject* hk_LootSpawn(Il2CppObject* self, Il2CppObject* level, Il2Cp
         if (g_ml.n > 1) LOG("22: this level is for %d: loot for %d instead of %d", g_ml.n, is, was);
     }
     return orig_LootSpawn(self, level, table, budget, seed, mi);
-}
-static void MoreFrame() {  // the host's switch, remembered (names.inc)
-    if (IsHost()) SwitchRead("more_with_more", &g_moreRead, &g_moreShown), g_plainLevels = !g_moreShown;
-}
-static bool MoreThere() { return !TEST_SWITCH("MORELEVEL_OFF"); }
-static void MoreShow(bool on) {
-    MoreFrame();
-    if (g_moreShown == on) return;
-    g_moreShown = on, g_plainLevels = !on;
-    SwitchKeep("more_with_more", "# more_with_more: 1 = more loot the more of you play, and enemies come back for whoever goes alone and never met them (the host's counts), 0 = always as for one\n", "more enemies and loot with more players", on);
 }

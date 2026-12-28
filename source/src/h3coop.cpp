@@ -36,7 +36,7 @@ static bool g_settingsLocked = false;  // the tests switch it
 #define TEST_SWITCH(name) (getenv(name) != nullptr)
 #define H3COOP_KIND "testing version: h3coop.cfg counts"
 #endif
-#define H3COOP_VERSION "0.66.0"
+#define H3COOP_VERSION "0.67.0"
 #define TAG "H3Coop"
 
 // ==== logging ====
@@ -1997,7 +1997,7 @@ struct StatePacket {
     uint32_t at;         // when this was so, by the sender's clock (0.1 ms; 0: not said)
 };
 #pragma pack(pop)
-static const uint8_t kProtocol = 77;  // StatePacket.version: both sides need the same
+static const uint8_t kProtocol = 78;  // StatePacket.version: both sides need the same
 // The most one packet may carry: 1200 bytes on the wire, less the encryption's 32 (net.inc)
 static const size_t kNetMaxPlain = 1168;
 static_assert(sizeof(StatePacket) <= kNetMaxPlain, "too big to send");
@@ -2147,6 +2147,7 @@ static void ReadFingers(Il2CppObject* player, int which, Fingers& out) {
 }
 
 static size_t FieldOff(Il2CppClass* k, const char* name);  // sync.inc
+static uint8_t MyHealthByte(Il2CppObject* player);  // healthbar.inc
 static int MyHandsSolid(Il2CppObject* player);  // handbody.inc
 static float g_myFloor = NAN;                    // where you stand (NAN: not known)
 static void SendState(Il2CppObject* player, uint32_t scene) {
@@ -2190,6 +2191,7 @@ static void SendState(Il2CppObject* player, uint32_t scene) {
     if (g_localGrinding) s.flags |= 4;
     if (g_localPressed) s.flags |= 8;
     s.flags |= MyHandsSolid(player) << 4;
+    s.flags |= (uint16_t)(MyHealthByte(player) << 8);
     if (Alive(floor) && g_time.stepAt > 0 && g_time.step > 0 && !TEST_SWITCH("RIGAHEAD_OFF")) {  // 54: see RigAhead
         static RigSeen seen;
         Vec3 by = RigAhead(seen, ReadPose(floor), (g_time.inFrame ? g_time.stepAt : g_time.wasAt) - g_time.step,
@@ -3005,10 +3007,7 @@ static void UpdateGhost(uint32_t myScene, float dt) {
 }
 
 static bool HostLetsStorage();  // hostset.inc
-// notice.inc. always: a prompt, shown also to those who switched the notices off
-static void NoticeSay(const std::string& text, double seconds, bool always = false);
-static bool NoticesShown();
-static void NoticesShow(bool on);
+static void NoticeSay(const std::string& text, double seconds);  // notice.inc
 static void NoticeAway(int seat, bool banned);
 static void NoticeLeft(int number);
 #include "sync.inc"
@@ -3049,6 +3048,7 @@ static bool SlotHere(int slot) {
 #include "loadhand.inc"  // 120: your hand goes along with your last round into their gun
 #include "partturn.inc"  // 120: a suppressor on the friend's gun, turned by your hand
 #include "partmore.inc"  // 120: the cylinder of the friend's revolver
+#include "slaps.inc"  // 120: a shell release, a cocking handle, an ejector rod, slapped
 #include "speedload.inc"  // 120: a speedloader into the friend's revolver
 #include "shareforce.inc"  // 120: both players' hands pull at one thing
 #include "partgrip.inc"  // 120: your hand on a grip of the friend's gun
@@ -3102,6 +3102,7 @@ static bool SlotHere(int slot) {
 #include "wristcoop.inc"  // 141: Co-op on the wrist menu
 #include "headradio.inc"  // 157: the radio at the right side of your head, by the trigger
 #include "voicewrist.inc"  // 157: the microphone and the radio on the wrist menu, the sign above names
+#include "healthbar.inc"  // 158: a friend's health, beside their head
 #include "hooks.inc"
 
 // A feature that couldn't find its part of the game turns itself off
@@ -3622,7 +3623,6 @@ static void OnFrame(Il2CppObject* player) {
     MeetFrame(now);
     LobbyFrame(now);
     HostSetFrame(now);
-    MoreFrame();
     RefillFrame(now);
     HeadRadioFrame(player, now);
     VoiceFrame(now);
