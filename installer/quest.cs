@@ -287,6 +287,7 @@ namespace H3Coop
         }
         bool Install(bool replace, out string msg)
         {
+            dev.Run("logcat -G 16M");   // room for a whole start, for Get the log
             Answer a = dev.Run("pm install " + (replace ? "-r " : "") + Q(TmpApk));
             msg = a.Out.Trim();
             return a.Code == 0 && a.Out.Contains("Success");
@@ -501,7 +502,7 @@ namespace H3Coop
             List<string> got = new List<string>();
             foreach (string[] f in new[] { new[] { Log, "h3coop-headset-", ".log" }, new[] { Start, "h3coop-start-", ".txt" } })
                 if (Exists(f[0])) { string file = NewFile(f[1] + day, f[2]); dev.Pull(f[0], file); got.Add(file); }
-            string sys = dev.Run("logcat -d -v time H3Coop:V linker:E Unity:E AndroidRuntime:E libc:F DEBUG:F *:S | tail -n 3000").Out;
+            string sys = dev.Run("logcat -d -v time H3Coop:V linker:E Unity:V AndroidRuntime:E ActivityManager:E libc:F DEBUG:F *:S | tail -n 6000").Out;
             if (Regex.IsMatch(sys, "H3Coop|FATAL|DEBUG")) { string file = NewFile("h3coop-android-" + day, ".log"); File.WriteAllText(file, sys); got.Add(file); }
             if (got.Count == 0) throw new Stop("There's no H3Coop log on the headset yet. Start the game once, then press this again.");
             ui.Say("The log is on this PC: " + string.Join(", ", got.ToArray()), Kind.Ok);
