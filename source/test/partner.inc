@@ -86,7 +86,30 @@ static void GripsTest(const std::function<void(bool, const char*)>& check) {
         fresh(); had = grab(); NetById(1301)->kind = NK_BODY; frame(); check(had && !NetById(1301)->mine && !grabs && !claims() && !PartnerHolding(1), "5946: ...they put it in its holster: it stays theirs (120)");
         fresh(); had = grab(); closed[1] = false; frame(); NetById(1301)->kind = NK_WORLD; frame(); check(had && !NetById(1301)->mine && !grabs, "5947: ...your hand is open by then: it falls (120)");
         fresh(); had = grab() && take(0, 0.6f); NetById(1301)->kind = NK_WORLD; frame(); check(had && NetById(1301)->mine && claims() == 1 && grabs == 2 && FLD(g_hand[1], 0x88, FObj*) == slide && FLD(g_hand[0], 0x88, FObj*) == gp[0][2], "5948: ...one hand on the slide and one on the barrel: yours in both, claimed once (120, HOLDSTAY_OFF)");
-        fresh(); FLD(slide, 0x20, char*) = MkList({InterOf(gun[1])}); had = grab(); NetById(1301)->kind = NK_WORLD; frame(); check(had && !NetById(1301)->mine && !grabs, "5949: ...a place that isn't the gun's own holds nothing (120)");
+        fresh(); FLD(slide, 0x20, char*) = MkList({InterOf(gun[1])}); had = grab(); NetById(1301)->kind = NK_WORLD; frame(); check(had && NetById(1301)->mine && grabs == 1 && (FLD(g_hand[1], 0x88, FObj*) == gp[0][0] || FLD(g_hand[1], 0x88, FObj*) == gp[0][1]), "5949: ...a place that isn't the gun's own: it hangs from the nearest one that is, it never falls (120, HOLDCOPY_OFF)");
+        {
+            FLD(slide, 0x20, char*) = MkList({InterOf(gun[0])}); std::string js; Pose jr = {}; const bool can = SaveItem((Il2CppObject*)VrbOf(gun[0]), &js, &jr, false);
+            auto waits = [&](int entry) { fresh(); bool h = entry ? grab() : take(1, 0.29f); NetItem& n = *NetById(1301); n.init = true; n.lastReplace = -1e9; n.lastJsonHash = 1; n.pending = js + " "; n.pendingRoot = jr; n.pendingNow = false; n.lastPoseRecv = NowSec(); n.target = {500, 1, 0, 0, 0, 0, 1};
+                Il2CppObject* const k = n.key; FriendItems(NowSec(), 0.011f); frame(); const bool still = PartnerHolding(1) && NetById(1301)->key == k; n.kind = NK_WORLD; FriendItems(NowSec(), 0.011f); frame();
+                NetItem& m = *NetById(1301); const bool ok = h && still && m.mine && m.key == k && m.pending.empty() && claims() == 1 && grabs == 1 && FLD(g_hand[1], 0x88, FObj*) == (entry ? slide : gp[0][1]);
+                printf("  (a change waits, your hand on its %s: %s, yours %d, the same object %d, grabs %d)\n", entry ? "slide" : "foregrip", ok ? "in your hand" : "it falls", (int)m.mine, (int)(m.key == k), grabs); return ok; };
+            const bool a = waits(0); check(can && a, "6033: a round or the safety changed while they had it, they let go with your hand on the foregrip: it's in your hand (120, HOLDCOPY_OFF)");
+            const bool b = waits(1); check(can && b, "6034: ...or on the slide, the bolt, the safety, the magazine (120, HOLDCOPY_OFF)");
+            // the copy is made anew under your hand (a scope came on): the same places on another object
+            fresh(); FObj* anew = MakeItem("Item_Rifle", {500, 1, 0}, 0); FObj* ngp[3]; for (int k = 0; k < 3; k++) { FObj *g = New(&kGripC), *at = New(&kGO); at->pos = {500 + along[k], 1, 0}; g->go = at; FLD(g, 0x20, char*) = MkList({InterOf(anew)}); anew->go->comps.push_back(g); ngp[k] = g; }
+            had = take(1, 0.29f); HandsNote(*NetById(1301)); NetById(1301)->key = (Il2CppObject*)VrbOf(anew); HandsBack(*NetById(1301)); const bool there = PartnerHolding(1) && on(1) == ngp[1]; NetById(1301)->kind = NK_WORLD; frame();
+            check(had && there && NetById(1301)->mine && FLD(g_hand[1], 0x88, FObj*) == ngp[1], "6035: the copy is made anew with your hand on it: your hand is on the same place of the new one, and gets it (120, HOLDCOPY_OFF)");
+            // what became of it is looked at once more
+            const bool looks = g_took[1].id == 1301; g_took[1].at = NowSec() - 0.5; frame(); check(looks && !g_took[1].id, "6036: ...and 0.4 s later the log says whether it's really there (120)");
+            {   // your hand is on the magazine in it: the one that came with the copy stays, the shared one your hand was on goes
+                fresh(); FObj *m[2] = {MakeItem("Item_Mag", {500, 0.9f, 0}, 0), MakeItem("Item_Mag", {500, 0.9f, 0}, 0)}, *mg[2]; for (int i = 0; i < 2; i++) { FObj *g = New(&kGripC), *at = New(&kGO); at->pos = {500, 0.85f, 0}; g->go = at; FLD(g, 0x20, char*) = MkList({InterOf(m[i])}); m[i]->go->comps.push_back(g); mg[i] = g; }
+                FObj *gv = CompOf(gun[0]->go, &kVrb), *mv = CompOf(m[1]->go, &kVrb); NewGroup({gv, mv}); g_net.emplace_back(); NetItem& c = g_net.back(); c.id = 1302; c.epoch = 3; c.kind = NK_ITEM; c.parent = 1301; c.key = (Il2CppObject*)VrbOf(m[0]); NetById(1301)->hidden.push_back({il2cpp_gchandle_new((Il2CppObject*)m[1]->go, false), 1302});
+                Il2CppObject* in = nullptr; NetById(1301)->kind = NK_WORLD; Il2CppObject* const now = TakeWhole(*NetById(1301), (Il2CppObject*)mg[0], &in);
+                check(NetById(1301)->mine && now == (Il2CppObject*)mg[1] && in == (Il2CppObject*)InterOf(m[1]), "6040: your hand was on the magazine in it: on the same place of the one that stays in the gun (120, HOLDCOPY_OFF)");
+                FLD(gv, O_VRB_PARENT, FObj*) = FLD(mv, O_VRB_PARENT, FObj*) = nullptr; Kill(m[0]->go); Kill(m[1]->go);
+            }
+            for (int h = 0; h < 2; h++) { Drop(h); FLD(g_hand[h], 0x88, FObj*) = nullptr; FLD(g_hand[h], O_HOLD_IN, FObj*) = nullptr; open(h); } setup(); Kill(anew->go);
+        }
         // the other way round: you hold yours by the slide only, and they take the main grip: it's theirs, and your hand stays on the slide
         fresh(); FLD(slide, 0x20, char*) = MkList({InterOf(gun[0])}); closed[1] = true; to(1, 0.15f); g_gripGift = {}; g_gripGift.id = 1301; g_gripGift.until = NowSec() + 2; g_gripGift.on[1] = true; g_gripGift.gp[1] = (Il2CppObject*)slide; PartGripFrame(NowSec());
         check(PartnerHolding(1) && on(1) == slide && g_partHold[1].entry != kGripPart, "5950: your friend takes the main grip while you have the gun by its slide: it's theirs, and your hand stays on the slide (120, HOLDSTAY_OFF)");

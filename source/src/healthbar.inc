@@ -1,7 +1,7 @@
 // healthbar.inc: how much health a friend has left, as the bar out of your own wrist menu, upright beside their head
 // The wrist's is "BottomBar/health bar" on the menu's canvas
 static struct { bool tried = false, ok = false, bad = false, told = false; Il2CppObject *type = nullptr, *graphic = nullptr; size_t bar = 0, ends = 0; const MethodInfo* fill = nullptr; } g_hb;
-struct HealthBar { Pin from, go, tr, bar, pen[4]; float low = 0, high = 1, is = -1, alpha = -1; bool on = false; double tryAt = 0; };
+struct HealthBar { Pin from, go, tr, bar, pen[4]; float low = 0, high = 1, is = -1, alpha = -1; bool on = false; double tryAt = 0, sayAt = 0; };
 static PerFriend<HealthBar> g_barOf;
 static const char kHbWhat[] = "a friend's health bar";
 
@@ -107,6 +107,10 @@ static void HealthBarFrame(Vec3 head, float alpha, double now) {
         b.alpha = alpha;
         for (auto& p : b.pen)
             if (UAlive(p)) WorldTint(p, alpha, kHbWhat);
+    }
+    if (NowSec() - b.sayAt > 30) {
+        b.sayAt = NowSec();
+        LOG("health bar: %.1f m away it's %.1f degrees high, %.0f cm beside the head's middle and %.0f above it, %.0f%% left (158)", d, 90 * k / d * 57.3f, p0.out * 100, p0.up * 100, left * 100);
     }
     if (!g_hb.told) g_hb.told = true, LOG("health bars beside heads: one is shown, %.1f m away, %.0f%% left (158)", d, left * 100);
 }

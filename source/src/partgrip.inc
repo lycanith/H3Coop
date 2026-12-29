@@ -198,37 +198,49 @@ static void GripHeld(NetItem& gun, PartHold& p, int hand, double now) {
     r.last = e;
     SendPart(e);
 }
+// What became of it is said each time
+static struct { uint32_t id = 0; double at = 0; const char* why = nullptr; } g_took[2];
+static void TookBegin(int hand) { g_took[hand].id = 0, g_took[hand].why = nullptr; }
+static bool TookNot(int hand, const char* why) { return g_took[hand].why = why, false; }
 static void GripLetGo(NetItem* gun, PartHold& p, int hand, int why, double) {
     ShareLeave(hand);
     if (g_myGrip[hand].last.id) g_myGrip[hand].ends = 3;
-    if (why != PE_THEIRS || !gun || gun->lookalike || !UAlive(gun->key)) return;
+    if (why != PE_THEIRS) return;
+    if (!gun || gun->lookalike || !UAlive(gun->key)) return void(TookNot(hand, "there's no real copy of it here"));
     // they let go of it: it's in your hand
     Il2CppObject *ih = g_netPlayer ? HandOf(g_netPlayer, hand) : nullptr, *in = PartOf(p), *gp = p.gp ? il2cpp_gchandle_get_target(p.gp) : nullptr;
-    if (!UAlive(ih) || !UAlive(in) || !UAlive(gp) || UAlive(RefAt(ih, IT.offHoldInteractable))) return;
+    if (!UAlive(ih) || !UAlive(in) || !UAlive(gp)) return void(TookNot(hand, "the place your hand was on is gone"));
+    if (UAlive(RefAt(ih, IT.offHoldInteractable))) return void(TookNot(hand, "your hand holds something else"));
     const uint32_t id = gun->id;
     if (gun->mine) {  // your other hand has it by now: this one stays on as well
-        if (!YourGrip(*gun, 1 - hand)) return;
+        if (!YourGrip(*gun, 1 - hand)) return void(TookNot(hand, "it's yours already, and not in your other hand"));
     } else {
-        if (gun->kind != NK_WORLD) return;  // put away, or into something
+        if (gun->kind != NK_WORLD) return void(TookNot(hand, "they put it away, or into something"));
     }
     GripTake(id, hand, in, gp, "your friend let go of %s while your hand was on it: it's yours, in that hand (120)");
 }
+static Il2CppObject* TakeWhole(NetItem& gun, Il2CppObject* gp, Il2CppObject** in);  // puppet.inc
 static void GripTake(uint32_t id, int hand, Il2CppObject* in, Il2CppObject* gp, const char* why) {
     Il2CppObject* ih = g_netPlayer ? HandOf(g_netPlayer, hand) : nullptr;
     NetItem* gun = NetById(id);
     if (!gun || !UAlive(ih)) return;
     if (!gun->mine) {
-        MakeMine(id);
+        Il2CppObject* const was = gp;
+        if (PieceOn("HOLDCOPY_OFF")) gp = TakeWhole(*gun, gp, &in);
+        else MakeMine(id);
         gun = NetById(id);
-        if (!gun || !gun->mine || !UAlive(gun->key)) return;
+        if (!gun || !gun->mine || !UAlive(gun->key)) return void(TookNot(hand, "it couldn't become yours"));
+        if (!gp) return void(TookNot(hand, "it's yours, but there's no place on it for your hand"));
+        if (gp != was) NLOG("...your hand goes to the same place of what's in %s now (120)", NN(*gun));
         if (CompoundOf(gun->key)) UnfreezeGroup(KeyVrb(gun->key));
     }
     Il2CppObject* root = SafeInvoke(GG.mRoot, in, nullptr, "looking at a gun");
-    if (!UAlive(root)) return;
+    if (!UAlive(root)) return void(TookNot(hand, "the game has no whole for that place"));
     int input = 0;  // InteractionHand.GrabInput.Generic
     void* a[3] = {root, gp, &input};
     SafeInvoke(GG.mGrab, ih, a, "a gun your friend let go of into your hand");
     NLOG(why, NN(*gun));
+    g_took[hand].id = id, g_took[hand].at = NowSec(), g_handSum.moved++;
 }
 // Only a hand on a grip got the gun
 static Il2CppObject* GunByPlace(NetItem& gun, Il2CppObject* gp) {  // the Interactable of that gun (or of what's in it, or on it) this place belongs to
@@ -237,21 +249,63 @@ static Il2CppObject* GunByPlace(NetItem& gun, Il2CppObject* gp) {  // the Intera
     for (auto& n : g_net) if (Il2CppObject* in = nullptr; n.id != gun.id && UAlive(n.key) && KeyVrb(n.key) == KeyVrb(gun.key) && GripOfBody(gp, n.key, &in)) return in;
     return nullptr;
 }
+static Il2CppObject* NearestOwn(NetItem& gun, Vec3 hand, Il2CppObject** in) {  // the gun's own place nearest to there: for a hand on something that's no place to hold it by
+    Il2CppObject* best = nullptr;
+    float bd = 0.35f * 0.35f;
+    for (Il2CppObject* b : GripBodies(gun)) {
+        void* arr = UAlive(KeyGo(b)) ? GetComponentsDeep(KeyGo(b), GG.type) : nullptr;
+        for (uint32_t i = 0, c = arr ? il2cpp_array_length(arr) : 0; i < c && i < 96; i++) {
+            Il2CppObject *gp = (Il2CppObject*)ArrayAt(arr, i), *of = nullptr;
+            if (!UAlive(gp) || !GoActive(CallObj0(H.mCompGameObject, gp)) || !GripOfBody(gp, b, &of)) continue;
+            const float d = Dist2(GetPos(CallObj0(H.mCompTransform, gp)), hand);
+            if (d < bd) bd = d, best = gp, *in = of;
+        }
+    }
+    return best;
+}
 static bool HoldStays(NetItem* gun, const PartHold& p, int hand) {
     if (g_partnerParts[p.entry].kind == PH_FOREGRIP || p.byGame || !GG.ok || !PieceOn("HOLDSTAY_OFF") || !gun || gun->lookalike || !UAlive(gun->key)) return false;
-    if (p.entry == kMagPart && g_magPull[hand].rel) return false;  // its release is pushed: it comes out by itself
+    if (p.entry == kMagPart && g_magPull[hand].rel) return TookNot(hand, "you're taking its magazine out");  // its release is pushed: it comes out by itself
     Il2CppObject *ih = g_netPlayer ? HandOf(g_netPlayer, hand) : nullptr, *gp = p.gp ? il2cpp_gchandle_get_target(p.gp) : p.look ? il2cpp_gchandle_get_target(p.look) : nullptr;
-    if (!UAlive(ih) || !UAlive(gp) || UAlive(RefAt(ih, IT.offHoldInteractable))) return false;
-    if (gun->mine ? !YourGrip(*gun, 1 - hand) : gun->kind != NK_WORLD) return false;  // your other hand has it by now: this one stays on as well
+    if (!UAlive(ih) || !UAlive(gp)) return TookNot(hand, "the place your hand was on is gone");
+    if (UAlive(RefAt(ih, IT.offHoldInteractable))) return TookNot(hand, "your hand holds something else");
+    if (gun->mine ? !YourGrip(*gun, 1 - hand) : gun->kind != NK_WORLD) return TookNot(hand, gun->mine ? "it's yours already, and not in your other hand" : "they put it away, or into something");  // your other hand has it by now: this one stays on as well
     Il2CppObject* in = GunByPlace(*gun, gp);
     static int logs = 0;
-    if (!in && LogMore(logs, 20)) NLOG("...and %s can't be held by its %s: it falls (120)", NN(*gun), g_partnerParts[p.entry].name);
-    if (!in) return false;
+    if (!in && LogMore(logs, 20)) {
+        int parents = 0;
+        ListAt(RefAt(gp, NA.offGpParents), 0, &parents);
+        NLOG("...%s has no hold at its %s; that place belongs to %d thing(s), the copy was made %.2f s ago (120)", NN(*gun), g_partnerParts[p.entry].name, parents, NowSec() - gun->lastReplace);
+    }
+    if (!in && PieceOn("HOLDCOPY_OFF")) {  // never dropped: the nearest place it can be held by
+        gp = NearestOwn(*gun, GetPos(CallObj0(H.mCompTransform, gp)), &in);
+        if (in) NLOG("...it hangs from the nearest place that has one (120)");
+    }
+    if (!in) return TookNot(hand, "that place isn't one of the gun's own, and none is near");
     const uint32_t id = gun->id;
     NLOG("your friend let go of %s while your hand was on its %s: it hangs from that hand now (120)", NN(*gun), g_partnerParts[p.entry].name);
     GripTake(id, hand, in, gp, "%s is yours, by the place you had hold of (120)");
     gun = NetById(id);
     return gun && gun->mine;
+}
+static void TookSay(NetItem* gun, const PartHold& p, int hand) {  // EndHold: they let go of it with your hand on it
+    static int logs = 0;
+    if (g_took[hand].id || !g_took[hand].why) return;
+    g_handSum.not_++;
+    if (!LogMore(logs, 60)) return;
+    NLOG("your friend let go of %s with your %s hand on its %s, and it did NOT go into your hand: %s (120)", gun ? NN(*gun) : "something", hand ? "right" : "left", g_partnerParts[p.entry].name, g_took[hand].why);
+}
+static void TookLook(int hand, double now) {
+    auto& t = g_took[hand];
+    if (!t.id || now - t.at < 0.4) return;
+    static int logs = 0;
+    NetItem* n = NetById(t.id);
+    const bool there = n && n->mine && UAlive(n->key) && YourGrip(*n, hand);
+    Il2CppObject* ih = g_netPlayer ? HandOf(g_netPlayer, hand) : nullptr;
+    const bool open = UAlive(ih) && PT.mGrip && !BoxedBool(SafeInvoke(PT.mGrip, ih, nullptr, "reading the grip"));
+    (there ? g_handSum.there : open ? g_handSum.opened : g_handSum.lost)++;
+    if (LogMore(logs, 60)) NLOG("%s, taken over from your friend 0.4 s ago: %s (120)", n ? NN(*n) : "what you had", there ? "still in your hand, as it should be" : !n ? "it's GONE" : !UAlive(n->key) ? "its object is GONE" : !n->mine ? "it's theirs again" : open ? "you opened your hand" : "NOT in your hand, which is still closed");
+    t.id = 0;
 }
 // ==== a magazine seated in their gun that lies there: the gun comes with it (SeatedInLying, shareditems.inc) ====
 

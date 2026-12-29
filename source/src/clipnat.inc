@@ -7,7 +7,7 @@ static struct {
     size_t clip = 0, loading = 0, thr = 0, dist = 0, margin = 0, gpHands = 0, inHands = 0;
     const MethodInfo* mStop = nullptr;
 } CN;
-struct ClipNat { uint32_t clip = 0, gun = 0; GcHandle socket = 0; };
+struct ClipNat { uint32_t clip = 0, gun = 0; GcHandle socket = 0; double at = 0; int rounds = 0; };
 static std::vector<ClipNat> g_clipNats;
 static std::unordered_map<uint32_t, double> g_clipNatTry;  // not in: the copy's bolt was in the way
 static const float kClipShake = 0.015f;  // m: so much further up than on your own rifle, theirs is never quite still here
@@ -70,7 +70,14 @@ static bool ClipNatShape(uint32_t gun, Il2CppObject* shape) {
     return false;
 }
 static void ClipNatEnd(size_t i) {
-    NetItem* gun = NetById(g_clipNats[i].gun);
+    NetItem *gun = NetById(g_clipNats[i].gun), *n = NetById(g_clipNats[i].clip);
+    static int logs = 0;
+    if (LogMore(logs, 30)) {
+        const bool theirs = n && !n->mine && gun && !gun->mine && n->kind == NK_ITEM && n->parent == gun->id;  // their game still has it in
+        const int left = n && UAlive(n->key) ? ClipRounds(ClipOf(*n)) : -1;
+        NLOG("the clip is out of the copy of your friend's %s after %.2f s, %d round(s) before and %d now: %s (116)", gun ? NN(*gun) : "rifle", NowSec() - g_clipNats[i].at, g_clipNats[i].rounds, left,
+             !n ? "it's gone" : n->mine ? "you have it" : !theirs ? "out in their game too" : "out BY ITSELF, their game still has it in");
+    }
     FreeHandle(g_clipNats[i].socket);
     g_clipNats.erase(g_clipNats.begin() + (long)i);
     if (gun && !gun->mine && UAlive(gun->key)) BoltForClip(*gun, false), HeldSwap(*gun);
@@ -93,7 +100,7 @@ static void ClipNatPut(NetItem& n, NetItem& gun, double now) {
         return;
     }
     if (g_clipAhead.id != n.id && !n.roundsDirty) n.carried.assign(1, ReadHolder(RefAt(ClipOf(n), HL.offClipHolder)));
-    g_clipNats.push_back({n.id, gun.id, il2cpp_gchandle_new(s, false)});
+    g_clipNats.push_back({n.id, gun.id, il2cpp_gchandle_new(s, false), now, ClipRounds(ClipOf(n))});
     for (auto& p : g_handPass) p.at = -1e9;  // what your palm goes through is looked at again now
     HeldSwap(gun);
     static int logs = 0;

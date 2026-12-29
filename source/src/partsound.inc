@@ -55,6 +55,7 @@ template <typename F> static void HeardHere(uint32_t gun, Il2CppObject* profile,
     g_ownClickNow = gun;
     play();
     g_ownClickNow = 0, g_partSounds++;
+    if (g_ownClicks.size() > had) g_handSum.clicks++;
     if (g_ownClicks.size() <= had || !profile) return;  // it had nothing to play
     OwnClick& c = g_ownClicks.back();
     for (size_t off : kin) if (off) {

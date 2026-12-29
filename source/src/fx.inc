@@ -529,6 +529,8 @@ static NetItem* MagNatSounds();                     // partmag.inc
 // What your own hand does to the friend's gun and is seen at once is heard at once too
 struct OwnClick { uint32_t id; uint64_t g[2]; double until; std::vector<std::array<uint64_t, 2>> kin = {}; };  // kin: the same thing with a round in it, and so on: theirs may be that one
 static std::vector<OwnClick> g_ownClicks;
+// For the log, once a minute (HandSumSay, partner.inc): how it went with your hands on your friends' things
+static struct HandSum { int held[8] = {}, ended[10] = {}, moved = 0, there = 0, opened = 0, lost = 0, not_ = 0, anew = 0, clicks = 0, left = 0, late = 0, inside = 0; } g_handSum;
 static uint32_t g_ownClickNow = 0;  // the copy that may be heard just now
 static bool OwnClickTheirs(uint32_t id, const uint8_t* guid) {  // theirs of one you've heard already?
     const double now = NowSec();
@@ -537,7 +539,7 @@ static bool OwnClickTheirs(uint32_t id, const uint8_t* guid) {  // theirs of one
         bool same = c.id == id && !memcmp(c.g, guid, 16);
         for (auto& k : c.kin) same |= c.id == id && !memcmp(k.data(), guid, 16);
         const bool over = now > c.until;
-        if (same || over) g_ownClicks.erase(g_ownClicks.begin() + (long)i);
+        if (same || over) (same && !over ? g_handSum.left : g_handSum.late)++, g_ownClicks.erase(g_ownClicks.begin() + (long)i);
         else i++;
         if (same && !over) return true;
     }

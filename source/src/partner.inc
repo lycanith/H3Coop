@@ -209,6 +209,9 @@ static void PartnerPose(Il2CppObject* ih, Il2CppObject* gp, Il2CppObject* was) {
     SafeCall(PT.mSetGrab, an, a, "putting your hand on a part");
 }
 static bool HoldStays(NetItem* gun, const PartHold& p, int hand);  // partgrip.inc
+static void TookSay(NetItem* gun, const PartHold& p, int hand);
+static void TookLook(int hand, double now);
+static void TookBegin(int hand);
 static void GrabHeard(NetItem& gun, Il2CppObject* gp, int hand, bool on);  // partsound.inc
 static void EndHold(int hand, int why, double now) {
     if (!PartnerHolding(hand)) return;
@@ -219,11 +222,14 @@ static void EndHold(int hand, int why, double now) {
     if (GcHandle on = p.byGame ? 0 : p.gp ? p.gp : p.look) PartnerPose(g_netPlayer ? HandOf(g_netPlayer, hand) : nullptr, nullptr, il2cpp_gchandle_get_target(on));
     static const char* const kWhy[] = {"", "let go", "too far away", "it isn't in their hand any more", "something else is in it", "you're not together any more", "done", "their own hand is on it", "you died"};
     NetItem* gun = NetById(p.gun);
+    g_handSum.ended[why < 10 ? why : 9]++;
     NLOG("your hand is off the %s of your friend's %s: %s (120)", e.name, gun ? NN(*gun) : "gun", kWhy[why]);
     if (gun && !gun->mine && why == PE_OPENED && !p.byGame && p.gp) GrabHeard(*gun, il2cpp_gchandle_get_target(p.gp), hand, false);
     if (p.puppet) PuppetEnd(hand, now);
+    if (why == PE_THEIRS) TookBegin(hand);
     if (why == PE_THEIRS && HoldStays(gun, p, hand)) gun = NetById(p.gun);  // first: a piece shows nothing on a gun that's yours by now
     if (e.letGo) e.letGo(gun, p, hand, why, now);
+    if (why == PE_THEIRS) TookSay(NetById(p.gun), p, hand);
     FreeHandle(p.part), FreeHandle(p.at), FreeHandle(p.gp), FreeHandle(p.look);
 }
 static void PartnerLetGo(int hand) { EndHold(hand, PE_PIECE, NowSec()); }  // for the pieces: the hand is free from here on
@@ -239,6 +245,8 @@ static void BeginHold(int hand, int entry, NetItem& gun, const PartSpot& s, bool
     Pose w = {s.where.x, s.where.y, s.where.z, 0, 0, 0, 1}, h = PoseRel(PartnerHandPose(hand), w), a = PoseRel(ReadPose(s.at), w);
     p.inHand = {h.px, h.py, h.pz}, p.onPart = {a.px, a.py, a.pz};
     p.puppet = !byGame && PuppetBegin(hand, gun, g_partnerParts[entry].kind, s, now);
+    const int kind = g_partnerParts[entry].kind;
+    g_handSum.held[kind == PH_FOREGRIP ? 0 : kind == PH_SLIDE ? 1 : kind == PH_BOLT ? 2 : kind == PH_MAG ? 3 : 4]++;
     NLOG("your hand is on the %s of your friend's %s; it stays theirs (120)", g_partnerParts[entry].name, NN(gun));
     if (!byGame && p.gp) GrabHeard(gun, s.gp, hand, true);
 }
@@ -464,7 +472,22 @@ static void PartnerNo(const PartnerReq& q, uint8_t why) {  // no answer: a no
 
 // ==== per frame (after ActionsFrame) ====
 
+static void HandSumSay(double now) {
+    static double last = 0;
+    if (now - last < 60) return;
+    last = now;
+    const HandSum s = g_handSum;
+    g_handSum = HandSum();
+    int holds = 0;
+    for (int n : s.held) holds += n;
+    if (holds + s.moved + s.not_ + s.clicks == 0) return;
+    LOG("hands on your friends' things, the last minute: %d holds (%d grip, %d slide, %d bolt, %d magazine, %d else); ended: %d let go, %d too far, %d it left their hand, %d the game took it off (120)", holds, s.held[0], s.held[1], s.held[2], s.held[3], s.held[4],
+        s.ended[PE_OPENED], s.ended[PE_FAR], s.ended[PE_THEIRS], s.ended[PE_PIECE]);
+    if (s.moved + s.not_ + s.anew) LOG("...they let go with your hand on it: %d into your hand (%d still there, %d you opened it, %d LOST), %d not; copies made anew under your hand: %d (120)", s.moved, s.there, s.opened, s.lost, s.not_, s.anew);
+    if (s.clicks + s.inside) LOG("...clicks at once under your hand: %d; theirs came and was left out: %d, never came or was another: %d; guns whose inside moved at once: %d (120)", s.clicks, s.left, s.late, s.inside);
+}
 static void PartnerFrame(double now) {
+    HandSumSay(now);
     if (!PartnerOn() || !NetOn()) return;
     if (!PT.tried) ResolvePartner();
     static uint32_t level = 0, peer = 0;
@@ -481,6 +504,7 @@ static void PartnerFrame(double now) {
         level = g_netLevel, peer = GroupSession();
     }
     if (!together) return;
+    for (int h = 0; h < 2; h++) TookLook(h, now);
     std::vector<PartnerReq> waited;  // an answer may ask for the next thing: not while going through them
     for (size_t i = 0; i < g_partnerReqs.size();) {
         PartnerReq& q = g_partnerReqs[i];

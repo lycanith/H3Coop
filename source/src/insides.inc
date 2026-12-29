@@ -122,6 +122,7 @@ static Inside* InsideOf(Il2CppObject* bolt, double now, bool* fresh) {
     g_insides.emplace_back();
     Inside& in = g_insides.back();
     in.bolt = il2cpp_gchandle_new(bolt, false), in.at = now, *fresh = true;
+    g_handSum.inside++;
     return &in;
 }
 static void InsidesFrame(double now) {  // after the slides and bolts were drawn: whatever wasn't is theirs again

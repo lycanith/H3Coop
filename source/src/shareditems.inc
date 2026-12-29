@@ -2988,6 +2988,10 @@ static bool BuildCopy(NetItem& n, const std::string& json, const Pose& root,
     return false;
 }
 
+// Four of four such moments failed
+static bool HandOnCopy(NetItem& n);    // puppet.inc
+static void HandsNote(NetItem& n);     // ...where they are, before
+static void HandsBack(NetItem& n);     // ...and there again, after
 static void ApplyPending(NetItem& n, double now) {
     n.lastReplace = now;
     n.pendingNow = false;
@@ -3000,9 +3004,11 @@ static void ApplyPending(NetItem& n, double now) {
     std::vector<NetItem::Mirror> mirror;
     mirror.swap(n.mirror);  // our round models stay: the new copy's own get switched off
     n.ownHidden = false;
+    HandsNote(n);
     FreeCopy(n, true);
     BuildCopy(n, js, n.pendingRoot, n.pendingKids);
     n.mirror.swap(mirror);
+    HandsBack(n);
     if (n.init) SetCopyShown(n, !n.stored);  // put away: the new copy isn't seen either
 }
 
@@ -5167,7 +5173,7 @@ static void FriendItems(double now, float dt) {
         Who who(n.who);
         // a new snapshot: at once when an attachment came on or off, else when it's out of their hands
         static const bool chipWaits = !TEST_SWITCH("CHIPKEEP_OFF");
-        if (!n.pending.empty() && now - n.lastReplace > 0.2 && (n.pendingNow || !HeldByPeer(n)) && !(chipWaits && UAlive(n.key) && ChipInSlot(n.id)) && making < kSpread) {
+        if (!n.pending.empty() && now - n.lastReplace > 0.2 && (n.pendingNow || !HeldByPeer(n)) && !(chipWaits && UAlive(n.key) && ChipInSlot(n.id)) && (n.pendingNow || !HandOnCopy(n)) && making < kSpread) {
             TIMED_D("items: making theirs");
             const double t0 = NowSec();
             ApplyPending(n, now);

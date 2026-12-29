@@ -89,6 +89,7 @@ struct Pup {
     double since = 0;
     std::vector<PupSide> sides;
     Vec3 last = {};
+    double alone = 0;                                // since when it's the only hand on it (PupAlone)
     // something came off in its hand
     uint32_t gift = 0;
     double offSince = 0, giftAt = 0, unwanted = 0;
@@ -485,11 +486,11 @@ static GpId GpIdOf(NetItem& gun, Il2CppObject* gp) {
     g.item = it->id, g.hash = ObjNameHash(CallObj0(H.mCompGameObject, gp)), g.at = GripPlace(*it, gp);
     return g;
 }
-static Il2CppObject* GpFind(const GpId& g, Il2CppObject** in) {  // only at a grab: looks through the item
+static Il2CppObject* GpFind(const GpId& g, Il2CppObject** in, float reach = 0.1f) {  // only at a grab: looks through the item
     NetItem* it = NetById(g.item);
     if (!it || !UAlive(it->key)) return nullptr;
     Il2CppObject* best = nullptr;
-    float bd = 0.1f * 0.1f;  // parts move, a bolt's grab point with it
+    float bd = reach * reach;  // parts move, a bolt's grab point with it
     for (Il2CppObject* b : GripBodies(*it)) {
         Il2CppObject* go = KeyGo(b);
         void* arr = UAlive(go) ? GetComponentsDeep(go, GG.type) : nullptr;
@@ -505,6 +506,52 @@ static Il2CppObject* GpFind(const GpId& g, Il2CppObject** in) {  // only at a gr
         }
     }
     return best;
+}
+
+// ==== your hands on a copy that's made anew (ApplyPending, shareditems.inc) ====
+
+static bool HandOnCopy(NetItem& n) {
+    if (!PieceOn("HOLDCOPY_OFF")) return false;
+    for (int h = 0; h < 2; h++) if (PartnerHolding(h) && (g_partHold[h].gun == n.id || PartnerGun(n) == NetById(g_partHold[h].gun))) return true;
+    return false;
+}
+// The gun becomes yours by a hand on something IN it
+static Il2CppObject* TakeWhole(NetItem& gun, Il2CppObject* gp, Il2CppObject** in) {
+    const GpId was = GpIdOf(gun, gp);
+    const uint32_t id = gun.id;
+    MakeMine(id);
+    NetItem* g = NetById(id);
+    if (!g || !g->mine || !UAlive(g->key)) return nullptr;
+    if (Il2CppObject* of = GunByPlace(*g, gp)) return *in = of, gp;
+    if (Il2CppObject* now = GpFind(was, in, 0.3f)) return now;
+    if (Il2CppObject *of = nullptr, *near = UAlive(gp) ? NearestOwn(*g, GetPos(CallObj0(H.mCompTransform, gp)), &of) : nullptr; near) return *in = of, near;
+    return gp;  // as it was: the game says what it thinks of it
+}
+static GpId g_handNote[2];
+static bool g_handNoted[2] = {};
+static void HandsNote(NetItem& n) {
+    for (int h = 0; h < 2; h++) {
+        PartHold& p = g_partHold[h];
+        g_handNoted[h] = false;
+        NetItem* gun = PartnerHolding(h) && !p.byGame && p.gp && PieceOn("HOLDCOPY_OFF") ? NetById(p.gun) : nullptr;
+        Il2CppObject* gp = gun ? il2cpp_gchandle_get_target(p.gp) : nullptr;
+        if (!UAlive(gp) || !UAlive(gun->key) || (g_partnerParts[p.entry].kind != PH_FOREGRIP && p.entry != kSlidePart)) continue;  // another part: your hand is off it, as ever
+        g_handNote[h] = GpIdOf(*gun, gp), g_handNoted[h] = g_handNote[h].item == n.id;
+    }
+}
+static void HandsBack(NetItem& n) {
+    for (int h = 0; h < 2; h++) {
+        if (!g_handNoted[h]) continue;
+        g_handNoted[h] = false, g_handSum.anew++;
+        PartHold& p = g_partHold[h];
+        Il2CppObject *in = nullptr, *gp = UAlive(n.key) ? GpFind(g_handNote[h], &in, 0.3f) : nullptr;  // a pump may stand open there and shut here
+        static int logs = 0;
+        if (LogMore(logs, 40)) NLOG("your copy of %s was made anew with your hand on it: %s (120)", NN(n), gp ? "your hand is on the same place of the new one" : "that place is NOT there any more");
+        if (!gp) continue;
+        FreeHandle(p.part), FreeHandle(p.at), FreeHandle(p.gp), FreeHandle(p.look);
+        p.gp = il2cpp_gchandle_new(gp, false), p.at = il2cpp_gchandle_new(CallObj0(H.mCompTransform, gp), false);
+        p.part = il2cpp_gchandle_new(p.entry == kSlidePart ? gp : in, false), p.user = 0;
+    }
 }
 
 // ==== owner: what's told, what's done ====
@@ -694,11 +741,27 @@ static Pose PupLead(Pup& p, const Pose& at) {
     if (LeadFadeOn()) p.led = -1;  // from here on it's led anew, from where it is
     return PupLeadGap(p, at, at, was >= 0);
 }
+// The owner lets go of the gun with their friend's hand on it
+static const double kPupAlone = 0.7;
+static bool PupAlone(Pup& p, NetItem* gun) {
+    if (!PieceOn("PUPALONE_OFF") || !gun || !gun->mine || gun->lookalike || !UAlive(gun->key)) return false;
+    Il2CppObject* st = NA.offInStorage ? KeyStorable(gun->key) : nullptr;
+    if ((UAlive(st) && RefAt(st, NA.offInStorage)) || gun->stored) return false;
+    if (p.alone <= 0) {
+        p.alone = NowSec();
+        static int logs = 0;
+        if (LogMore(logs, 40)) NLOG("you let go of %s with your friend's hand on it: it stays in their hand here until their game has it (120)", NN(*gun));
+    }
+    if (NowSec() - p.alone < kPupAlone) return true;
+    static int logs = 0;
+    if (LogMore(logs, 40)) NLOG("...%s: their game did NOT take it in %.1f s: it falls (120)", NN(*gun), kPupAlone);
+    return false;
+}
 static void PupMove(int h, double play) {  // where the friend's hand is at the moment that's shown
     Pup& p = g_pup[h];
     NetItem* gun = NetById(p.gun);
     if (!p.on || !UAlive(p.go)) return;
-    const bool world = p.grip || p.offFrames > 0 || !gun || !UAlive(gun->key);  // it moves the gun, or what it has is off the gun: in the world
+    const bool world = p.grip || p.alone > 0 || p.offFrames > 0 || !gun || !UAlive(gun->key);  // it moves the gun, or what it has is off the gun: in the world
     const HeldTrack& k = world ? p.world : p.onGun;
     if (k.n < 1) return;
     Pose at = k.n > 1 && play >= 0 ? HeldLook(k, play).want : k.at[k.n - 1].want;
@@ -707,7 +770,7 @@ static void PupMove(int h, double play) {  // where the friend's hand is at the 
     if (p.grip && world) {
         Vec3 now, by = {0, 0, 0};
         const double t = NowSec();
-        const bool can = (p.p.flags & PF1_MAIN) && p.p.no == p.no && p.onGun.n > 1 && play >= 0 && PullFromOn() && HeldMainNow(p.gun, &now);
+        const bool can = p.alone <= 0 && (p.p.flags & PF1_MAIN) && p.p.no == p.no && p.onGun.n > 1 && play >= 0 && PullFromOn() && HeldMainNow(p.gun, &now);
         if (can) { const Pose rel = HeldLook(p.onGun, play).want; by = HrAdd({0, 0, 0}, HrAdd(HrAdd(HeldPos(rel), now, 1.f), HeldPos(at), -1.f), PullToldShare(rel)); }
         PullStep(p.carry, can, by, (float)fmin(0.1, fmax(0, t - p.carryAt)), p.carryAt < p.since);
         p.carryAt = t;
@@ -737,13 +800,20 @@ static void PupReleased(int h, uint8_t why, bool tell) {
     PupNoGrips(p);
     p.led = -1, p.gap[0] = p.gap[1] = {}, p.gapAt = -1e9, p.carry = PullCarry(), p.carryAt = 0, p.carried = 0, p.sure = PullWatch();
     p.shakeN = 0, p.shake = p.aimShake = 0, p.shakeMost = p.offMost = 0;  // each hold by itself
-    p.own = nullptr, p.gp = 0, p.on = p.grip = p.aim = p.steers = false, p.gift = 0, p.offFrames = 0, p.unwanted = 0;
+    p.own = nullptr, p.alone = 0, p.gp = 0, p.on = p.grip = p.aim = p.steers = false, p.gift = 0, p.offFrames = 0, p.unwanted = 0;
     for (int k = 0; k < 5; k++) p.key[k] = p.was[k] = p.down[k] = false;
     if (g_theirPart[h].part) g_theirPart[h].at = -1e9;
     if (tell && PartnerTogether()) PupTell(h, p.no, PO_OFF, why, GpId());
 }
 static void PuppetsLeave(uint32_t gun) {  // LoseItem: it's your friend's now
-    EachFriend([&] { for (int h = 0; h < 2; h++) if (g_pup[h].on && gun && g_pup[h].gun == gun) PupReleased(h, PN_GUN, true); });
+    EachFriend([&] {
+        for (int h = 0; h < 2; h++) {
+            if (!g_pup[h].on || !gun || g_pup[h].gun != gun) continue;
+            static int logs = 0;
+            if (g_pup[h].alone > 0 && LogMore(logs, 40)) NLOG("...their game has it after %.0f ms: from your hand into theirs without falling (120)", (NowSec() - g_pup[h].alone) * 1000);
+            PupReleased(h, PN_GUN, true);
+        }
+    });
 }
 // In every step: may it still be there?
 static void PupKeeps(int h) {
@@ -755,9 +825,10 @@ static void PupKeeps(int h) {
     int n = 0;
     ListAt(list, 0, &n);
     for (int i = 0; i < n && i < 8 && !own; i++) if (Il2CppObject* ih = ListAt(list, i, &n)) if (PupIndex(ih) < 0 && UAlive(ih)) own = ih;
-    if (!own) return PupReleased(h, PN_GUN, true);
-    const Vec3 at = GetPos(CallObj0(H.mCompTransform, own));
-    const bool hop = p.own == own && Dist2(at, p.ownAt) > 0.5f * 0.5f;  // the owner went somewhere else at once: a teleport
+    if (!own && !PupAlone(p, gun)) return PupReleased(h, PN_GUN, true);
+    if (own) p.alone = 0;
+    const Vec3 at = own ? GetPos(CallObj0(H.mCompTransform, own)) : p.ownAt;
+    const bool hop = own && p.own == own && Dist2(at, p.ownAt) > 0.5f * 0.5f;  // the owner went somewhere else at once: a teleport
     p.own = own, p.ownAt = at;
     Vec3 hand = GetPos(CallObj0(U.mGoGetTransform, p.go)), spot = GetPos(CallObj0(H.mCompTransform, gp));
     if (!hop && Dist2(hand, spot) > kPuppetFar * kPuppetFar && GG.mNearest) {  // a long one: from its nearest place
@@ -769,7 +840,7 @@ static void PupKeeps(int h) {
 static bool PupYours(NetItem* gun) { return gun && gun->mine && !gun->lookalike && gun->heldLocal && UAlive(gun->key); }
 static void PupTake(int h, double play) {  // a new wish: the game's own grab
     Pup& p = g_pup[h];
-    p.no = p.p.no, p.tried = true;
+    p.no = p.p.no, p.tried = true, p.alone = 0;
     NetItem* gun = NetById(p.p.gun);
     GpId id;
     id.item = p.p.item, id.hash = p.p.hash, id.at = {p.p.at[0], p.p.at[1], p.p.at[2]};
@@ -866,8 +937,8 @@ static void PupFrame(int h, double now, float dt, double play) {
         *(int*)((char*)(Il2CppObject*)p.ih + PU.side) = PupSideNo(h);
         const bool wanted = want && p.p.no == p.no;
         if (!wanted) p.unwanted = p.unwanted > 0 ? p.unwanted : now;
-        if (!wanted && (!p.gift || now - p.unwanted > 0.3)) return PupReleased(h, PN_NONE, false);  // given: their claim is on its way
-        if (!p.offFrames && !PupYours(gun)) return PupReleased(h, PN_GUN, true);
+        if (!wanted && now - p.unwanted > (p.gift ? 0.3 : p.alone > 0 ? 0.15 : -1.0)) return PupReleased(h, PN_NONE, false);  // given, or left to them: their claim is on its way
+        if (!p.offFrames && !PupYours(gun) && !PupAlone(p, gun)) return PupReleased(h, PN_GUN, true);
         PupKeys(p, p.p.no == p.no);
         PupMove(h, play);
         Il2CppObject* gp = *(Il2CppObject**)((char*)(Il2CppObject*)p.ih + NA.offGrabPoint);
