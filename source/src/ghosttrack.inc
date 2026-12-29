@@ -10,6 +10,7 @@ static struct GameClock {
     double stepAt = -1;    // the game's time of the newest physics step
     double stepped = -1e9; // NowSec() then
     float step = 0;        // how long one is
+    float real = 0;        // how long the last picture was, by the same count
     bool inFrame = false;  // there was one since the last Update
     int none = 0, one = 0, more = 0, count = 0;  // frames with so many steps (for the log)
 } g_time;
@@ -29,7 +30,8 @@ static void ClockFrame(float dt) {
         }
     }
     float real = g_time.mUnscaled && MethodPtr(g_time.mUnscaled) ? CallF(g_time.mUnscaled) : dt;
-    g_time.frames += real > 0 && real < 60.f ? real : dt;
+    g_time.real = real > 0 && real < 60.f ? real : dt;
+    g_time.frames += g_time.real;
     if (g_time.mTime && MethodPtr(g_time.mTime)) {
         g_time.wasAt = g_time.frameAt;
         g_time.frameAt = ((double (*)(const MethodInfo*))MethodPtr(g_time.mTime))(g_time.mTime);

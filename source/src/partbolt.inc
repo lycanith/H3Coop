@@ -233,7 +233,10 @@ static void OnBoltEvent(const Ev& e) {
 
 struct BoltLook { Vec3 lp; Quat lq; };           // the two transforms at one place of its way
 enum { kBoltLooks = 41 };                        // every 0.05 of it
+struct BoltHeard { bool begun = false, up = false, down = false, back = false, fore = false; };  // which clicks it's ready to make
+static void BoltClicks(NetItem& gun, Il2CppObject* b, BoltHeard& s, float lift, float pull, int hand);  // partsound.inc
 struct MyBolt {
+    BoltHeard heard;
     uint32_t gun = 0;
     GcHandle fw = 0;
     Vec3 spot = {};                              // where it was taken hold of, as BoltLocalTransform sees it
@@ -284,6 +287,7 @@ static bool OwnerHandOn(NetItem& n) {
     if (f == bolts.end() || f->second.first != n.key) f = bolts.insert_or_assign(n.id, std::make_pair(n.key, BoltGunOf(n) != nullptr)).first;
     return f->second.second;
 }
+static void InsidesByBolt(Il2CppObject* b, float lift, double now);  // insides.inc: the striker
 static Il2CppObject* BoltTurnTr(Il2CppObject* b) { return RefAt(b, BoolAt(b, BO.useTurn) ? BO.trTurn : BO.tr); }
 static Quat LocalRot(Il2CppObject* t) { return ((Quat(*)(Il2CppObject*, const MethodInfo*))MethodPtr(H.mGetLocalRot))(t, H.mGetLocalRot); }
 static void ShowBolt(Il2CppObject* b, float x, float lift = -1) {
@@ -445,7 +449,9 @@ static void BoltHeld(NetItem& gun, PartHold& p, int hand, double now) {
         }
     } else r.slowSince = 0, r.stuck = false;
     ShowBolt(b, r.stuck ? theirs : r.x, palm && !r.stuck ? r.lift : -1);
-    LeadAt(hand, gun, b, g, true, fmaxf(0.f, r.x - 1), QRot(GetRot(local), {0, 0, FloatAt(b, BO.len)}), r.stuck, now);  // rackrounds.inc: the rounds on it
+    InsidesByBolt(b, r.stuck ? fminf(theirs, 1.f) : palm ? r.lift : fminf(r.x, 1.f), now);
+    LeadAt(hand, gun, b, g, true, fmaxf(0.f, r.x - 1), QRot(GetRot(local), {0, 0, FloatAt(b, BO.len)}), r.stuck, now, fmaxf(0.f, theirs - 1));  // rackrounds.inc: the rounds on it
+    if (!r.stuck) BoltClicks(gun, b, r.heard, palm ? r.lift : fminf(r.x, 1.f), palm ? r.pull : fmaxf(r.x - 1, 0.f), hand);
     if (now - r.sentAt >= 1.0 / 30 || reached) SayBolt(r, gun, at, hand, now);
 }
 static void BoltLetGo(NetItem* gun, PartHold&, int hand, int, double now) {
@@ -546,7 +552,7 @@ static void BoltFrame(double now) {  // after PartnerFrame
         if (!r.fw || (PartnerHolding(h) && g_partHold[h].entry == kBoltPart)) continue;
         NetItem* n = NetById(r.gun);
         Il2CppObject* b = n && !n->mine ? BoltOfGun(il2cpp_gchandle_get_target(r.fw)) : nullptr;
-        if (b && now < r.until && UAlive(RefAt(b, BO.tr)) && fabsf(TheirBolt(*n, r, b, now) - r.x) > 0.06f) ShowBolt(b, r.x);
+        if (b && now < r.until && UAlive(RefAt(b, BO.tr)) && fabsf(TheirBolt(*n, r, b, now) - r.x) > 0.06f) ShowBolt(b, r.x), InsidesByBolt(b, fminf(r.x, 1.f), now);
         else FreeHandle(r.fw), r.fw = 0, r.gun = 0;
     }
     for (auto& i : g_bolted) {  // nobody's hand on it any more: the numbers are kept, the gun isn't

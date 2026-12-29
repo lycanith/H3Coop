@@ -29,6 +29,6 @@ $NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip --strip-unneeded out/l
 ls -la out/libmain.so
 # The one for a real Quest: takes the save over and waits for the mod (libmain_shim.cpp)
 $CXX -shared -fPIC -O2 -std=c++17 -DHEADSET -fvisibility=hidden -fno-exceptions -fno-rtti -Wall \
-  -Wl,-soname,libmain.so -Wl,-z,max-page-size=16384 src/libmain_shim.cpp -nostdlib++ -llog -ldl -o out/libmain-headset.so
+  -Wl,-soname,libmain.so -Wl,-z,max-page-size=16384 src/libmain_shim.cpp -nostdlib++ -llog -ldl -landroid -o out/libmain-headset.so
 $NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip --strip-unneeded out/libmain-headset.so
 ls -la out/libmain-headset.so

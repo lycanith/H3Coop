@@ -331,6 +331,7 @@ static void ClipHeld(NetItem& gun, PartHold& p, int hand, double) {
     const int in = more < left ? more : left;
     if (left) ClipAsk(gun, p.which, CLIP_PUSH, in), ClipAheadBy(*n, c, in);
 }
+static bool ClipHoverOn();  // below
 static void ClipDoAnswer(uint32_t no, uint32_t, int result, uint8_t, Rd& in) {
     int h = -1;
     for (int i = 0; i < 2 && no; i++) if (g_clipHand[i].no == no) h = i;
@@ -353,6 +354,7 @@ static void ClipDoAnswer(uint32_t no, uint32_t, int result, uint8_t, Rd& in) {
     if (NetItem* g = NetById(n->parent)) if (!g->mine && UAlive(g->key)) HeldSwap(*g);
     if (epoch > n->epoch) n->epoch = epoch;
     if (g_clipAhead.id == id) ClipAheadOver(nullptr);
+    if (ClipHoverOn()) g_clipOuted.id = id, g_clipOuted.at = NowSec();  // pulled out by you: it doesn't go straight back in, as in the game
     if (has && ClipRounds(c) > has) {  // the last ones that went in weren't told yet
         NetItem::RoundList l = ReadHolder(RefAt(c, HL.offClipHolder));
         while ((int)l.size() > has) l.erase(l.begin());
@@ -567,14 +569,27 @@ static const int kClipDo = PartnerAddWhat({kClipWhat, "a clip's rounds", "CLIPPU
 
 // Their clip touched the rifle ten times in 5 s before it went in
 enum { kClipInWhat = 21 };
+// 0.68: 6 of 21 were refused, up to twice in a row, though the clip was at the rifle
+static struct { uint32_t gun = 0, clip = 0; float far = 0; double at = -1e9, asked = -1e9; } g_clipHover;
+static bool ClipHoverOn() { return PieceOn("CLIPHOVER_OFF"); }
 static void ClipInAsk(NetItem& gun, NetItem& clip) {
-    static double at = -1e9;
     const double now = NowSec();
-    if (now - at < 0.3) return;
-    at = now;
+    const float far = sqrtf(Dist2(GetPos(KeyTransform(gun.key)), GetPos(KeyTransform(clip.key))));
+    if (g_clipHover.gun != gun.id || g_clipHover.clip != clip.id || now - g_clipHover.at > 10) g_clipHover.gun = gun.id, g_clipHover.clip = clip.id, g_clipHover.far = far, g_clipHover.at = now;
+    if (now - g_clipHover.asked < 0.3) return;
+    g_clipHover.asked = now;
     Wr w;
     w.u32(clip.id);
+    if (ClipHoverOn()) w.pose(PoseRel(GoPose(KeyGo(gun.key)), GoPose(KeyGo(clip.key))));
     PartnerAsk(kClipInWhat, gun, w.s);
+}
+static void ClipHovers(double now) {
+    if (!g_clipHover.clip) return;
+    NetItem *gun = NetById(g_clipHover.gun), *clip = NetById(g_clipHover.clip);
+    const bool there = ClipHoverOn() && gun && clip && !gun->mine && UAlive(gun->key) && KeptByPeer(*gun) && ClipInHand(*clip) && now - g_clipHover.at < 10 && now - g_clipOuted.at > kClipOutFor &&
+                       fabsf(sqrtf(Dist2(GetPos(KeyTransform(gun->key)), GetPos(KeyTransform(clip->key)))) - g_clipHover.far) < 0.03f;
+    if (!there) return void(g_clipHover.clip = 0);
+    if (now - g_clipHover.asked > 0.35) ClipInAsk(*gun, *clip);
 }
 static bool ClipInDo(NetItem& gun, Rd& in, int, Wr&, uint8_t& why) {
     const uint32_t id = in.u32();
@@ -585,7 +600,16 @@ static bool ClipInDo(NetItem& gun, Rd& in, int, Wr&, uint8_t& why) {
     if (!c) return false;
     if (UAlive(RefAt(c, CD.offInserted))) return true;  // its own touch was quicker
     if (Dist2(GetPos(KeyTransform(clip->key)), GetPos(KeyTransform(gun.key))) > 1.5f * 1.5f || clip->mine) return false;
-    if (!PutClipIn(gun.key, clip->key)) return why = CW_STUCK, false;
+    const bool told = in.o < in.s.size() && ClipHoverOn();
+    const Pose rel = told ? in.pose() : Pose{};
+    if (in.bad) return false;
+    if (told && rel.px * rel.px + rel.py * rel.py + rel.pz * rel.pz > 1.f) return false;
+    const Pose was = GoPose(KeyGo(clip->key)), to = PoseMul(GoPose(KeyGo(gun.key)), rel);
+    if (told) SetPosRot(KeyTransform(clip->key), {to.px, to.py, to.pz}, {to.qx, to.qy, to.qz, to.qw});
+    if (!PutClipIn(gun.key, clip->key)) {
+        if (told) SetPosRot(KeyTransform(clip->key), {was.px, was.py, was.pz}, {was.qx, was.qy, was.qz, was.qw});
+        return why = CW_STUCK, false;
+    }
     NLOG("your friend's clip touched your %s: put in (116)", NN(gun));
     return true;
 }
@@ -674,6 +698,7 @@ static void ClipPushFrame(double now) {  // after PartnerFrame
     if (level != g_netLevel) level = g_netLevel, g_clipFeeds.clear(), g_clipGiven.hand = -1;
     if (!NetOn()) return;
     if (g_clipAhead.id && now - g_clipAhead.at > 0.4 + LeadWait()) ClipAheadOver("nothing heard of them");
+    ClipHovers(now);
     ClipPasses(now);
     ClipLeftOver(now);
     ClipCarryOn(now);

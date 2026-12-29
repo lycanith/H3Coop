@@ -53,7 +53,7 @@ static void TakeFolder(const char* from, const char* files, const char* rel, int
     DIR* d = opendir(dir);
     if (!d) return void((t.failed++, t.why = errno));
     while (dirent* e = readdir(d)) {
-        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") || (!*rel && !strncmp(e->d_name, "il2cpp", 6))) continue;  // il2cpp: the engine's, made anew
         char sub[1024], src[1024], to[1024], away[1024];
         struct stat st;
         const bool fits = (*rel ? JoinPath(sub, sizeof(sub), rel, e->d_name) : (size_t)snprintf(sub, sizeof(sub), "%s", e->d_name) < sizeof(sub)) && JoinPath(src, sizeof(src), from, sub) &&
@@ -93,4 +93,80 @@ static SaveTaken TakeSave(const char* obb, const char* files) {
         if (f) fputs(id, f), fclose(f);
     }
     return t;
+}
+
+// The engine's own files (assets/bin/Data/Managed: the names of everything in the game's code)
+struct Packed {
+    void* ctx;
+    bool (*name)(void* ctx, int which, char* out, size_t n);                       // the which-th file; false: no more
+    long long (*size)(void* ctx, const char* name);                                // -1: can't be read
+    bool (*copy)(void* ctx, const char* name, int fd);                             // all of it into fd
+    bool (*guid)(void* ctx, char* out, size_t n);
+};
+struct Unpacked { int files = 0, bad = 0, why = 0; bool there = false, moved = false; char what[200] = ""; };
+
+static void ClearFolder(const char* dir, int deep = 0) {  // only for il2cpp and what's in it: all of it is made from the game's package
+    DIR* d = opendir(dir);
+    if (!d) return;
+    while (dirent* e = readdir(d)) {
+        char p[1100];
+        struct stat st;
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") || !JoinPath(p, sizeof(p), dir, e->d_name) || lstat(p, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) { if (deep < 3) ClearFolder(p, deep + 1); rmdir(p); }
+        else unlink(p);
+    }
+    closedir(d);
+}
+static bool PutPacked(const Packed& z, const char* name, const char* to) {
+    char path[1100], part[1110];
+    if (!JoinPath(path, sizeof(path), to, name) || (size_t)snprintf(part, sizeof(part), "%s.h3part", path) >= sizeof(part)) return errno = ENAMETOOLONG, false;
+    if (!MakeFolders(path)) return false;
+    const long long size = z.size(z.ctx, name);
+    if (size < 0) return errno = ENODATA, false;
+    const int fd = open(part, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0660);
+    if (fd < 0) return false;
+    errno = 0;
+    bool ok = z.copy(z.ctx, name, fd);
+    int why = ok ? 0 : errno ? errno : EIO;
+    struct stat st = {};
+    if (ok && (fstat(fd, &st) != 0 || st.st_size != size)) ok = false, why = EIO;
+    if (close(fd) != 0 && ok) ok = false, why = errno;
+    if (ok && rename(part, path) != 0) ok = false, why = errno;
+    if (!ok) unlink(part);
+    errno = why;
+    return ok;
+}
+static Unpacked UnpackEngine(const Packed& z, const char* files) {
+    Unpacked u;
+    char to[1024], ver[1100], want[64] = "", have[64] = "", name[300];
+    auto fail = [&](const char* what) { u.bad++, u.why = errno; snprintf(u.what, sizeof(u.what), "%s", what); return u; };
+    if (!JoinPath(to, sizeof(to), files, "il2cpp") || !JoinPath(ver, sizeof(ver), to, "unity.ver")) return errno = ENAMETOOLONG, fail("the folder's name");
+    if (!z.guid(z.ctx, want, sizeof(want)) || !*want || !z.name(z.ctx, 0, name, sizeof(name))) return errno = ENODATA, fail("the game's package can't be read");
+    ReadShort(ver, have, sizeof(have));
+    u.there = !strcmp(want, have);
+    for (int i = 0; u.there && z.name(z.ctx, i, name, sizeof(name)); i++) {
+        char p[1400];
+        struct stat st;
+        u.there = JoinPath(p, sizeof(p), to, name) && access(p, R_OK) == 0 && stat(p, &st) == 0 && st.st_size == z.size(z.ctx, name);
+    }
+    if (u.there) return u;
+    struct stat st;
+    if (lstat(to, &st) == 0) {
+        ClearFolder(to);
+        if (rmdir(to) != 0) {
+            char away[1100];
+            for (int i = 1; i < 100 && !u.moved; i++) u.moved = (size_t)snprintf(away, sizeof(away), "%s/il2cpp-old-%d", files, i) < sizeof(away) && access(away, F_OK) != 0 && rename(to, away) == 0;
+            if (!u.moved) return fail("the old il2cpp folder can't be moved");
+        }
+    }
+    if (mkdir(to, 0770) != 0) return fail("the il2cpp folder can't be made");
+    for (int i = 0; z.name(z.ctx, i, name, sizeof(name)); i++) {
+        if (!PutPacked(z, name, to)) return fail(name);
+        u.files++;
+    }
+    const int fd = open(ver, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0660);  // last: without it Unity starts over
+    if (fd < 0) return fail("unity.ver");
+    const bool ok = write(fd, want, strlen(want)) == (ssize_t)strlen(want);
+    if (close(fd) != 0 || !ok) return fail("unity.ver");
+    return u;
 }

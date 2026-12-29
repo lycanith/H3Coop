@@ -145,7 +145,7 @@ static void JoinInto(FObj* mag, FObj* gun) {  // one group now, led by the gun; 
 static void Unjoin(FObj* w) {
     FObj* mg = FLD(w, O_WELL_MAG, FObj*); if (!mg) return;
     FObj *gv = CompOf(w->go, &kVrb), *mv = CompOf(CompOf(mg->go, &kVrb) ? mg->go : mg->go->go, &kVrb), *comp = FLD(mv, O_VRB_PARENT, FObj*);
-    FLD(mv, O_VRB_PARENT, FObj*) = nullptr; FLD(comp, O_COMP_CHILDREN, char*) = MkList({gv});
+    FLD(mv, O_VRB_PARENT, FObj*) = nullptr; if (comp) FLD(comp, O_COMP_CHILDREN, char*) = MkList({gv});
     FLD(w, O_WELL_MAG, FObj*) = nullptr; FLD(mg, O_MAG_WELL, FObj*) = nullptr; FLD(w, O_WELL_LOCKED, bool) = false;
 }
 static FObj* VrbOf(FObj* st) { return FLD(st, O_ST_VRB, FObj*); }

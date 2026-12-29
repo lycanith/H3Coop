@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <unordered_map>
+#include <array>
 #include <vector>
 #include "../third_party/And64InlineHook.hpp"
 
@@ -36,7 +37,7 @@ static bool g_settingsLocked = false;  // the tests switch it
 #define TEST_SWITCH(name) (getenv(name) != nullptr)
 #define H3COOP_KIND "testing version: h3coop.cfg counts"
 #endif
-#define H3COOP_VERSION "0.67.0"
+#define H3COOP_VERSION "0.68.0"
 #define TAG "H3Coop"
 
 // ==== logging ====
@@ -1997,7 +1998,7 @@ struct StatePacket {
     uint32_t at;         // when this was so, by the sender's clock (0.1 ms; 0: not said)
 };
 #pragma pack(pop)
-static const uint8_t kProtocol = 78;  // StatePacket.version: both sides need the same
+static const uint8_t kProtocol = 79;  // StatePacket.version: both sides need the same
 // The most one packet may carry: 1200 bytes on the wire, less the encryption's 32 (net.inc)
 static const size_t kNetMaxPlain = 1168;
 static_assert(sizeof(StatePacket) <= kNetMaxPlain, "too big to send");
@@ -2880,6 +2881,7 @@ static void DogSeen(float dt) {
     static int logs = 0;
     PER_FRIEND_N(int, 3, begun);
     int &none = begun[0], &one = begun[1], &more = begun[2];
+    dt = g_time.real;  // 0.68: by the mod's own clock, which is up to 2 ms off from picture to picture, it mostly measured that clock
     if (!(dt > 1e-4f) || !H.ok) return;
     Il2CppObject* t[4] = {g_dog.skelBones[0], g_dog.skelBones[1], g_dog.skelBones[2], g_dog.head};
     float j[4], fast = 0;
@@ -3037,6 +3039,7 @@ static bool SlotHere(int slot) {
 #include "grenades.inc"
 #include "actions.inc"
 #include "partner.inc"  // 120: your hand on the friend's gun, asking for something to be done to it
+#include "touchrule.inc"  // 120, 121: what touches a part of a gun, and how fast a hand came
 #include "partmag.inc"  // 120: its magazine, out and in
 #include "magpalm.inc"  // 121: two magazines in one hand
 #include "clips.inc"  // 116, 120: a stripper clip into the friend's rifle, and its rounds pushed in
@@ -3048,6 +3051,8 @@ static bool SlotHere(int slot) {
 #include "loadhand.inc"  // 120: your hand goes along with your last round into their gun
 #include "partturn.inc"  // 120: a suppressor on the friend's gun, turned by your hand
 #include "partmore.inc"  // 120: the cylinder of the friend's revolver
+#include "insides.inc"  // 120: what the slide or bolt under your hand moves inside their gun
+#include "partsound.inc"  // 120: ...and how it sounds and feels, at once
 #include "slaps.inc"  // 120: a shell release, a cocking handle, an ejector rod, slapped
 #include "speedload.inc"  // 120: a speedloader into the friend's revolver
 #include "shareforce.inc"  // 120: both players' hands pull at one thing
@@ -3094,6 +3099,7 @@ static bool SlotHere(int slot) {
 #include "pvpgore.inc"  // 138: what you do to a friend is drawn at once, as on a Sosig
 #include "realbody.inc"  // 133: the friend's body has weight, weapons meet it as they meet a Sosig
 #include "pvp.inc"  // 17: players can hurt each other, if both want it
+#include "sosiggrip.inc"  // 133: your hand sits on a friend as on a Sosig
 #include "touch.inc"  // your hands on your friend: they stop at them, and hold on
 #include "palmpush.inc"  // 133: your open hand presses on what your friend holds
 #include "headgive.inc"  // 133: a friend's head gives a little
@@ -3707,6 +3713,7 @@ static void OnFrame(Il2CppObject* player) {
         ClipPushFrame(now);  // clips.inc: 120
         AttachFrame(now);   // partattach.inc: 120
         BoltFrame(now);     // partbolt.inc: 120
+        InsidesFrame(now);  // insides.inc: 120
         TurnFrame(now);     // partturn.inc: 120
         PartMoreFrame(now);  // partmore.inc: 120
         PartGripFrame(now);  // partgrip.inc: 120
@@ -4059,6 +4066,13 @@ static void* Watcher(void*) {
     // Fallback in case the game initialised before our hook landed
     for (int i = 0; i < 600 && !g_initSeen; i++) usleep(100 * 1000);
     if (!g_initSeen) {
+        // never before the game's code is up: on a Quest that hung at the start this crashed it after a minute, 21
+        auto corlib = (void* (*)())dlsym(lib, "il2cpp_get_corlib");
+        if (!corlib || !corlib()) {
+            LOG("the game's code didn't start within a minute: the engine waits for something (21)");
+            for (int i = 0; i < 6000 && !g_initSeen; i++) usleep(100 * 1000);
+            return nullptr;
+        }
         LOG("il2cpp_init hook did not fire; installing hooks late");
         il2cpp_thread_attach(il2cpp_domain_get());
         InstallGameHooks();

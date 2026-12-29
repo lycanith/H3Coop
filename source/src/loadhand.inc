@@ -66,6 +66,7 @@ static void HandLoadEnd(size_t i) {
 static void HandLoadStart(HandLoad& l, NetItem& n) {
     Il2CppObject *src = l.src ? il2cpp_gchandle_get_target(l.src) : nullptr, *round = il2cpp_gchandle_get_target(l.round), *hand = HandOf(g_netPlayer, l.hand);
     if (l.plays || !src || !UAlive(round) || !UAlive(hand) || !UAlive(RefAt(src, HLD.tr))) return;
+    if (!RefAt(src, HLD.a) || !RefAt(src, HLD.b)) return;  // a Glock's chamber: it was never told where a round lines up, so the game's own code failed on it
     Il2CppObject* an = il2cpp_object_new(HLD.K);
     if (!an) return;
     l.anim = il2cpp_gchandle_new(an, false);

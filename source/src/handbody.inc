@@ -454,11 +454,17 @@ static const char* SolidWhyNot(int k) {
     if (!(k ? g_myFloor == g_myFloor : g_dogFloor == g_dogFloor)) return "no floor known";
     return nullptr;
 }
+// Only the transform had been put there, and the physics put an interpolated body back where it had it
+static void SolidPut(Il2CppObject* rb, Il2CppObject* tr, Vec3 p, Quat q) {
+    SetPosRot(tr, p, q);
+    if (!H.mRbSetPos || !H.mRbSetRot || !MethodPtr(H.mRbSetPos) || !MethodPtr(H.mRbSetRot) || !PieceOn("BODYPUT_OFF")) return;
+    ((void (*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(H.mRbSetPos))(rb, p, H.mRbSetPos), ((void (*)(Il2CppObject*, Quat, const MethodInfo*))MethodPtr(H.mRbSetRot))(rb, q, H.mRbSetRot);
+}
 static void SolidDetect(SolidBody& b, bool on) {
     for (int i = 0; i < kParts; i++) {
         SolidBox& x = b.box[i];
         if (!UAlive(x.rb) || !UAlive(x.tr)) continue;
-        if (on) SetPosRot(x.tr, HeldPos(b.want[i]), {0, 0, 0, 1});
+        if (on) SolidPut(x.rb, x.tr, HeldPos(b.want[i]), {0, 0, 0, 1});
         RbSetVec(H.mRbLinVel, x.rb, {0, 0, 0}), RbSetVec(H.mRbAngVel, x.rb, {0, 0, 0});
         SetOn(H.mRbDetect, x.rb, on);
         b.part[i] = SolidWay();
@@ -569,7 +575,7 @@ static void TheirHandsFrame(double now) {
         at.py += GhostLift();
         b.on = true, b.way = SolidWay();
         if (b.away) SetActive(b.go, true), b.away = false;
-        SetPosRot(b.tr, {at.px, at.py, at.pz}, {at.qx, at.qy, at.qz, at.qw});
+        SolidPut(b.rb, b.tr, {at.px, at.py, at.pz}, {at.qx, at.qy, at.qz, at.qw});
         RbSetVec(H.mRbLinVel, b.rb, {0, 0, 0}), RbSetVec(H.mRbAngVel, b.rb, {0, 0, 0});
         if (g_theirPass[h].id) HandPassSay(g_theirPass[h].mine, g_theirPass[h].its, true);  // its shape was away
         SetOn(H.mRbDetect, b.rb, true);
@@ -577,7 +583,7 @@ static void TheirHandsFrame(double now) {
 }
 static void SolidPart(Il2CppObject* rb, Il2CppObject* tr, SolidWay& way, const Pose& want, float touch, float top, float step, bool turns) {
     const HeldPull f = SolidPull(way, ReadPose(tr), RbVec(H.mRbGetLin, rb), want, touch, top, step);
-    if (f.put) SetPosRot(tr, {f.at.px, f.at.py, f.at.pz}, {f.at.qx, f.at.qy, f.at.qz, f.at.qw});
+    if (f.put) SolidPut(rb, tr, {f.at.px, f.at.py, f.at.pz}, {f.at.qx, f.at.qy, f.at.qz, f.at.qw});
     RbSetVec(H.mRbLinVel, rb, f.v), RbSetVec(H.mRbAngVel, rb, turns ? f.w : Vec3{0, 0, 0});
 }
 static void BodiesStep(double at, float step, bool own);
@@ -617,6 +623,8 @@ static void BodiesStep(double at, float step, bool own) {  // own: yours too
         b.far = 0, b.touch = 0;
         const Vec3 off = UAlive(b.box[0].tr) ? HrAdd(GetPos(b.box[0].tr), HeldPos(b.want[0]), -1.f) : Vec3{0, 0, 0};
         if (hopped || HrLen(off) > 0.8f) {  // not dragged through what lies on the way
+            static int logs = 0;
+            if (LogMore(logs, 20)) LOG("%s body goes quiet for a moment: %s, %.2f m from its place, %.2f s after it was solid (0.46)", k ? "your own" : "your friend's", hopped ? "they jumped" : "left behind", HrLen(off), NowSec() - b.onAt);
             SolidDetect(b, false), b.state.on = false, b.state.wait = kQuietFirst;
             continue;
         }

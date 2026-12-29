@@ -868,9 +868,10 @@ static int Units(bool host) {
             H.mRbGetLin = MI(+[](Il2CppObject* o, const MethodInfo*) { return v2[o]; }); H.mRbLinVel = MI(+[](Il2CppObject* o, Vec3 v, const MethodInfo*) { v2[o] = v; });
             Il2CppObject* wasCol = U.colliderType; U.colliderType = (Il2CppObject*)&kCol2020; g_cfg.ghostSolid = true; g_cfg.handBody = false; g_remote.flags = 0; g_dogFloor = g_myFloor = 0; g_dogGrinds = false; const Vec3 meWas = g_myHeadPos; g_myHeadPos = {77, 1.7f, 0};
             std::vector<FObj*> bx; for (int k = 0; k < 2; k++) { g_solid[k] = SolidBody(); for (auto& b : g_solid[k].box) { FObj *go = New(&kGO, "part"), *rb = New(&kVrb, "partbody"), *col = New(&kCol2020, "partcol"); go->active = false; rb->go = col->go = go; b.go = b.tr = (Il2CppObject*)go, b.rb = (Il2CppObject*)rb, b.col = (Il2CppObject*)col; bx.push_back(go); } }
+            static std::map<void*, Vec3> rbAt; rbAt.clear(); static bool keepsOwn; keepsOwn = false; auto setWas = H.mRbSetPos; auto setRWas = H.mRbSetRot; H.mRbSetPos = MI(+[](Il2CppObject* o, Vec3 p, const MethodInfo*) { rbAt[o] = p; }); H.mRbSetRot = MI(+[](Il2CppObject*, Quat, const MethodInfo*) {});
             double tt = NowSec(); float push = 0, x = 80; int block = 0; auto run = [&](float secs) { for (int q = 0; q < secs / st; q++) {
                 gameT += st, tt += st, g_time.frames += st, g_lastRecv = NowSec(); HandBodyStep(gameT, st);
-                for (auto* go : bx) for (int k = 0; k < 2; k++) for (auto& b : g_solid[k].box) if ((FObj*)(Il2CppObject*)b.go == go && b.go && go->active) go->pos = VAdd(go->pos, v2[(Il2CppObject*)b.rb], st);
+                for (auto* go : bx) for (int k = 0; k < 2; k++) for (auto& b : g_solid[k].box) if ((FObj*)(Il2CppObject*)b.go == go && b.go && go->active) { if (keepsOwn) go->pos = rbAt[(Il2CppObject*)b.rb]; go->pos = VAdd(go->pos, v2[(Il2CppObject*)b.rb], st); rbAt[(Il2CppObject*)b.rb] = go->pos; }
                 if (push > 0) bx[0]->pos.x = fmaxf(bx[0]->pos.x, x + push); if (block) for (int i = 0; i < 3; i++) bx[i]->pos.x = 80;
                 g_time.stepAt = g_time.frameAt = gameT, g_time.stepped = NowSec(); const Pose hp[3] = {{x, 1.7f, 0, 0, 0, 0, 1}, {90, 1, 0, 0, 0, 0, 1}, {91, 1, 0, 0, 0, 0, 1}};
                 if (q % 3 == 0) TrackHear(g_track, g_trackBase += 3 * st, hp, g_time.frames);
@@ -883,6 +884,9 @@ static int Units(bool host) {
             check(low > 0.1f && low < 0.14f && high > 0.02f && high < low / 2 && fabsf(g_dogGive[0].x) < 0.01f && g_solid[0].on, "2025: something pushes their body: the drawn one gives way there, less further up, and comes back");
             block = 1; for (int q = 0; q < 40; q++) x += 0.01f, run(st * 1.5f); run(0.35f); const bool caught = !g_solid[0].on && g_solid[1].on; block = 0; run(1.2f); const bool stays = !g_solid[0].on; for (int q = 0; q < 40; q++) x += 0.01f, run(st * 1.5f); run(0.8f);
             check(caught && stays && g_solid[0].on && fabsf(bx[0]->pos.x - x) < 0.01f, "2026: caught on furniture they walked through: let go for as long as they stand there, then it's with them again");
+            {   // 6010: they jump somewhere else (the physics keeps a body where it had it, whatever its transform says: BODYPUT_OFF)
+                keepsOwn = true; x += 6; run(0.3f); int offs = 0; bool on0 = g_solid[0].on; for (int q = 0; q < 150; q++) { run(st * 1.5f); offs += on0 && !g_solid[0].on; on0 = g_solid[0].on; }
+                check(on0 && offs <= 1 && fabsf(bx[0]->pos.x - x) < 0.01f, "6010: they jump six metres: solid again there, once, not off and on twice a second (133, BODYPUT_OFF)"); x -= 6; run(1.5f); keepsOwn = false; }
             g_remote.flags = 4; run(0.1f); const bool tube = !g_solid[0].on && g_solid[1].on; g_remote.flags = 0; g_localGrinding = true; run(0.1f); check(tube && !g_solid[1].on, "2027: in the grinder nobody's body is solid"); g_localGrinding = false;
             {   FObj *who = New(&kObj), *motor = New(&kObj); const size_t c0 = HB.offChar, m0 = HB.offMotor, l0 = HB.offMeets; HB.offChar = 0x70, HB.offMotor = 0x30, HB.offMeets = 0x38; FObj* pl = New(&kObj, "player2"); FLD(pl, 0x70, FObj*) = who; FLD(who, 0x30, FObj*) = motor; FLD(motor, 0x38, uint32_t) = 0xfff00048u;
                 Il2CppObject* was = g_netPlayer; g_netPlayer = (Il2CppObject*)pl; MoverPasses(0); g_netPlayer = was; HB.offChar = c0, HB.offMotor = m0, HB.offMeets = l0;
@@ -923,7 +927,7 @@ static int Units(bool host) {
                 for (int h = 0; h < 2; h++) FLD(g_hand[h], 0x30, void*) = h0[h]; NU.offHandCol = nc, HB.offHolding = a0, HB.offClear = b0, HB.offWrist = w0; g_held[0] = was0, g_held[1] = was1;
             }
             g_handsSeen = -1e9; HandBodyFrame(tt); const bool gone = !g_solid[0].awake && !g_solid[1].awake && !bx[0]->active && !bx[3]->active; run(1.2f); check(gone && g_solid[0].on && g_solid[1].on, "2035: your friend isn't there (another level, dead): no bodies at all, until they are");
-            il2cpp_runtime_invoke = wasInvoke; BL.mIgnore = wasIgnore; g_net.clear(); HB.meets = nullptr; g_solid[0] = g_solid[1] = SolidBody(); U.colliderType = wasCol; g_myHeadPos = meWas; g_dogFloor = NAN, g_myFloor = NAN; g_solidLayers = false; HB.ok = HB.bodies = false; g_cfg.handBody = g_cfg.ghostSolid = true; g_remote.flags = 0;
+            H.mRbSetPos = setWas, H.mRbSetRot = setRWas; il2cpp_runtime_invoke = wasInvoke; BL.mIgnore = wasIgnore; g_net.clear(); HB.meets = nullptr; g_solid[0] = g_solid[1] = SolidBody(); U.colliderType = wasCol; g_myHeadPos = meWas; g_dogFloor = NAN, g_myFloor = NAN; g_solidLayers = false; HB.ok = HB.bodies = false; g_cfg.handBody = g_cfg.ghostSolid = true; g_remote.flags = 0;
         }
         g_handT[0]->pos = handAt[0], g_handT[1]->pos = handAt[1]; for (auto& x : g_net) HeldGone(x, "test"); NA.throwableType = wasThr, NA.offThrowGroup = wasGroup; unsetenv("HELD_TEST");
         FLD(g_hand[1], O_HOLD_IN, FObj*) = nullptr; g_held[1] = {}; g_riding.clear(); g_net.clear(); H.mRbGetLin = H.mRbGetAng = nullptr; NU.ok = HF.ok = false; g_netPlayer = nullptr; g_track = FriendTrack();

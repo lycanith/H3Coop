@@ -142,11 +142,14 @@ static void TouchEnd(int h, const char* why) {
     t.on = false;
     void* a[1] = {&t.was};
     if (UAlive(t.rb) && !t.step) SafeCall(TCH.mFreeze, t.rb, a, "letting your hand go");
+    SosigGripEnd(h, g_netPlayer ? HandOf(g_netPlayer, h) : nullptr);
     t.rb = nullptr;
     if (PeerLive()) TouchTell(t.part, false);
     static int logs = 0;
     if (LogMore(logs, 40)) LOG("your hand is off your friend: %s, after %.1f s; it was drawn %.1f mm beside its place on average, %.1f at most; your real hand was up to %.0f cm away (133)", why, NowSec() - t.at, t.n ? t.sum / t.n * 1000 : 0.f, t.off * 1000, t.real * 100);
 }
+// THEIRHAND_OFF: hand in hand, as before
+static bool TheirHandFree() { return PieceOn("THEIRHAND_OFF"); }
 static int TouchNear(Vec3 p, float* nearest) {  // which part of them is within reach of this place, or -1
     const float s = g_dog.scale > 0.01f ? g_dog.scale : 1.f;
     int best = -1;
@@ -155,6 +158,10 @@ static int TouchNear(Vec3 p, float* nearest) {  // which part of them is within 
         Il2CppObject* tr = TouchPart(i);
         if (!Alive(tr)) continue;
         const float far = i <= kPvHead ? sqrtf(Len2(Minus(p, PvpAxis(i, p)))) - kPwSkin * s : sqrtf(Len2(Minus(p, GetPos(tr)))) - 0.03f;
+        if (i > kPvHead && TheirHandFree()) {
+            if (far < 0.1f && far < d) return -1;
+            continue;
+        }
         if (far < d) d = far, best = i;
         *nearest = fminf(*nearest, far);
     }
@@ -164,6 +171,14 @@ static int TouchNear(Vec3 p, float* nearest) {  // which part of them is within 
 static bool TouchClosed(Il2CppObject* ih) {
     if (BoxedBool(SafeInvoke(PT.mGrip, ih, nullptr, "reading the grip"))) return true;
     return PT.mTrigger && PieceOn("TOUCHTRIG_OFF") && BoxedBool(SafeInvoke(PT.mTrigger, ih, nullptr, "reading the trigger"));
+}
+// Held before their chest, a gun is nearer to your hand than they are
+static bool (*g_testTouchesGun)(Vec3) = nullptr;  // the tests' own
+static bool TouchesTheirGun(Vec3 at) {
+    if (g_testTouchesGun) return g_testTouchesGun(at);
+    bool yes = false;
+    for (auto& n : g_net) if (!yes && GunInTheirHand(n) && Dist2(GetPos(KeyTransform(n.key)), at) < 1.f) yes = HandTouches(BodiesOf(n.key), at);
+    return yes;
 }
 static void TouchHand(int h, double now, bool seen) {
     TouchHold& t = g_touch[h];
@@ -185,6 +200,7 @@ static void TouchHand(int h, double now, bool seen) {
         const Pose at = PoseMul(Pose{GetPos(on).x, GetPos(on).y, GetPos(on).z, GetRot(on).x, GetRot(on).y, GetRot(on).z, GetRot(on).w}, t.rel);
         const Vec3 want = ((Vec3(*)(Il2CppObject*, const MethodInfo*))MethodPtr(TCH.mWant))(hc, TCH.mWant);
         if (Len2(Minus(want, {at.px, at.py, at.pz})) > (TouchMore() ? kTouchLong * kTouchLong : kTouchFar * kTouchFar)) return TouchEnd(h, "pulled away");
+        SosigGripHold(h, ih, on);
         if (t.step) t.last = {at.px, at.py, at.pz};  // how far the hand is from its place, as drawn
         const float off = t.n ? sqrtf(Len2(Minus(GetPos(tr), t.last))) : 0;
         t.off = fmaxf(t.off, off), t.sum += off, t.n++, t.real = fmaxf(t.real, sqrtf(Len2(Minus(want, {at.px, at.py, at.pz})))), t.last = {at.px, at.py, at.pz};
@@ -208,6 +224,7 @@ static void TouchHand(int h, double now, bool seen) {
         return;
     }
     if (nearest > kTouchReach && now - t.closed < 0.05) return;  // on a gun's grip instead?
+    if (nearest > 0.02f && PieceOn("GUNFIRST_OFF") && TouchesTheirGun({is.px, is.py, is.pz})) return;
     Il2CppObject* on = TouchPart(part);
     Il2CppObject* had = SafeInvoke(TCH.mGet, rb, nullptr, "how your hand is held");
     if (!had) return;
@@ -222,17 +239,19 @@ static void TouchHand(int h, double now, bool seen) {
     t.off = t.sum = t.real = 0, t.n = 0;
     t.on = true, t.part = part, t.who = g_who, t.rb = rb, t.at = now;
     t.rel = PoseRel(Pose{GetPos(on).x, GetPos(on).y, GetPos(on).z, GetRot(on).x, GetRot(on).y, GetRot(on).z, GetRot(on).w}, is);
+    const bool posed = SosigGripHold(h, ih, on);
     TouchTell(part, true);
     float strong = 0.3f, secs = 0.05f;
     void* b[2] = {&strong, &secs};
     if (PV.mBuzz) SafeCall(PV.mBuzz, ih, b, "holding on to your friend");
     static int logs = 0;
-    if (LogMore(logs, 40)) LOG("your hand holds on to your friend (part %d)", part);
+    if (LogMore(logs, 40)) LOG("your hand holds on to your friend (part %d%s)", part, posed ? ", as on a Sosig" : "");
 }
 static void TouchFrame(double now, bool pvp) {
     if (!TCH.tried && HB.tried && PT.ok) TouchResolve();
     const bool on = AnyFriend([] { return TouchOn() && PvpSeen(); });
     static const bool noGrab = TEST_SWITCH("BODYGRAB_OFF");
+    if (TCH.ok && !noGrab && on) SosigGripFind(now);
     if (TCH.ok && !noGrab) for (int h = 0; h < 2; h++) TouchHand(h, now, on);
     for (int h = 0; h < 2; h++) {  // what you swing, without PvP
         PvWeapon& w = TCH.still[h];

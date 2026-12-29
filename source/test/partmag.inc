@@ -173,6 +173,20 @@ static void MagTest(const std::function<void(bool, const char*)>& check) {
             FLD(latch, 0x38, char*) = MkList({own, other}); const Seen both = run(0, 0.3, false);
             check(!self.asked && in && both.asked == 1, "2941: ...the gun's own magazine at the latch isn't a knock, but doesn't hide yours either"); mag->go->comps.pop_back(); Drop(0); g_held[0] = {}; kill(); U.colliderType = colWas; MG.offTouch = touchWas;
         }
+        {   // 5985: two palmed at an AK: one went in just now, the other one, still in your hand, lies on the latch (LATCHREST_OFF)
+            begin(); g_latchRest.gun = 1301, g_latchRest.freeAt = 0; down = true; const int on = run(0, 0.7, false).asked; const bool in = inGun2(mag2); down = false; run(0, 0.5, false); down = true; const int later = run(0, 0.2, false).asked; printf("  (the other one on the latch: asked %d, still in %d; let go of and knocked later: asked %d)\n", on, in, later);
+            check(!on && in && later == 1, "5985: the magazine that stays in your hand touches the latch right after the other one went in: that isn't a knock; a real one later is (121)"); g_latchRest.gun = 0; Drop(0); g_held[0] = {}; kill();
+        }
+        {   // 5986: what the friend holds touches the latch: of your own gun, and of the copy of theirs (TOUCHTHEIRS_OFF)
+            static FClass box{"BoxCollider"}; auto colWas = U.colliderType; const size_t touchWas = MG.offTouch; auto* childWas = IT.mIsChildOf; auto* trWas = H.mCompTransform; IT.mIsChildOf = MI(+[](Il2CppObject* t, Il2CppObject* root, const MethodInfo*) { return t == root; });
+            H.mCompTransform = MI(+[](Il2CppObject* c, const MethodInfo*) -> Il2CppObject* { FObj* o = (FObj*)c; return (Il2CppObject*)(o->go ? o->go : o); }); static int hits; hits = 0; const auto latchWas = orig_LatchTouch; orig_LatchTouch = [](Il2CppObject*, Il2CppObject*, const MethodInfo*) { hits++; };
+            begin(); FObj *theirs = New(&box), *own = New(&box), *wall = New(&box), *t2 = New(&kMagRelTrig); theirs->go = copy->go; own->go = mine->go; wall->go = New(&kGO); t2->go = gun2->go;
+            auto touch = [&](FObj* t, FObj* by) { const int was = hits; hk_LatchTouch((Il2CppObject*)t, (Il2CppObject*)by, nullptr); return hits - was; };
+            const bool a = !touch(t2, theirs) && touch(t2, own) && touch(t2, wall) && touch(latch, own);
+            U.colliderType = (Il2CppObject*)&box; MG.offTouch = 0x38; FLD(latch, 0x38, char*) = MkList({theirs}); down = true; const int no = run(0, 0.3, false).asked; FLD(latch, 0x38, char*) = MkList({theirs, own}); const int yes = run(0, 0.3, false).asked;
+            check(a && !no && yes == 1, "5986: the magazine your friend holds works no latch by touching it in your game, not on your gun nor on the copy of theirs; yours and a wall do (120)");
+            Drop(0); g_held[0] = {}; kill(); U.colliderType = colWas; MG.offTouch = touchWas; IT.mIsChildOf = childWas; H.mCompTransform = trWas; orig_LatchTouch = latchWas;
+        }
         {   // 3461: hit hard (MAGFLING_OFF)
             begin(); g_magLatch.latch = il2cpp_gchandle_new((Il2CppObject*)latch, false), g_magLatch.gun = 1301; g_magKnock = {1301, 1302, 99, NowSec(), 1, false, {0, -2, 0}, -1}; float was = mag->go->pos.y, step = 0; const float from = was; float early = 0;
             for (int i = 0; i < 14; i++) { g_skew += 0.011; MagKnockShow(NowSec()); step = fmaxf(step, was - mag->go->pos.y), was = mag->go->pos.y; if (i == 2) early = from - was; }
@@ -244,6 +258,18 @@ static void MagTest(const std::function<void(bool, const char*)>& check) {
           const bool kept = g_palmKeep[0].mag == 1302 && g_palmKeep[0].in == 1306; printf("  (by its grip: in the gun %d, took %d, theirs mine %d, own in hand %d, beside it %d, asked %d)\n", host, took, NetById(1302)->mine, inHand(mine), kept, asks());
           check(host && took && NetById(1302)->mine && NetById(1306)->mine && inHand(mine) && kept && asks() == 1, "5421: the game puts your hand onto the magazine in their gun (STANAG): that's palming it, and both stay with you (121)");
           NA.offGpParents = gpWas; g_palmKeep[0] = {}; Drop(0); g_held[0] = {}; kill(); }
+        {
+          const auto gpWas = NA.offGpParents; NA.offGpParents = 0x50; FObj* left = nullptr; FObj* gw;
+          auto came = [&]() { setup(); hold({500, 0.85f, 0}); gw = CompOf(gun->go, &kWell); left = MakeItem("Item_Mag", {500, 0.9f, 0}, 0); JoinInto(left->go, gun->go); FLD(gw, O_WELL_LOCKED, bool) = true; left->go->active = false; NetById(1301)->hidden.push_back({il2cpp_gchandle_new((Il2CppObject*)left->go, false), 1302}); M.out.clear(); };
+          auto gone = [&]() { return NetById(1301)->hidden.empty() && !FLD(gw, O_WELL_MAG, FObj*); };
+          auto stays = [&]() { return inHand(mine) && NetById(1306)->mine && KeyVrb((Il2CppObject*)VrbOf(mine)) == (Il2CppObject*)VrbOf(mine) && !NetById(1301)->mine && !NetById(1302)->mine; };
+          came(); palmed(mine, left); NewGroup({VrbOf(gun), VrbOf(mine), VrbOf(left)}); bool had = PalmOutOfGun(*NetById(1301), 0); printf("  (palmed the one nobody sees: known %d, gone %d, yours stays %d)\n", had, gone(), stays());
+          check(had && gone() && stays() && !asks(), "5981: a pistol's: your hand palmed the magazine nobody sees in your friend's gun: it's gone, and yours is still in your hand (121)");
+          palmed(mine, mag); M.out.clear(); TakeJoined(); check(asks() == 1 && claims() == 1 && NetById(1302)->mine && inHand(mine), "5982: ...and the real one is palmed right after it (121)"); Drop(0); g_held[0] = {}; kill();
+          came(); FObj *grip1 = New(&kObj), *lst = New(&kObj); grip1->go = left->go; FLD(lst, 0x10, void*) = MkArray({CompOf(left->go, &kStorable)}); FLD(lst, 0x18, int) = 1; FLD(grip1, 0x50, FObj*) = lst; NewGroup({VrbOf(gun), VrbOf(left)}); had = PalmOutOfGun(*NetById(1301), 0, (Il2CppObject*)grip1);
+          check(had && gone() && stays(), "5983: ...a STANAG's, known by the grip your hand is on (121)"); Drop(0); g_held[0] = {}; kill();
+          came(); FObj* p = New(&kPalm); p->go = mine->go; mine->go->comps.push_back(p); FLD(p, 0x20, FObj*) = CompOf(mine->go, &kMagazine); FLD(p, 0x38, int) = -1; mine->go->pos = {500, 0.1f, 0}; PalmLeftovers(0, NowSec() + 10); const bool far = !gone(); mine->go->pos = {500, 0.6f, 0}; PalmLeftovers(0, NowSec() + 20);
+          check(far && gone() && stays(), "5984: ...and as you come near their gun with a magazine in your hand, it's gone before you palm (121)"); Drop(0); g_held[0] = {}; g_magIn[0] = {}; kill(); NA.offGpParents = gpWas; }
         // 3462, 3463: palming out of their gun leaves your hand on it; a gun in their hand counts as held (PALMHAND_OFF, PALMPISTOL_OFF)
         setup(); hold({500, 0.85f, 0}); palmed(mine, mag); JoinInto(mag->go, gun->go); NewGroup({VrbOf(gun), VrbOf(mine), VrbOf(mag)}); M.out.clear(); const bool took = PalmOutOfGun(*NetById(1301), 0), out = !FLD(CompOf(mag->go, &kMagazine), O_MAG_WELL, FObj*);
         printf("  (palmed out of the copy: took %d out %d theirs %d mine %d hand %d well %d host %d)\n", took, out, NetById(1302)->mine, NetById(1306)->mine, inHand(mine), NA.mWellRemove != nullptr, HostOf(*NetById(1302)) != nullptr);

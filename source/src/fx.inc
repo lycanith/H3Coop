@@ -527,14 +527,16 @@ static void TearsFrame(double now) {
 static NetItem* ItemOfOpenBarrel(Il2CppObject* t);  // actions.inc
 static NetItem* MagNatSounds();                     // partmag.inc
 // What your own hand does to the friend's gun and is seen at once is heard at once too
-struct OwnClick { uint32_t id; uint64_t g[2]; double until; };
+struct OwnClick { uint32_t id; uint64_t g[2]; double until; std::vector<std::array<uint64_t, 2>> kin = {}; };  // kin: the same thing with a round in it, and so on: theirs may be that one
 static std::vector<OwnClick> g_ownClicks;
 static uint32_t g_ownClickNow = 0;  // the copy that may be heard just now
 static bool OwnClickTheirs(uint32_t id, const uint8_t* guid) {  // theirs of one you've heard already?
     const double now = NowSec();
     for (size_t i = 0; i < g_ownClicks.size();) {
         OwnClick& c = g_ownClicks[i];
-        const bool same = c.id == id && !memcmp(c.g, guid, 16), over = now > c.until;
+        bool same = c.id == id && !memcmp(c.g, guid, 16);
+        for (auto& k : c.kin) same |= c.id == id && !memcmp(k.data(), guid, 16);
+        const bool over = now > c.until;
         if (same || over) g_ownClicks.erase(g_ownClicks.begin() + (long)i);
         else i++;
         if (same && !over) return true;
@@ -1157,6 +1159,7 @@ struct Casing {
     float born = 0;          // by the game's clock: slow motion counts
     double look = 0, slides = 0;
     int still = 0;
+    Vec3 last = {}; bool seen = false; int saved = 0;  // theirs: where it was a frame ago; how often a floor held it here
 };
 static std::vector<Casing> g_casings;  // spent rounds lying about; not done: still to be told to the friend
 
@@ -1200,11 +1203,32 @@ static bool CasingTaken(Il2CppObject* o) {  // somebody's thing by now
     Il2CppObject *go = CallObj0(H.mCompGameObject, o), *v = UAlive(go) ? GetComponent(go, NA.vrbType) : nullptr;
     return !UAlive(v) || KeyVrb(v) != v || NetByKey(v) || InAHand(v);
 }
+// It's small, thrown from a gun that isn't in the same place, and touches nothing at first
+static bool CasingThrough(Vec3 a, Vec3 b, Vec3* at, Vec3* out);  // rackrounds.inc
+static void CasingFloor(Casing& c, Il2CppObject* o, double now) {
+    if (now - c.at > 4 || !PieceOn("CASINGFLOOR_OFF")) return;
+    const Vec3 is = GetPos(CompTransform(o)), from = c.last;
+    const bool had = c.seen;
+    c.last = is, c.seen = true;
+    Vec3 at, out;
+    if (!had || c.saved >= 8 || CasingTaken(o) || !CasingThrough(from, is, &at, &out)) return;
+    Vec3 v = CasingVec(RoundBody(o), FX.mGetLin);
+    const float in = VDot(v, out);
+    if (in < 0) v = VAdd(v, out, -1.25f * in);
+    const Pose p = ReadPose(CompTransform(o));
+    SetPosRot(CompTransform(o), at, {p.qx, p.qy, p.qz, p.qw});
+    if (H.mRbSetPos && RoundBody(o)) ((void (*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(H.mRbSetPos))(RoundBody(o), at, H.mRbSetPos);
+    CasingSpeed(o, VAdd({0, 0, 0}, v, 0.4f), {0, 0, 0});
+    if (c.free) c.free = false, CasingTouches(o, true);
+    c.last = at, c.saved++;
+    static int logs = 0;
+    if (LogMore(logs, 20)) NLOG("your friend's casing had gone through a floor or wall here %.2f s after it was thrown: held there (68)", now - c.at);
+}
 // One that was thrown, in every frame
 static void CasingLives(Casing& c, Il2CppObject* o, double now) {
     if (c.theirs) {
         if (c.free && (CasingClock() - c.born > 0.04f || CasingClock() < c.born)) c.free = false, CasingTouches(o, true);
-        if (!c.slides) return;
+        if (!c.slides) return CasingFloor(c, o, now);
         if (CasingTaken(o)) return void(c.slides = 0);
         float k = (float)((now - c.slides) / 0.2);
         k = k > 1 ? 1.f : k * k * (3 - 2 * k);

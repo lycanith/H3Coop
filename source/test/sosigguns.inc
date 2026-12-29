@@ -237,6 +237,7 @@ static void SosigGunsTest(const std::function<void(bool, const char*)>& check) {
         two = put(3); Kill(two[1]); WithTheirScene(); check(g_enemies.size() == 3, "5964: ...one alone was taken away (125)");
         g_enemies[1].deadSent = g_enemies[1].gone = true; E.outbox.clear(); TellEnemies(true); check(told(EV_SOSIG_GONE) == 1 && !told(EV_SOSIG_DIE), "5965: ...and whoever comes later hears that it's gone, not that it died (125)");
         g_enemies[1].gone = false; E.outbox.clear(); TellEnemies(true); check(told(EV_SOSIG_DIE) == 1 && !told(EV_SOSIG_GONE), "5966: ...one that was killed is told as dead (125)");
+        put(1); auto gm = S.mDestroySosig; S.mDestroySosig = nullptr; ApplyGone(&g_enemies[0]); const bool one = g_enemies[0].gone; ApplyGone(&g_enemies[0]); check(one && g_enemies[0].gone && g_enemies[0].deadSent, "6028: told twice that it's gone: gone, not dead (125)"); S.mDestroySosig = gm;
         g_levelSettled = settled; E.outbox = box;
     }
     level(); g_enemies.clear(); il2cpp_runtime_invoke = g_sgWas;

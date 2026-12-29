@@ -98,6 +98,26 @@ static void PartMoreTest(const std::function<void(bool, const char*)>& check) {
           grip = false; run(0.1, Q, Q); grip = true; frame(Q); const bool begun = g_thumbStep[1].gun == g_net[0].id && g_myLead[1].gun == g_net[0].id; run(0.15, Q, Q); const float shown = g_myLead[1].v; const bool led = g_myLead[1].gun == g_net[0].id && !g_myLead[1].gave;
           SafetyBack(g_net[0].id); printf("  (the safety: begun %d, shown at %.2f, led %d, after a no gives way %d)\n", begun, shown, led, g_myLead[1].gave);
           check(begun && led && shown == 1, "3251: your hand closes on the thumb safety of their gun: it's shown on its way at once, not when their game has answered"); check(g_myLead[1].gave, "3252: ...their game says no: it goes back");
+          { // 6022-6025: a friend's bolt and slide click under your hand at once (partsound.inc, PARTSOUND_OFF)
+              static std::vector<int> plays, buzz; static decltype(il2cpp_runtime_invoke) inv; inv = il2cpp_runtime_invoke; plays.clear(), buzz.clear(); const auto psW = PS; const auto boW = BO; const auto refW = R.mRefGet; const auto stW = H.mCompTransform;
+              static FObj *prof, *bz, *clips[6]; prof = New(&kObj), bz = New(&kObj); for (int i = 0; i < 6; i++) FLD(bz, 0x20 + 8 * i, FObj*) = clips[i] = New(&kObj); for (int i = 0; i < 11; i++) FLD(prof, 0x20 + 4 * i, int) = 100 + i;
+              R.mRefGet = MI(+[](void* at, Il2CppObject** out, const MethodInfo*) { *out = *(Il2CppObject**)at; return *out != nullptr; });
+              PS = decltype(PS)(); PS.tried = PS.bolt = PS.slide = true; PS.mPlay = MI(6022), PS.mBuzz = MI(6023), PS.mLoaded = MI(6024), PS.mBack = MI(6025), PS.mFore = MI(6026); BO.mLocal = MI(+[](Il2CppObject* s, const MethodInfo*) { return s; }), BO.backAt = 0x20;
+              PS.bAudio = 0x28, PS.bBuzz = 0x30; PS.hUp = 0x20, PS.hUpL = 0x24, PS.hUpC = 0x28, PS.hBack = 0x2c, PS.hBackL = 0x30, PS.hFore = 0x34, PS.hForeL = 0x38, PS.hDown = 0x3c, PS.hDownL = 0x40; PS.zUp = 0x20, PS.zDown = 0x28, PS.zRear = 0x30, PS.zFore = 0x38;
+              PS.sAudio = 0x28, PS.sFore = 0x40, PS.sBack = 0x41, PS.sHit = 0x42, PS.sExtr = 0x43, PS.sCatch = 0x44;
+              il2cpp_runtime_invoke = [](const MethodInfo* m, void* s, void** a, Il2CppObject** e) -> Il2CppObject* { *e = nullptr; static struct { void* k; void* mon; bool v; } no = {};
+                  if (m == PS.mPlay) { plays.push_back(*(int*)a[0]); g_ownClicks.push_back({g_ownClickNow, {(uint64_t)*(int*)a[0], 0}, NowSec() + 1}); return nullptr; }
+                  if (m == PS.mBuzz) { for (int i = 0; i < 6; i++) if (a[0] == clips[i]) buzz.push_back(i * 10 + *(int*)a[1]); return nullptr; }
+                  if (m == PS.mBack || m == PS.mFore) { plays.push_back(m == PS.mBack ? (FLD((FObj*)s, 0x41, bool) ? 1 : -1) : (FLD((FObj*)s, 0x40, bool) ? 2 : -2)); return nullptr; }
+                  if (m == PS.mLoaded) return (Il2CppObject*)&no; return inv(m, s, a, e); };
+              FObj* bo = New(&kObj); FLD(bo, 0x20, float) = 0.9f; FLD(bo, 0x28, FObj*) = prof; FLD(bo, 0x30, FObj*) = bz; NetItem gn; gn.id = 6022; g_ownClicks.clear(); BoltHeard bh; auto at = [&](float l, float p) { BoltClicks(gn, (Il2CppObject*)bo, bh, l, p, 1); };
+              for (float l : {0.f, 0.3f, 0.9f, 0.99f, 1.f, 1.f}) at(l, 0); const bool up = plays == std::vector<int>{100} && buzz == std::vector<int>{2}; for (float p : {0.3f, 0.7f, 0.95f, 1.f, 0.6f, 0.2f, 0.f}) at(1, p); at(0.5f, 0), at(0, 0);
+              check(up && plays == std::vector<int>({100, 103, 105, 107}) && buzz == std::vector<int>({2, 22, 32, 12}), "6022: a friend's bolt clicks and buzzes under your hand once each: up, back, forward, down (120, PARTSOUND_OFF)");
+              uint64_t late[2] = {101, 0}; g_ownClicks.resize(fmin((double)g_ownClicks.size(), 1.0)); FLD(prof, 0x24, int) = 101; if (!g_ownClicks.empty()) g_ownClicks[0].kin.push_back({101, 0}); const bool left = OwnClickTheirs(6022, (uint8_t*)late), twice = OwnClickTheirs(6022, (uint8_t*)late);
+              check(left && !twice, "6023: ...theirs is left out once when it comes, also the one with a round in it (120)");
+              plays.clear(); SlideHeard sh; for (float p : {0.f, 0.4f, 0.8f, 1.f, 1.f, 0.7f, 0.3f, 0.f, 0.f}) SlideClicks(gn, (Il2CppObject*)bo, sh, p); check(plays == std::vector<int>({1, 2}) && !FLD(bo, 0x40, bool) && !FLD(bo, 0x41, bool), "6024: a friend's slide sounds at its end and at the front, by the gun's own method, whose own marks stay (120, PARTSOUND_OFF)");
+              plays.clear(); SlideHeard s2; for (float p : {1.f, 0.9f, 1.f, 0.9f}) SlideClicks(gn, (Il2CppObject*)bo, s2, p); check(plays.empty(), "6025: ...a slide that was back already, and shakes there, makes no sound (120)");
+              il2cpp_runtime_invoke = inv; PS = psW; BO = boW; R.mRefGet = refW; (void)stW; g_ownBuzz[0] = g_ownBuzz[1] = -1e9; }
           g_ownClicks.clear(); const uint8_t guid[16] = {7, 1, 2, 3}, other[16] = {9}; OwnClick c = {41, {0, 0}, NowSec() + 1}; memcpy(c.g, guid, 16); g_ownClicks.push_back(c); const bool no1 = OwnClickTheirs(41, other), no2 = OwnClickTheirs(42, guid), yes = OwnClickTheirs(41, guid), again = OwnClickTheirs(41, guid);
           check(!no1 && !no2 && yes && !again, "3253: a click you've heard already is left out once when theirs comes, and only that one");
           il2cpp_runtime_invoke = inner; SF.mPeek = nullptr; g_myLead[1] = MyLead(); g_thumbStep[1].gun = 0; t1 = 0; }
@@ -129,6 +149,13 @@ static void PartMoreTest(const std::function<void(bool, const char*)>& check) {
         slap(0, 0.3f); check(freed == 1 && asked <= 1, "5933: ...only laid a hand on, it does nothing, as on your own (120)");
         stands(true); press(Q); check(freed == 1 && asked <= 1, "5934: ...a hand that closes there does nothing either (120)"); grip = false; frame({0, 0, 5});
         speed = 2; FLD(hold[1], 0x36, bool) = true; slap(1, 2); check(FLD(cat[1], 0x50, bool) && FLD(hold[1], 0x36, bool), "5935: your own gun's: the game's own, untouched (120)");
+        { // 5987 to 5989: the copy of their M4 is pulled after their hand, and its own speed made every touch a slap (SLAPHAND_OFF)
+          CS.least = 0x34; FObj* go = s[0].gun->go; const Vec3 home = go->pos; speed = 2; grip = false; for (int i = 0; i < 2; i++) FLD(tr[i], 0x34, Vec3) = {0.6f, 0, 0}, tr[i]->go = s[i].gun->go; FLD(cat[1], 0x36, bool) = FLD(hold[1], 0x36, bool) = true; double t = NowSec() + 100;
+          auto come = [&](float v, float shake) { g_touchWay = {}; asked = 0; freed = 0; FLD(cat[1], 0x50, bool) = false; for (int i = 0; i < 12; i++) { t += 0.011; go->pos = {home.x + (i & 1 ? shake : -shake), home.y, home.z}; hand->pos = g_handT[1]->pos = VAdd(home, {-0.2f + v * 0.011f * i, 0, 0}); TouchWayFrame(t); }
+              hk_CatchSlap((Il2CppObject*)tr[0], (Il2CppObject*)tr[0], nullptr); hand->pos = g_handT[1]->pos = {0, 0, 5}; go->pos = home; run(0.2, {0, 0, 5}, {0, 0, 5}); return asked; };
+          const int shaken = come(0, 0.004f), slow = come(0.15f, 0), fast = come(1.2f, 0.002f), away = come(-1.2f, 0); printf("  (their gun shakes by 8 mm: asked %d; a hand at 0.15 m/s: %d, at 1.2: %d, going away: %d)\n", shaken, slow, fast, away);
+          check(!shaken && !slow, "5987: your hand rests at the bolt catch of your friend's M4 while their gun shakes: nothing is slapped (120)"); check(fast == 1 && !away, "5988: ...your hand comes at it as fast as the game wants: a slap, and only that way (120)");
+          CS.least = 0; go->pos = home; }
         CS = csWas; orig_CatchSlap = slapWas; }
       { // ---- 5953-5961 (CARRIERSLAP_OFF, HANDLESLAP_OFF, EJECTSLAP_OFF): the same for a shell release, a cocking handle and an ejector rod
         static float speed; static int pressed; pressed = 0; const auto was = SLO; SlapKind kinds[3]; for (int k = 0; k < 3; k++) kinds[k] = g_slaps[k];

@@ -37,7 +37,8 @@ static void hk_ClipSocket(Il2CppObject* self, const MethodInfo* mi) {
     Il2CppObject *ih = h >= 0 && g_netPlayer ? HandOf(g_netPlayer, h) : nullptr, *lists[2] = {};
     if (UAlive(ih)) {
         Il2CppObject *c = ClipOf(*n), *gp = RefAt(c, CP.offGrip), *in = SafeInvoke(CP.mInter, c, nullptr, "looking at a clip"), *root = UAlive(in) ? SafeInvoke(CP.mRoot, in, nullptr, "looking at a clip") : nullptr;
-        if (UAlive(gp) && UAlive(root)) lists[0] = RefAt(gp, CN.gpHands), lists[1] = RefAt(root, CN.inHands);
+        // 0.68 Never on the rifle's own list
+        if (UAlive(gp) && UAlive(root)) lists[0] = RefAt(gp, CN.gpHands), lists[1] = PieceOn("CLIPHANG_OFF") ? nullptr : RefAt(root, CN.inHands);
         for (auto*& l : lists) if (!l || !ListAdd(l, ih)) l = nullptr;
     }
     float &pos = *(float*)((char*)self + CP.offPos), &thr = *(float*)((char*)self + CN.thr);

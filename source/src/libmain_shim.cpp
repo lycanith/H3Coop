@@ -6,7 +6,9 @@
 #include <stdio.h>
 #include <string.h>
 #ifdef HEADSET
+#include <android/asset_manager_jni.h>
 #include <stdarg.h>
+#include <sys/statvfs.h>
 #include <time.h>
 #include "headset_start.h"
 #endif
@@ -31,6 +33,7 @@ static void* LoadSibling(const char* name, int how = RTLD_NOW | RTLD_GLOBAL) {
 #ifdef HEADSET
 // What happened before the game started: files/h3coop-start.txt, and Android's own log
 static char g_files[1024] = "", g_obb[1024] = "";
+static AAssetManager* g_assets = nullptr;  // the game's package
 static void Say(const char* what, ...) {
     char line[700];
     va_list a;
@@ -76,6 +79,68 @@ static void FindFolders(JavaVM* vm) {
     };
     read(env->CallObjectMethod(app, ext, (jobject) nullptr), g_files, sizeof(g_files));
     read(env->CallObjectMethod(app, obb), g_obb, sizeof(g_obb));
+    jmethodID assets = env->GetMethodID(ctx, "getAssets", "()Landroid/content/res/AssetManager;");
+    if (bad() || !assets) return;
+    jobject am = env->CallObjectMethod(app, assets);
+    if (!bad() && am && (am = env->NewGlobalRef(am))) g_assets = AAssetManager_fromJava(env, am);
+}
+// What the engine unpacks (headset_start.h, UnpackEngine), read from the game's package by Android
+static AAsset* OpenPacked(const char* name) {
+    char p[400];
+    return g_assets && JoinPath(p, sizeof(p), "bin/Data/Managed", name) ? AAssetManager_open(g_assets, p, AASSET_MODE_STREAMING) : nullptr;
+}
+static bool PackedName(void*, int which, char* out, size_t n) {
+    static const char* const dirs[] = {"", "Metadata", "Resources"};
+    for (const char* dir : dirs) {
+        char p[100];
+        snprintf(p, sizeof(p), "bin/Data/Managed%s%s", *dir ? "/" : "", dir);
+        AAssetDir* d = g_assets ? AAssetManager_openDir(g_assets, p) : nullptr;
+        const char* f = nullptr;
+        while (d && (f = AAssetDir_getNextFileName(d)) && which-- > 0) {}
+        const bool ok = f && (size_t)snprintf(out, n, "%s%s%s", dir, *dir ? "/" : "", f) < n;
+        if (d) AAssetDir_close(d);
+        if (ok) return true;
+    }
+    return false;
+}
+static long long PackedSize(void*, const char* name) {
+    AAsset* a = OpenPacked(name);
+    const long long n = a ? (long long)AAsset_getLength64(a) : -1;
+    if (a) AAsset_close(a);
+    return n;
+}
+static bool PackedCopy(void*, const char* name, int fd) {
+    AAsset* a = OpenPacked(name);
+    if (!a) return false;
+    static char buf[65536];
+    int n;
+    while ((n = AAsset_read(a, buf, sizeof(buf))) > 0) for (int at = 0; at < n;) {
+        const ssize_t w = write(fd, buf + at, (size_t)(n - at));
+        if (w <= 0) return AAsset_close(a), false;
+        at += (int)w;
+    }
+    AAsset_close(a);
+    return n == 0;
+}
+static bool PackedGuid(void*, char* out, size_t n) {
+    AAsset* a = g_assets ? AAssetManager_open(g_assets, "bin/Data/unity_app_guid", AASSET_MODE_BUFFER) : nullptr;
+    const int got = a ? AAsset_read(a, out, n - 1) : 0;
+    if (a) AAsset_close(a);
+    out[got > 0 ? got : 0] = 0;
+    return got > 0;
+}
+static void Unpack() {
+    struct statvfs v = {};
+    const bool room = statvfs(g_files, &v) == 0;
+    struct stat st = {};
+    char old[1100];
+    const bool was = JoinPath(old, sizeof(old), g_files, "il2cpp") && stat(old, &st) == 0;
+    Say("room: %lld MB free; the engine's folder: %s (its owner %d, we are %d)", room ? (long long)v.f_bavail * (long long)v.f_frsize >> 20 : -1LL, was ? "there" : "not there", was ? (int)st.st_uid : -1, (int)getuid());
+    const double t0 = Seconds();
+    const Unpacked u = UnpackEngine({nullptr, PackedName, PackedSize, PackedCopy, PackedGuid}, g_files);
+    if (u.bad) Say("the engine's files: %s: %s, after %d of them", u.what, strerror(u.why), u.files);
+    else if (u.there) Say("the engine's files were in place");
+    else Say("the engine's files: %d put in place in %.2f s%s", u.files, Seconds() - t0, u.moved ? "; the folder that was there wasn't ours and is moved aside" : "");
 }
 static void LookAtGameData() {  // can the game open its 2.6 GB?
     DIR* d = *g_obb ? opendir(g_obb) : nullptr;
@@ -126,6 +191,7 @@ extern "C" __attribute__((visibility("default"))) jint JNI_OnLoad(JavaVM* vm, vo
         if (t.there) Say(t.already ? "the save was taken over before" : "the save: %d files taken over, %d put aside, %d failed (%s)", t.files, t.aside, t.failed, t.failed ? strerror(t.why) : "none");
         else Say("no save to take over (%s)", strerror(t.why));
     }
+    if (*g_files) Unpack();
 #endif
     if (!LoadSibling("libh3coop.so")) {
         const char* why = dlerror();

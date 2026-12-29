@@ -113,7 +113,9 @@ static void MagMeetFrame(double now) {  // the ones that are over
             Il2CppObject *a = il2cpp_gchandle_get_target(m.mag), *b = il2cpp_gchandle_get_target(m.with);
             if (UAlive(a) && UAlive(b) && KeyVrb(a) != KeyVrb(b)) { MagMeetSet(m, a, b, true); continue; }
         }
-        if (m.wanted == now) continue;
+        // MAGMEETONCE_OFF
+        static const bool each = TEST_SWITCH("MAGMEETONCE_OFF");
+        if (m.wanted == now || (!each && now - m.wanted < 0.1 && now >= m.wanted)) continue;
         Il2CppObject *a = il2cpp_gchandle_get_target(m.mag), *b = il2cpp_gchandle_get_target(m.with);
         if (UAlive(a) && UAlive(b)) {
             Il2CppObject* s = MagOf(a);

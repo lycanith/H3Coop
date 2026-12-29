@@ -57,6 +57,15 @@ static void ClipsTest(const std::function<void(bool, const char*)>& check) {
       auto insWas = CD.mInsert; CD.mInsert = MI(965); put(false, true, NK_WORLD); auto ask = [&](uint32_t id) { Wr w, o; w.u32(id); Rd r(w.s); uint8_t why = 0; return ClipInDo(g_net[1], r, 1, o, why); };
       g_clipFits = false; const bool shut = ask(1160), none = ask(77); g_clipFits = true; const bool in = ask(1160) && FLD(c, 0x30, FObj*) == sock, again = ask(1160); put(false, true, NK_WORLD); clip->go->pos = {33, 1, 30}; const bool far = ask(1160);
       check(!shut && !none && in && again && !far && WhatOf(kClipInWhat), "5432: your friend's clip touches the rifle in your hand: in at the first touch; not with the bolt shut, nor from three metres away (116, CLIPIN_OFF)"); CD.mInsert = insWas; }
+    { // 6026: CLIPHOVER_OFF
+      auto insWas = CD.mInsert; CD.mInsert = MI(965); put(false, true, NK_WORLD); const Vec3 cWas = clip->go->pos; auto ask = [&]() { Wr w, o; w.u32(1160); w.pose({0, 0.2f, 0, 0, 0, 0, 1}); Rd r(w.s); uint8_t why = 0; return ClipInDo(g_net[1], r, 1, o, why); };
+      g_clipFits = false; const bool shut = ask(); const float y0 = clip->go->pos.y; g_clipFits = true; const bool in = ask(); const float y1 = clip->go->pos.y;
+      check(!shut && fabsf(y0 - cWas.y) < 1e-4f && in && fabsf(y1 - rifle->go->pos.y - 0.2f) < 1e-3f, "6026: their clip goes into your rifle as their hand has it, not as it lies here (116, CLIPHOVER_OFF)"); CD.mInsert = insWas; clip->go->pos = cWas; FLD(c, 0x30, FObj*) = nullptr; }
+    { // 6027: held at the friend's rifle it asks again, until it's in or taken away
+      put(true, false, NK_RIGHT); auto trWas = H.mCompTransform; const auto hv0 = g_held[0]; const Vec3 cWas = clip->go->pos; g_held[0].vrb = (Il2CppObject*)VrbOf(clip); g_clipOuted.at = -1e9; g_clipHover = {}; g_clipHover.asked = -1e9; g_clipHover.at = -1e9;
+      ClipInAsk(g_net[1], g_net[0]); auto due = [&]() { g_clipHover.asked = NowSec() - 0.4; const double was = g_clipHover.asked; ClipHovers(NowSec()); return g_clipHover.asked != was; };
+      const bool again = due(); clip->go->pos.y += 0.2f; const bool away = !due() && !g_clipHover.clip; clip->go->pos = cWas; const bool rest = !due();
+      check(again && away && rest, "6027: a clip held at your friend's rifle is asked for again until it goes in; taken away, no more (116, CLIPHOVER_OFF)"); g_held[0] = hv0; H.mCompTransform = trWas; }
     // CLIPPASS_OFF: theirs in their hand at your rifle: through each other, and solid again when it's gone
     { auto mmWas = MM; auto ctWas = U.colliderType; auto meetWas = g_magMeet; g_magMeet.clear(); MM.tried = true; MM.mIgnore = MI(963); MM.mTrigger = MI(964); U.colliderType = (Il2CppObject*)&kObj;
       put(false, true, NK_WORLD); g_net[1].heldLocal = true; ClipPasses(NowSec()); const size_t near = g_magMeet.size(); g_magMeet.clear(); clip->go->pos = {30, 1.1f, 32}; ClipPasses(NowSec()); const size_t far = g_magMeet.size(); g_magMeet = meetWas; MM = mmWas; U.colliderType = ctWas;

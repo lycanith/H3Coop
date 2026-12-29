@@ -1,6 +1,7 @@
 // The round on a slide or bolt that YOUR hand moves on a friend's gun: where it is, when it's thrown, when the next one comes
 #pragma once
-enum { RR_NONE, RR_SHUT, RR_ON, RR_FEED };  // no round; in the chamber; on the slide; the next one, on its way out of the magazine
+enum { RR_NONE, RR_SHUT, RR_ON, RR_FEED, RR_LIES };  // no round; in the chamber; on the slide; the next one, on its way out of the magazine
+// in the chamber of an open gun (put in by hand, or left there): the slide doesn't have it
 struct RackGun {
     bool spring = false, bolt = false;  // the ejector pushes all the time, and it goes once it's clear of the port; a bolt action
     float ejectAt = 0.8f;               // fixed: where it's hit out; spring: where the port begins...
@@ -18,6 +19,10 @@ static inline RackDid RackRoundStep(RackRound& r, const RackGun& g, float p, boo
     const float was = r.was, eject = RackEject(g);
     r.was = p;
     if (r.st == RR_SHUT && p > 0.03f) r.st = RR_ON, r.held = true;
+    if (r.st == RR_LIES) {
+        if (p < 0.02f) r.st = RR_SHUT, d.shut = true;
+        return d;
+    }
     if (r.st == RR_FEED && p < 0.5f * g.feedAt) r.held = true;
     if ((r.st == RR_ON || (r.st == RR_FEED && r.held)) && p >= eject && (g.spring || was < eject)) return r.st = RR_NONE, r.held = false, d.threw = true, d.at = eject, d;
     if (r.st == RR_NONE && next && was > g.feedAt && p <= g.feedAt) r.st = RR_FEED, r.held = p < 0.5f * g.feedAt, d.fed = true;

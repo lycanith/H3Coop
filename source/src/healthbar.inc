@@ -14,6 +14,14 @@ static uint8_t MyHealthByte(Il2CppObject* player) {
     if (!PW.offHealth || !PW.offMax || !UAlive(player)) return 0;
     return HealthByte(*(float*)((char*)player + PW.offHealth), *(float*)((char*)player + PW.offMax));
 }
+// So: 27 cm high at least, its near edge 26 cm from the head's middle, and up to 10 cm higher within 3 m, none of that from 8 m on
+struct BarPlace { float size, out, up; };
+static BarPlace HealthBarPlace(float far) {
+    const float old = 0.0022f * (!(far >= 3) ? 1.f : far > 12 ? 4.f : far / 3);
+    if (!PieceOn("BARPLACE_OFF")) return {old, 0.2f + 9 * old, 0};
+    const float k = fmaxf(old, 0.003f);
+    return {k, 0.26f + 9 * k, 0.1f * (!(far >= 3) ? 1.f : far > 8 ? 0.f : (8 - far) / 5)};
+}
 static bool HealthBarWanted() {
     static const bool off = TEST_SWITCH("HEALTHBAR_OFF");
     return !off && !g_hb.bad && NamesShown() && g_remote.flags >> 8;
@@ -22,9 +30,9 @@ static bool HealthBarWanted() {
 static void HealthBarGone() {
     HealthBar& b = g_barOf[g_who];
     if (UAlive(b.go)) ((void (*)(Il2CppObject*, const MethodInfo*))MethodPtr(H.mDestroyImmediate))(b.go, H.mDestroyImmediate);
-    const double at = b.tryAt;
-    b = HealthBar();
-    b.tryAt = at;
+    b.from = b.go = b.tr = b.bar = nullptr;  // one by one: a new HealthBar over it would leak the handles
+    for (auto& p : b.pen) p = nullptr;
+    b.is = b.alpha = -1, b.on = false;
 }
 static void HealthBarHide() {
     HealthBar& b = g_barOf[g_who];
@@ -79,9 +87,10 @@ static void HealthBarFrame(Vec3 head, float alpha, double now) {
         }
     }
     const Vec3 to = VAdd(head, g_myHeadPos, -1.f);
-    const float far = sqrtf(VDot(to, to)), k = 0.0022f * (!(far >= 3) ? 1.f : far > 12 ? 4.f : far / 3);  // 20 cm high, and larger further away, as the name
+    const BarPlace p0 = HealthBarPlace(sqrtf(VDot(to, to)));  // larger further away, as the name
+    const float k = p0.size;
     // On your right of them: clear of the head and ears, and of a hat's brim; the further away, the larger, but its near edge stays
-    const Vec3 right = QRot(YawQuat(atan2f(to.x, to.z)), {1, 0, 0}), at = VAdd(head, right, 0.2f + 9 * k), way = VAdd(at, g_myHeadPos, -1.f);
+    const Vec3 right = QRot(YawQuat(atan2f(to.x, to.z)), {1, 0, 0}), at = VAdd(VAdd(head, right, p0.out), {0, 1, 0}, p0.up), way = VAdd(at, g_myHeadPos, -1.f);
     const float d = sqrtf(VDot(way, way));
     if (!isfinite(d) || d < 0.01f) return HealthBarHide();
     ((void (*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(U.mSetLocalScale))(b.tr, {k, k, k}, U.mSetLocalScale);

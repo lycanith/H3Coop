@@ -3843,7 +3843,7 @@ static bool Muted(const Ev& e) {
 }
 
 static void ApplyGone(EnemyInfo* en) {
-    en->gone = KeepersOn() && !en->deadSent;
+    en->gone = KeepersOn() && (en->gone || !en->deadSent);  // told twice before it's really away: still gone, not dead
     en->deadSent = true;
     if (!Alive(en->sosig) || !S.mDestroySosig || !Alive(g_aiManager)) return;
     void* a[1] = {en->sosig};

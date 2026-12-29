@@ -128,7 +128,6 @@ static bool MagPoseAt(Il2CppObject* well, float t, Pose* out) {  // in the world
     *out = PoseMul(WellPose(well), p);
     return true;
 }
-static Vec3 PosOf(const Pose& p) { return {p.px, p.py, p.pz}; }
 // A pistol: the magazine sits inside the grip the other one's hand is around, so there's nothing to take hold of
 static bool MagInGrip(Il2CppObject* well) {
     Il2CppObject *f = MG.offFirearm && MG.offMainGrip && PieceOn("MAGBUTTON_OFF") && UAlive(well) ? RefAt(well, MG.offFirearm) : nullptr, *gp = UAlive(f) ? RefAt(f, MG.offMainGrip) : nullptr;
@@ -1166,10 +1165,11 @@ static void MagSlideEnds(double now) {
 }
 static void PalmAtWell(int h);  // magpalm.inc
 static bool PalmKeepFrame(int h, double now);
+static void PalmLeftovers(int h, double now);
 static void PalmWhyNot(int h, double now);
 static void PalmTheirsFrame(int h);
 static void MagInFrame(int h, double now) {
-    PalmKeepFrame(h, now), PalmWhyNot(h, now), PalmTheirsFrame(h);
+    PalmLeftovers(h, now), PalmKeepFrame(h, now), PalmWhyNot(h, now), PalmTheirsFrame(h);
     if (!g_magNat[h].mag) PalmAtWell(h);
     if (MagNatFrame(h, now)) return;
     auto& s = g_magIn[h];
@@ -1248,6 +1248,7 @@ static void MagInFrame(int h, double now) {
     else if (s.clearAt <= 0) s.clearAt = now;
     if (!near && (!fresh || now - s.clearAt >= 0.2)) s.away = true;
 }
+static struct { uint32_t gun = 0; double freeAt = 0; } g_latchRest;  // LatchRests
 static struct { uint32_t mag = 0, gun = 0; double at = -1e9; } g_magSeat;  // given a moment ago, and it was all the way in
 static uint32_t MagSeatedIn(uint32_t mag) { return g_magSeat.mag == mag && NowSec() - g_magSeat.at < 0.05 && PieceOn("MAGSEAT_OFF") ? g_magSeat.gun : 0; }
 static bool MagGiven(NetItem& n) {  // their game claims a magazine you have: it's in their gun, as you asked
@@ -1256,6 +1257,7 @@ static bool MagGiven(NetItem& n) {  // their game claims a magazine you have: it
         g_magGifts.erase(g_magGifts.begin() + (long)i);
         for (int h = 0; h < 2; h++) if (g_magNat[h].mag == n.id) {
             g_magSeat.mag = n.id, g_magSeat.gun = g_magNat[h].gun, g_magSeat.at = NowSec();
+            g_latchRest.gun = g_magNat[h].gun, g_latchRest.freeAt = 0;
             MagNatEnd(h, true, "it's in, theirs now");
         }
         if (HostOf(n)) DetachBody(n.key);  // in a gun of yours by now: out first, so that the gun stays in your hand
@@ -1576,7 +1578,14 @@ static NetItem* MagOfWell(NetItem& gun, Il2CppObject* well) {
         if (MagInGun(c.id, gun) && Dist2(PosOf(seat), PosOf(c.cur)) < 0.15f * 0.15f && PlainMag(c)) return &c;
     return nullptr;
 }
-// The magazine that sits in the copy has a body of its own there, and it's solid: if only that touches the latch, nobody knocked it
+// The magazine that sits in the copy has a body of its own there
+static bool LatchRests(uint32_t gun, bool touched, double now) {
+    auto& r = g_latchRest;
+    if (!r.gun || r.gun != gun || !PieceOn("LATCHREST_OFF")) return false;
+    if (touched || !r.freeAt) r.freeAt = now;
+    if (now - r.freeAt > 0.4) r.gun = 0;
+    return r.gun != 0;
+}
 static bool MagKnockedByOwn(Il2CppObject* latch, NetItem* mag, char* by, size_t room) {
     by[0] = 0;
     Il2CppObject* l = MG.offTouch ? RefAt(latch, MG.offTouch) : nullptr;
@@ -1589,6 +1598,7 @@ static bool MagKnockedByOwn(Il2CppObject* latch, NetItem* mag, char* by, size_t 
         any = true;
         bool its = false;
         for (uint32_t k = 0, m = own ? il2cpp_array_length(own) : 0; k < m && !its; k++) its = (Il2CppObject*)ArrayAt(own, k) == c;
+        if (!its && PieceOn("TOUCHTHEIRS_OFF")) its = TheirsTouches(c);  // nor did the friend's other hand, or what it holds: their game knows about that
         if (!its) return ObjNameHash(CallObj0(H.mCompGameObject, c), by, room), false;
     }
     return any;  // the list can't be read or is empty: as the latch says
@@ -1634,6 +1644,10 @@ static void MagKnockLook(double now) {
     bool down = BoxedTrue(SafeInvoke(MG.mKnocked, t, nullptr, "looking at a magazine latch"));
     char by[64] = "";
     if (down && MagKnockedByOwn(t, MagOfWell(*gun, RefAt(t, MG.offTrigWell)), by, sizeof(by))) down = false;
+    if (LatchRests(gun->id, down, now)) {
+        if (down && !l.was) NLOG("the magazine that stays in your hand touches the latch of your friend's %s, where the other one just went in: that's no knock (121)", NN(*gun));
+        return void(l.was = down);
+    }
     if (!down || l.was) return void(l.was = down);
     l.was = true;
     const Vec3 at = GetPos(CallObj0(H.mCompTransform, t));
@@ -1725,6 +1739,7 @@ static void MagFrame(double now) {  // after PartnerFrame
         if (PieceOn("MAGGONE_OFF")) for (int h = 0; h < 2; h++) MagNatEnd(h, true, "nothing is heard of your friend, it's loose in your hand"), MagSlideEnd(h, "nothing is heard of your friend");
     }
     else MagOffSay(now);
+    TouchWayFrame(now);
     MagPressFrame(now);
     MagKindsTell(now);
     if (PieceOn("MAGIN_OFF") && PartnerTogether())

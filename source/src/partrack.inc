@@ -603,7 +603,10 @@ static void OnRackEvent(const Ev& e) {
     RackDue(*n, e.b >> 8, e.b & 255, e.pad[0] & 15);
 }
 
+struct SlideHeard { bool begun = false, back = false, fore = false; };  // which clicks it's ready to make
+static void SlideClicks(NetItem& gun, Il2CppObject* b, SlideHeard& s, float pull);  // partsound.inc
 struct MyRack {  // your hand on theirs
+    SlideHeard heard;
     uint32_t gun = 0;
     GcHandle handle = 0;
     int partAt = 0;                    // which of the item's moving parts shows where it is
@@ -630,10 +633,10 @@ static MyRack g_myRack[2];
 static uint32_t g_holdNo = 0;
 static void KickSlide(MyRack& r, int hand, NetItem& n, Il2CppObject* h, Il2CppObject* b, const SlideHits& s);  // rackkick.inc
 static bool KickOn();
-static void LeadAt(int hand, NetItem& n, Il2CppObject* bolt, Il2CppObject* firearm, bool action, float p, Vec3 axis, bool stuck, double now);  // rackrounds.inc
-static void RackRounds(int hand, NetItem& n, Il2CppObject* h, Il2CppObject* b, float p, bool stuck, double now) {  // the rounds on it go along
+static void LeadAt(int hand, NetItem& n, Il2CppObject* bolt, Il2CppObject* firearm, bool action, float p, Vec3 axis, bool stuck, double now, float theirs);  // rackrounds.inc
+static void RackRounds(int hand, NetItem& n, Il2CppObject* h, Il2CppObject* b, float p, bool stuck, double now, float theirs) {  // the rounds on it go along
     Il2CppObject* f = RefAt(h, RK.hGun);
-    if (UAlive(f)) LeadAt(hand, n, b, f, false, p, QRot(GetRot(CallObj0(H.mCompTransform, f)), {0, 0, -FloatAt(b, RK.bLen)}), stuck, now);
+    if (UAlive(f)) LeadAt(hand, n, b, f, false, p, QRot(GetRot(CallObj0(H.mCompTransform, f)), {0, 0, -FloatAt(b, RK.bLen)}), stuck, now, theirs);
 }
 static Pose LeverRef(NetItem& n, Il2CppObject* ref);  // partstate.inc
 
@@ -661,13 +664,21 @@ static float TheirPull(NetItem& n, MyRack& r, Il2CppObject* h, Il2CppObject* b, 
     }
     return p;
 }
+static void InsidesBySlide(Il2CppObject* h, Il2CppObject* b, float pull, double now);  // insides.inc: what it moves inside
+static bool BarrelRides(Il2CppObject* b);
+static size_t BarrelPosAt();
 static void ShowRack(Il2CppObject* h, Il2CppObject* b, float pull, bool off) {  // off: your hand is
     float &pos = FloatAt(b, RK.bPos), was = pos, at = 0;
     if (IsCharging(h) && !off)  // a charging handle takes the bolt back only: a bolt that's caught stays
         if (Il2CppObject* an = RefAt(b, RK.bAnim)) if (UAlive(RefAt(an, RK.aTr))) AnimPos(an, {0, 0, -1}, FloatAt(b, RK.bLen), LocalPos(RefAt(an, RK.aTr)), &at);
     if (pull >= at) {
+        const bool rides = BarrelRides(b);
+        const float barrel = rides ? FloatAt(b, BarrelPosAt()) : 0;
         pos = pull;
+        if (rides) FloatAt(b, BarrelPosAt()) = pull;
         SafeCall(RK.mDraw, b, nullptr, "showing a slide");
+        InsidesBySlide(h, b, pull, NowSec());
+        if (rides) FloatAt(b, BarrelPosAt()) = barrel;
         pos = was;
     }
     Il2CppObject *an = RefAt(h, RK.hAnim), *t = an ? RefAt(an, RK.aTr) : nullptr;
@@ -840,7 +851,8 @@ static void SlideHeld(NetItem& gun, PartHold& p, int hand, double now) {
         }
     } else r.slowSince = 0, r.stuck = false;
     ShowRack(h, b, r.stuck ? theirs : r.pull, false);
-    RackRounds(hand, gun, h, b, r.pull, r.stuck, now);
+    if (!r.stuck) SlideClicks(gun, b, r.heard, r.pull);
+    RackRounds(hand, gun, h, b, r.pull, r.stuck, now, theirs);
     if (now - r.sentAt < 1.0 / 30 && !reached) return;
     r.sentAt = now;
     HandEntry s = {};
@@ -889,7 +901,8 @@ static void SlideLeft(MyRack& r, int hand, double now) {  // a frame
         shown += (is - shown) * f;
     }
     ShowRack(h, b, fminf(fmaxf(shown, 0.f), 1.f), true);
-    if (r.fades < 0) RackRounds(hand, *n, h, b, fminf(r.pull, 1.f), false, now);
+    if (r.fades < 0) SlideClicks(*n, b, r.heard, r.pull);
+    if (r.fades < 0) RackRounds(hand, *n, h, b, fminf(r.pull, 1.f), false, now, theirs);
 }
 static void SlideLetGo(NetItem* gun, PartHold& p, int hand, int, double now) {
     MyRack& r = g_myRack[hand];

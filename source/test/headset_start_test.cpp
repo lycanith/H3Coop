@@ -18,6 +18,14 @@ static std::string Get(std::string p) {
     return s;
 }
 static SaveTaken Take() { return TakeSave((R + "/obb").c_str(), (R + "/files").c_str()); }
+// the game's package, as a folder
+static const char* const kNames[] = {"Metadata/global-metadata.dat", "Resources/mscorlib.dll-resources.dat"};
+static bool g_packBad = false;
+static bool PName(void*, int i, char* o, size_t n) { return i < 2 && snprintf(o, n, "%s", kNames[i]) > 0; }
+static long long PSize(void*, const char* f) { return (long long)Get(std::string("/apk/") + f).size(); }
+static bool PCopy(void*, const char* f, int fd) { std::string s = Get(std::string("/apk/") + f); if (g_packBad) s.resize(s.size() / 2); return write(fd, s.data(), s.size()) == (ssize_t)s.size(); }
+static bool PGuid(void*, char* o, size_t n) { snprintf(o, n, "%s", Get("/apk/guid").c_str()); return *o; }
+static Unpacked Unp() { return UnpackEngine({nullptr, PName, PSize, PCopy, PGuid}, (R + "/files").c_str()); }
 int main() {
     char t[] = "/tmp/h3startXXXXXX";
     R = mkdtemp(t);
@@ -44,6 +52,34 @@ int main() {
         Ok(!a.failed && Get("/files/h3coop-save-taken.txt") == "9" && Get("/files/h3coop-before/a.cfg") == "played since", "...and then it works");
     }
     Ok(Get("/files/a.cfg.h3part").empty() && access((R + "/files/a.cfg.h3part").c_str(), F_OK) != 0, "no half files are left");
+    // the engine's own files
+    const std::string meta(700001, 'm');
+    Put(std::string("/apk/") + kNames[0], meta), Put(std::string("/apk/") + kNames[1], "res"), Put("/apk/guid", "0123456789abcdef0123456789abcdef0123");
+    Unpacked u = Unp();
+    Ok(!u.bad && u.files == 2 && !u.there && Get("/files/il2cpp/Metadata/global-metadata.dat") == meta && Get("/files/il2cpp/unity.ver") == Get("/apk/guid"), "the engine's files are put in place, whole");
+    Put("/files/il2cpp/il2cpp.usym", "made by Unity");
+    u = Unp();
+    Ok(u.there && !u.files && Get("/files/il2cpp/il2cpp.usym") == "made by Unity", "a second start leaves them alone");
+    Put("/apk/guid", "another game version");
+    u = Unp();
+    Ok(!u.there && u.files == 2 && Get("/files/il2cpp/unity.ver") == "another game version" && Get("/files/il2cpp/il2cpp.usym").empty(), "another game version: all of them anew");
+    unlink((R + "/files/il2cpp/" + kNames[1]).c_str());
+    u = Unp();
+    Ok(!u.there && u.files == 2 && Get("/files/il2cpp/Resources/mscorlib.dll-resources.dat") == "res", "one of them missing: anew");
+    Put("/apk/guid", "a third"), g_packBad = true;
+    u = Unp();
+    Ok(u.bad == 1 && u.why == EIO && Get("/files/il2cpp/unity.ver").empty() && access((R + "/files/il2cpp/Metadata/global-metadata.dat.h3part").c_str(), F_OK) != 0, "one comes out short: says so, no mark, no half file");
+    g_packBad = false;
+    if (geteuid()) {  // a folder of an earlier install: not ours to write in or to empty
+        Put("/files/il2cpp/Metadata/global-metadata.dat", "old");
+        chmod((R + "/files/il2cpp/Metadata").c_str(), 0500), chmod((R + "/files/il2cpp").c_str(), 0500);
+        u = Unp();
+        Ok(!u.bad && u.moved && u.files == 2 && Get("/files/il2cpp/Metadata/global-metadata.dat") == meta && Get("/files/il2cpp-old-1/Metadata/global-metadata.dat") == "old", "a folder that isn't ours: moved aside, a new one made");
+        chmod((R + "/files/il2cpp-old-1").c_str(), 0700), chmod((R + "/files/il2cpp-old-1/Metadata").c_str(), 0700);
+    }
+    Put("/obb/h3coop-save/files/il2cpp/unity.ver", "from another PC"), Put("/obb/h3coop-save/id.txt", "10");
+    a = Take();
+    Ok(!a.failed && Get("/files/il2cpp/unity.ver") == "a third", "the engine's files don't come with the save");
     printf("%d of %d checks passed\n", checks - fails, checks);
     return fails != 0;
 }

@@ -289,7 +289,7 @@ struct HeldIn {
     Vec3 v = {}, w = {};           // as it was last pulled: goes over to another body (HeldRebody)
     std::vector<GcHandle> blades;  // switched off meanwhile
     double since = 0;
-    float worst = 0, turned = 0;   // m off where theirs is, rad turned away from it (for the log)
+    float worst = 0, turned = 0, off = 0;   // m off where theirs is, rad turned away from it (for the log)
     Pose seat = {}, seatWas = {};  // where it belongs after the last step, whatever shoved it here, and after the one before (HeldSeat)
     double seatAt = -1e9;
     Pose now = {}, drawn = {};     // the thing in this frame; as the last picture showed it (DrawnThen)
@@ -452,7 +452,7 @@ static void HeldBegin(NetItem& n, HeldIn& k, double now) {
     HeldLoosen(n);
     Il2CppObject *rb = VrbBody(n.key), *tr = KeyTransform(n.key);
     if (!UAlive(rb) || !UAlive(tr)) return;
-    k.free = true, k.rb = rb, k.tr = tr, k.since = now, k.worst = k.turned = 0, k.puts = 0, k.seatAt = -1e9, k.body = HeldBody();
+    k.free = true, k.rb = rb, k.tr = tr, k.since = now, k.worst = k.turned = k.off = 0, k.puts = 0, k.seatAt = -1e9, k.body = HeldBody();
     k.hadMass = RbFloat(HF.mMass, rb), k.hadInter = RbInt(HF.mInter, rb), k.hadGrav = CallBool0(HF.mGrav, rb);
     KickWeigh(k, rb);
     RbSetInt(HF.mSetInter, rb, 1);
@@ -488,7 +488,7 @@ static void HeldEnd(NetItem* n, HeldIn& k, const char* why) {
     if (n && UAlive(n->key)) n->cur = CopyPose(*n);
     if (n && LogMore(logs, 60)) NLOG("your friend's %s is held still here again: %s (loose for %.1f s, at most %.0f mm from theirs, put right %d times) (120)", NN(*n), why, NowSec() - k.since, k.worst * 1000, k.puts);
     static int turns = 0;
-    if (n && k.turned > 0.5f && LogMore(turns, 40)) NLOG("...and turned away from how they held it by up to %.0f degrees (120)", k.turned * 57.3f);
+    if (n && k.turned > 0.5f && LogMore(turns, 40)) NLOG("...and turned away from how they held it by up to %.0f degrees; %.1f s in all more than 15 degrees or 5 cm off (120)", k.turned * 57.3f, k.off);
 }
 // It's yours from now on, or goes away: its own weight again
 static void HeldGone(NetItem& n, const char* why) {
@@ -549,7 +549,7 @@ static void HeldInStep(HeldIn& k, double at, float step) {
     static const bool spins = TEST_SWITCH("HELDSPIN_OFF");
     const float turned = HrLen(HrTurn(is, theirs)), far = HrLen({theirs.px - is.px, theirs.py - is.py, theirs.pz - is.pz});
     HeldPull p = HeldForce(k.body, is, RbVec(H.mRbGetLin, k.rb), RbVec(H.mRbGetAng, k.rb), want, then, k.resp, k.step, kHeldMost, step, quiet, !spins);
-    if (quiet > 0.5f) k.turned = fmaxf(k.turned, turned);
+    if (quiet > 0.5f) k.turned = fmaxf(k.turned, turned), k.off += turned > 0.26f || far > 0.05f ? step : 0;
     if (p.put && turned > kHeldSpun && far < 1.f) {
         if (HeldAloneOn()) HeldFlung(k.fling, NowSec());
         static int logs = 0;

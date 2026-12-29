@@ -9,6 +9,7 @@ struct Lead {
     RackGun g;
     RackRound r;
     float p = 0, speed = 0;           // where the slide is; how fast backwards, m/s
+    float theirs = 0;                 // where theirs is, as last heard
     double at = 0, said = 0;          // the last look; when it last changed something
     uint32_t def = 0;
     bool fired = false;
@@ -28,7 +29,8 @@ struct Lead {
     uint32_t dispDef = 0;
     bool dispFired = false, shown = false;
     Pose is = {};                     // as the item sees it
-    Vec3 gunAt = {}, gunV = {};
+    Vec3 gunAt = {}, gunV = {}, gunW = {};  // how the gun moves and turns, in the world
+    Quat gunQ = {0, 0, 0, 1};
 };
 static Lead g_lead[2];
 struct Fly {
@@ -44,6 +46,7 @@ static const double kFlyWaits = 1.6;
 static struct {
     bool tried = false, ok = false;
     size_t type = 0, unlock = 0;                                                              // CyclicBolt
+    size_t frame = 0;                                                                         // its Breech: whose axes it throws along
     size_t kind = 0, fixAt = 0, dir = 0, by = 0, least = 0, spin = 0, port = 0, push = 0, rear = 0, pushSpin = 0, feed = 0, lifter = 0;  // its Breech
     size_t bKind = 0, bV = 0, bW = 0, bFeed = 0, bFixAt = 0, bPort = 0;                       // BoltActionBreech; BoltAction
     const MethodInfo* mLength = nullptr;                                                      // RoundData.GetLength, mm
@@ -56,7 +59,7 @@ static void ResolveRounds() {
         if (Il2CppClass* B = FieldClass(FieldClass(C, "breeches"), "singleBreech")) {
             RD.kind = FieldOff(B, "ejectorType"), RD.fixAt = FieldOff(B, "fixedEjectorPosition"), RD.dir = FieldOff(B, "fixedEjectionDirection"), RD.by = FieldOff(B, "fixedEjectionMagnitude");
             RD.least = FieldOff(B, "fixedEjectionMinimumMagnitude"), RD.spin = FieldOff(B, "fixedEjectionTorque"), RD.port = FieldOff(B, "ejectionPortStart"), RD.push = FieldOff(B, "springEjectionVector");
-            RD.rear = FieldOff(B, "springEjectionRearMagnitude"), RD.pushSpin = FieldOff(B, "springEjectionTorque");
+            RD.rear = FieldOff(B, "springEjectionRearMagnitude"), RD.pushSpin = FieldOff(B, "springEjectionTorque"), RD.frame = FieldOff(B, "boltBreechParent");
             const size_t h = FieldOff(B, "connectedRoundHolder");
             Il2CppClass* H2 = FieldClass(B, "connectedRoundHolder");
             const size_t t = H2 ? FieldOff(H2, "thresholdPickUpRound") : 0, c = H2 ? FieldOff(H2, "roundCarrier") : 0;
@@ -150,13 +153,15 @@ static void CountAhead(NetItem& n, Lead& l) {
     if (gone > l.fed) l.fed = gone;
     l.ahead = l.fed - gone;
 }
+// 0.67, "pulling back the slide also made up an imaginary bullet that came out"
+static bool LiesOpen(const Lead& l) { return l.theirs > 0.03f && PieceOn("CHAMBERLIES_OFF"); }
 static bool LeadReads(Lead& l, NetItem& n, float p) {  // what the friend's game says is in there
     const auto &ch = n.mirror[0], &br = n.mirror[1];
     l.r = RackRound(), l.r.was = p, l.fed = l.ahead = 0, l.shift = n.magShift, l.def = 0;
     if (br.on && br.def) {
         l.r.st = RR_ON, l.r.held = true, l.def = br.def, l.fired = br.fired;
         l.rest = Moved(br.curInit ? br.cur : br.rel, l.axis, -LeadWay(l, p)), l.restKnown = true;
-    } else if (ch.on && ch.def) l.r.st = RR_SHUT, l.def = ch.def, l.fired = ch.fired, l.rest = ch.curInit ? ch.cur : ch.rel, l.restKnown = true;
+    } else if (ch.on && ch.def) l.r.st = LiesOpen(l) && p > 0.03f ? RR_LIES : RR_SHUT, l.def = ch.def, l.fired = ch.fired, l.rest = ch.curInit ? ch.cur : ch.rel, l.restKnown = true;
     if (!l.restKnown) {  // nothing in it: where one would be
         Il2CppObject *c = ChamberOf(BarrelsOf(n), 0), *t = UAlive(c) ? CallObj0(H.mCompTransform, c) : nullptr;
         if (!UAlive(t)) return false;
@@ -179,6 +184,10 @@ static bool LeadGun(Lead& l, NetItem& n, Il2CppObject* bolt, bool action) {  // 
         l.g.spring = *(uint8_t*)((char*)b + RD.kind) == 1, l.g.ejectAt = FloatAt(b, l.g.spring ? RD.port : RD.fixAt), l.g.feedAt = FloatAt(b, RD.feed), l.g.len = FloatAt(bolt, RK.bLen);
         l.g.dir = v3(l.g.spring ? RD.push : RD.dir), l.g.spin = v3(l.g.spring ? RD.pushSpin : RD.spin), l.g.by = FloatAt(b, l.g.spring ? RD.rear : RD.by), l.g.least = FloatAt(b, RD.least);
         l.lifts = RefAt(b, RD.lifter) != nullptr;
+        if (Il2CppObject* t = RD.frame && PieceOn("THROWAS_OFF") ? RefAt(b, RD.frame) : nullptr; UAlive(t)) {
+            const Pose f = PoseRel(GoPose(KeyGo(n.key)), ReadPose(t));
+            l.turn = {f.qx, f.qy, f.qz, f.qw};
+        }
         if (RD.type && RD.unlock && *(int*)((char*)bolt + RD.type) < 0) {  // a bolt in a carrier: that goes back a little by itself first
             float d = FloatAt(bolt, RD.unlock);
             if (d > 0.5f) d *= 0.001f;
@@ -196,7 +205,10 @@ static void ThrowRound(Lead& l, NetItem& n, float p, double now) {
     Vec3 v, w;
     RackThrow(l.g, l.speed, &v, &w);
     const Quat q = l.g.bolt ? Quat{f.at.qx, f.at.qy, f.at.qz, f.at.qw} : QMul({gun.qx, gun.qy, gun.qz, gun.qw}, l.turn);
-    f.v = VAdd(QRot(q, v), l.gunV, 1.f), f.turn = QRot(q, w);
+    f.v = QRot(q, v), f.turn = QRot(q, w);
+    // the gun's own movement comes on top, its turning too, as at the round [V
+    if (!PieceOn("THROWAS_OFF")) f.v = VAdd(f.v, l.gunV, 1.f);
+    else if (!l.g.bolt) f.v = VAdd(f.v, VAdd(l.gunV, VCross(l.gunW, VAdd(PosOf(f.at), {gun.px, gun.py, gun.pz}, -1.f)), 1.f), 1.f), f.turn = VAdd(f.turn, l.gunW, 1.f);
     if (PieceOn("EJECTNOW_OFF")) f.disp = l.disp && l.dispDef == l.def && l.dispFired == l.fired ? l.disp : NewRoundDisplay(l.def, l.fired);
     if (f.disp && f.disp == l.disp) l.disp = 0, l.dispDef = 0, l.shown = false;
     if (g_fly.size() > 11) FlyEnd(0);
@@ -205,7 +217,7 @@ static void ThrowRound(Lead& l, NetItem& n, float p, double now) {
     if (LogMore(logs, 60)) NLOG("your hand threw a %s round out of your friend's %s: seen at once, %.1f m/s, the slide at %.1f (120)", f.fired ? "spent" : "live", NN(n), sqrtf(VDot(v, v)), l.speed);
 }
 // Every picture in which your hand has the slide (or it runs shut after your hand)
-static void LeadAt(int hand, NetItem& n, Il2CppObject* bolt, Il2CppObject* firearm, bool action, float p, Vec3 axis, bool stuck, double now) {
+static void LeadAt(int hand, NetItem& n, Il2CppObject* bolt, Il2CppObject* firearm, bool action, float p, Vec3 axis, bool stuck, double now, float theirs) {
     Lead& l = g_lead[hand];
     if (l.on && l.gun != n.id) LeadEnd(l);
     if (!RoundsOn() || stuck || n.mine || n.stored) {
@@ -221,13 +233,13 @@ static void LeadAt(int hand, NetItem& n, Il2CppObject* bolt, Il2CppObject* firea
         if (!barrels || il2cpp_array_length(barrels) != 1) return;  // more than one: as before
         RoundDisplaysOf(n, ds);
         if (g_magDisplaysFrom != 2) return;
-        l = Lead(), l.gun = n.id;
+        l = Lead(), l.gun = n.id, l.theirs = theirs;
         const Pose gun = GoPose(KeyGo(n.key)), f = PoseRel(gun, ReadPose(CallObj0(H.mCompTransform, firearm)));
         l.turn = {f.qx, f.qy, f.qz, f.qw}, l.axis = QRot({-gun.qx, -gun.qy, -gun.qz, gun.qw}, axis);
         if (!LeadGun(l, n, bolt, action) || !LeadReads(l, n, p)) return void(l = Lead());
-        l.on = true, l.p = p, l.at = l.said = now, l.gunAt = {gun.px, gun.py, gun.pz};
+        l.on = true, l.p = p, l.at = l.said = now, l.gunAt = {gun.px, gun.py, gun.pz}, l.gunQ = {gun.qx, gun.qy, gun.qz, gun.qw};
     }
-    l.holding = true;
+    l.holding = true, l.theirs = theirs;
     const float dt = (float)(now - l.at);
     if (dt > 1e-4f) {
         const Pose gun = GoPose(KeyGo(n.key));
@@ -236,8 +248,12 @@ static void LeadAt(int hand, NetItem& n, Il2CppObject* bolt, Il2CppObject* firea
         if (dt < 0.2f) {
             const Vec3 v = VAdd({0, 0, 0}, VAdd({gun.px, gun.py, gun.pz}, l.gunAt, -1.f), 1 / dt);
             l.gunV = VDot(v, v) < 36 ? VAdd(VAdd({0, 0, 0}, l.gunV, 0.7f), v, 0.3f) : Vec3{0, 0, 0};
+            Quat d = QMul({gun.qx, gun.qy, gun.qz, gun.qw}, QInv(l.gunQ));
+            if (d.w < 0) d = {-d.x, -d.y, -d.z, -d.w};
+            const Vec3 w = VAdd({0, 0, 0}, {d.x, d.y, d.z}, 2 / dt);
+            l.gunW = VDot(w, w) < 400 ? VAdd(VAdd({0, 0, 0}, l.gunW, 0.7f), w, 0.3f) : Vec3{0, 0, 0};
         }
-        l.gunAt = {gun.px, gun.py, gun.pz}, l.at = now;
+        l.gunAt = {gun.px, gun.py, gun.pz}, l.gunQ = {gun.qx, gun.qy, gun.qz, gun.qw}, l.at = now;
     }
     l.p = p;
     uint32_t def = 0;
@@ -266,7 +282,7 @@ static void LeadDraw(Lead& l, NetItem& n) {
     }
     if (l.disp && (l.dispDef != l.def || l.dispFired != l.fired)) DropDisplay(l.disp);
     if (!l.disp) l.disp = NewRoundDisplay(l.def, l.fired), l.dispDef = l.def, l.dispFired = l.fired;
-    l.is = l.r.st == RR_SHUT ? l.rest : Moved(l.rest, l.axis, LeadWay(l, l.p));
+    l.is = l.r.st == RR_SHUT || l.r.st == RR_LIES ? l.rest : Moved(l.rest, l.axis, LeadWay(l, l.p));
     if (const float k = RackAway(l.r, l.g, l.p)) {
         l.is.px += l.from.px * k, l.is.py += l.from.py * k, l.is.pz += l.from.pz * k;
         Pose b = l.is;
@@ -290,7 +306,7 @@ static void LeadStep(Lead& l, double now) {
     CountAhead(*n, l);
     const bool theirs = ch.on || br.on;
     if (!theirs) l.gap = true;
-    if (l.r.st == RR_NONE && l.p < 0.03f && l.gap && ch.on && ch.def && !br.on) l.r.st = RR_SHUT, l.def = ch.def, l.fired = ch.fired, l.rest = ch.rel, l.said = now;  // one came there that couldn't be known here
+    if (l.r.st == RR_NONE && (l.p < 0.03f || LiesOpen(l)) && l.gap && ch.on && ch.def && !br.on) l.r.st = l.p < 0.03f ? RR_SHUT : RR_LIES, l.def = ch.def, l.fired = ch.fired, l.rest = ch.rel, l.said = now;  // one came there that couldn't be known here
     const bool has = l.r.st != RR_NONE;
     const auto& t = br.on ? br : ch;
     const bool same = has == theirs && (!has || (t.def == l.def && t.fired == l.fired)) && (l.r.st != RR_SHUT || (ch.on && !br.on)), waits = FliesOf(l.gun);
@@ -310,13 +326,25 @@ static void LeadStep(Lead& l, double now) {
 
 // ==== in the air ====
 
-static bool FlyHits(Vec3 a, Vec3 b, Vec3* at) {
+static bool FlyHits(Vec3 a, Vec3 b, Vec3* at, bool clear) {  // clear: off the gun already, so tables and things that lie about stop it too
     const Vec3 way = VAdd(b, a, -1.f);
     const float len = sqrtf(VDot(way, way));
     if (!g_mSphereCast || !g_bodyMask || len < 1e-4f) return false;
     alignas(8) char hit[96] = {};  // RaycastHit
-    if (!((bool (*)(Vec3, float, Vec3, void*, float, int, int, const MethodInfo*))MethodPtr(g_mSphereCast))(a, 0.005f, VNorm(way), hit, len, g_bodyMask, 1 /* ignore triggers */, g_mSphereCast)) return false;
+    if (!((bool (*)(Vec3, float, Vec3, void*, float, int, int, const MethodInfo*))MethodPtr(g_mSphereCast))(a, 0.005f, VNorm(way), hit, len, g_bodyMask | (clear ? 1 : 0), 1 /* ignore triggers */, g_mSphereCast)) return false;
     return *at = a, true;
+}
+// Has something small gone through a floor or wall on its way?
+static bool CasingThrough(Vec3 a, Vec3 b, Vec3* at, Vec3* out) {
+    const Vec3 way = VAdd(b, a, -1.f);
+    const float len = sqrtf(VDot(way, way));
+    if (!g_mSphereCast || !g_bodyMask || !(len > 0.01f) || len > 3) return false;
+    alignas(8) float hit[24] = {};  // RaycastHit: the point, the normal, the face, the distance
+    const Vec3 to = VNorm(way);
+    if (!((bool (*)(Vec3, float, Vec3, void*, float, int, int, const MethodInfo*))MethodPtr(g_mSphereCast))(a, 0.003f, to, hit, len, g_bodyMask, 1 /* ignore triggers */, g_mSphereCast)) return false;
+    if (hit[7] > len - 0.01f) return false;  // only touching it: the physics' own business
+    *out = {hit[3], hit[4], hit[5]}, *at = VAdd(VAdd(a, to, hit[7]), *out, 0.004f);
+    return SaneF(at->x) && SaneF(at->y) && SaneF(at->z) && VDot(*out, *out) > 0.5f;
 }
 static void FlyFrame(double now, float dt) {
     dt = fmaxf(0.f, fminf(dt, 0.05f));
@@ -326,7 +354,9 @@ static void FlyFrame(double now, float dt) {
             f.v.y -= 9.81f * dt;
             const Vec3 a = {f.at.px, f.at.py, f.at.pz}, b = VAdd(a, f.v, dt);
             Vec3 stop;
-            if (f.disp && FlyHits(a, b, &stop)) f.v = {f.v.x * 0.3f, fabsf(f.v.y) > 1 ? -f.v.y * 0.25f : 0.f, f.v.z * 0.3f}, f.turn = VAdd({0, 0, 0}, f.turn, 0.3f), f.lies = f.v.y == 0;
+            NetItem* g = NetById(f.gun);
+            const bool clear = PieceOn("THROWAS_OFF") && (!g || !UAlive(g->key) || Dist2(a, PosOf(GoPose(KeyGo(g->key)))) > 0.36f);
+            if (f.disp && FlyHits(a, b, &stop, clear)) f.v = {f.v.x * 0.3f, fabsf(f.v.y) > 1 ? -f.v.y * 0.25f : 0.f, f.v.z * 0.3f}, f.turn = VAdd({0, 0, 0}, f.turn, 0.3f), f.lies = f.v.y == 0;
             else f.at.px = b.x, f.at.py = b.y, f.at.pz = b.z;
             const float w = sqrtf(VDot(f.turn, f.turn));
             if (w > 0.01f) {

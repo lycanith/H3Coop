@@ -551,7 +551,25 @@ static const int kCatchDo = PartnerAddWhat({kCatchWhat, "bolt catch", "CATCHHAND
 // A hand closing on it, as above, is nothing the game has
 typedef void (*CatchSlapFn)(Il2CppObject*, Il2CppObject*, const MethodInfo*);
 static CatchSlapFn orig_CatchSlap = nullptr;
-static struct { bool ok = false; size_t gun = 0, index = 0, hold = 0, hangs = 0; } CS;
+static struct { bool ok = false; size_t gun = 0, index = 0, hold = 0, hangs = 0, least = 0; } CS;
+// For the copy of their gun is pulled after their hand, and its speed counts in the game's rule
+static bool CatchHandCame(NetItem& gun, Il2CppObject* trigger) {
+    if (!CS.least || !PieceOn("SLAPHAND_OFF")) return true;
+    const Vec3 least = *(Vec3*)((char*)trigger + CS.least);
+    const float want = VDot(least, least);
+    if (!(want > 1e-6f)) return true;
+    const Pose t = ReadPose(CallObj0(H.mCompTransform, trigger));
+    const Vec3 way = QRot({t.qx, t.qy, t.qz, t.qw}, least);
+    Vec3 v;
+    // An M4 wants 0.1 m/s, less than a friend's gun moves by itself against your hand: at least 0.2
+    return HandCame(gun, way, &v) && VDot(v, way) / sqrtf(want) >= fmaxf(0.6f * sqrtf(want), 0.2f);
+}
+static bool CatchByMag(Il2CppObject* other) {  // a magazine of yours on its way into their well brushes past it: on your own gun the game lets the two through each other
+    const NetItem* n = PieceOn("SLAPHAND_OFF") && UAlive(other) ? NetItemAt(CallObj0(H.mCompTransform, other)) : nullptr;
+    if (!n) return false;
+    for (int h = 0; h < 2; h++) if (g_magNat[h].mag == n->id || g_magSlide[h].mag == n->id || g_palmKeep[h].mag == n->id) return true;
+    return false;
+}
 static bool CatchSlapOn() { return CS.ok && orig_CatchSlap && CatchOn() && PieceOn("CATCHSLAP_OFF"); }
 static void hk_CatchSlap(Il2CppObject* self, Il2CppObject* other, const MethodInfo* m) {
     Il2CppObject* g = CatchSlapOn() ? RefAt(self, CS.gun) : nullptr;
@@ -563,6 +581,7 @@ static void hk_CatchSlap(Il2CppObject* self, Il2CppObject* other, const MethodIn
     if (!h) return orig_CatchSlap(self, other, m);
     bool &hangs = *(bool*)((char*)h + CS.hangs), &done = *(bool*)((char*)c + BC.done);
     if (!n) {
+        if (hangs && TouchLeftOut(self, other, "bolt catch")) return;
         const bool was = done;
         orig_CatchSlap(self, other, m);
         static int logs = 0;
@@ -572,10 +591,10 @@ static void hk_CatchSlap(Il2CppObject* self, Il2CppObject* other, const MethodIn
     const bool hung = hangs, was = done;
     hangs = true, done = false;
     orig_CatchSlap(self, other, m);
-    const bool slap = done;
+    const bool slap = done && CatchHandCame(*n, self) && !CatchByMag(other) && !(PieceOn("TOUCHTHEIRS_OFF") && TheirsTouches(other));
     hangs = hung, done = was;
     static int logs = 0;
-    if (LogMore(logs, 40)) NLOG("the bolt catch of your friend's %s was touched: %s (120)", NN(*n), slap ? "slapped, their game is asked" : "too slow or the wrong way for the game");
+    if (LogMore(logs, 40)) NLOG("the bolt catch of your friend's %s was touched by %s: %s (120)", NN(*n), UAlive(other) ? BeamName(CallObj0(H.mCompGameObject, other)).c_str() : "?", slap ? "slapped, their game is asked" : "too slow or the wrong way for the game");
     static double at = -1e9;
     if (!slap || NowSec() - at < 0.15) return;
     at = NowSec();
@@ -586,11 +605,12 @@ static void hk_CatchSlap(Il2CppObject* self, Il2CppObject* other, const MethodIn
 }
 static void InstallSlaps();  // slaps.inc
 static void InstallCatchSlap() {
+    InstallTouchRule();
     InstallSlaps();
     Il2CppClass *T = FindClass("Footlong", "BoltCatchReleaseTrigger"), *G = FindClass("Footlong", "SelfLoadingFirearm"), *C = G ? ElementClass(FieldClass(G, "boltCatches")) : nullptr, *O = C ? FieldClass(C, "boltHoldOpen") : nullptr;
     const MethodInfo* enter = T ? FindMethod(T, "OnTriggerEnter", 1) : nullptr;
     if (O && enter && MethodPtr(enter)) {
-        CS.gun = FieldOff(T, "firearm"), CS.index = FieldOff(T, "boltCatchIndex"), CS.hold = FieldOff(C, "boltHoldOpen"), CS.hangs = FieldOff(O, "_isBlocking");
+        CS.gun = FieldOff(T, "firearm"), CS.index = FieldOff(T, "boltCatchIndex"), CS.hold = FieldOff(C, "boltHoldOpen"), CS.hangs = FieldOff(O, "_isBlocking"), CS.least = FieldOff(T, "velocityThreshold");
         CS.ok = CS.gun && CS.index && CS.hold && CS.hangs;
         if (CS.ok) SwapMethodPtr(enter, (void*)hk_CatchSlap, (void**)&orig_CatchSlap);
     }

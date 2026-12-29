@@ -3,7 +3,7 @@
 // HOW A PIECE PLUGS IN (own file, included in h3coop.cpp anywhere after partner.inc; no other file to touch)
 
 enum { PH_MAG = 1, PH_SLIDE, PH_BARREL, PH_FOREGRIP, PH_ATTACH, PH_CLIP, PH_BOLT, PH_TURN, PH_ROLL = PH_TURN + 6 };  // kinds of parts (99: the tests')
-enum { PE_OPENED = 1, PE_FAR, PE_THEIRS, PE_FULL, PE_GONE, PE_PIECE, PE_HAND };      // why a hold ended
+enum { PE_OPENED = 1, PE_FAR, PE_THEIRS, PE_FULL, PE_GONE, PE_PIECE, PE_HAND, PE_DEAD };      // why a hold ended
 enum { PA_NO = 0, PA_YES = 1, PA_LATE = 2 };
 enum { PW_OK = 0, PW_OFF, PW_NOTOWNER, PW_NOTHELD, PW_EPOCH, PW_TIMEOUT, PW_GONE, PW_PIECE = 16 };
 
@@ -209,6 +209,7 @@ static void PartnerPose(Il2CppObject* ih, Il2CppObject* gp, Il2CppObject* was) {
     SafeCall(PT.mSetGrab, an, a, "putting your hand on a part");
 }
 static bool HoldStays(NetItem* gun, const PartHold& p, int hand);  // partgrip.inc
+static void GrabHeard(NetItem& gun, Il2CppObject* gp, int hand, bool on);  // partsound.inc
 static void EndHold(int hand, int why, double now) {
     if (!PartnerHolding(hand)) return;
     PartHold p = g_partHold[hand];
@@ -216,9 +217,10 @@ static void EndHold(int hand, int why, double now) {
     g_partHold[hand] = PartHold();
     PartnerPart& e = g_partnerParts[p.entry];
     if (GcHandle on = p.byGame ? 0 : p.gp ? p.gp : p.look) PartnerPose(g_netPlayer ? HandOf(g_netPlayer, hand) : nullptr, nullptr, il2cpp_gchandle_get_target(on));
-    static const char* const kWhy[] = {"", "let go", "too far away", "it isn't in their hand any more", "something else is in it", "you're not together any more", "done", "their own hand is on it"};
+    static const char* const kWhy[] = {"", "let go", "too far away", "it isn't in their hand any more", "something else is in it", "you're not together any more", "done", "their own hand is on it", "you died"};
     NetItem* gun = NetById(p.gun);
     NLOG("your hand is off the %s of your friend's %s: %s (120)", e.name, gun ? NN(*gun) : "gun", kWhy[why]);
+    if (gun && !gun->mine && why == PE_OPENED && !p.byGame && p.gp) GrabHeard(*gun, il2cpp_gchandle_get_target(p.gp), hand, false);
     if (p.puppet) PuppetEnd(hand, now);
     if (why == PE_THEIRS && HoldStays(gun, p, hand)) gun = NetById(p.gun);  // first: a piece shows nothing on a gun that's yours by now
     if (e.letGo) e.letGo(gun, p, hand, why, now);
@@ -238,6 +240,7 @@ static void BeginHold(int hand, int entry, NetItem& gun, const PartSpot& s, bool
     p.inHand = {h.px, h.py, h.pz}, p.onPart = {a.px, a.py, a.pz};
     p.puppet = !byGame && PuppetBegin(hand, gun, g_partnerParts[entry].kind, s, now);
     NLOG("your hand is on the %s of your friend's %s; it stays theirs (120)", g_partnerParts[entry].name, NN(gun));
+    if (!byGame && p.gp) GrabHeard(gun, s.gp, hand, true);
 }
 static bool GunInTheirHand(const NetItem& n) { return !n.mine && !n.lookalike && (n.kind == NK_LEFT || n.kind == NK_RIGHT) && UAlive(n.key); }
 
@@ -248,6 +251,7 @@ static bool BeamSpot(int hand, uint32_t& gun, int& entry, PartSpot& s);
 static void PartnerHand(int h, double now) {
     Il2CppObject* ih = g_netPlayer ? HandOf(g_netPlayer, h) : nullptr;
     if (!UAlive(ih)) return EndHold(h, PE_GONE, now);
+    if (PlayerDead(g_netPlayer) && PieceOn("DEADHOLD_OFF")) return EndHold(h, PE_DEAD, now);  // 0.67: shot dead, the hand stayed on the friend's gun for a second
     PartHold& p = g_partHold[h];
     Who who(PartnerHolding(h) ? p.who : 0);
     Il2CppObject* in = RefAt(ih, IT.offHoldInteractable);

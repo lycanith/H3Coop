@@ -62,7 +62,7 @@ static void RackRoundsTest(const std::function<void(bool, const char*)>& check) 
             for (int i = 0; i < 5; i++) { auto& m = n.mirror[i]; m.at = now; m.fired = i < 2 && s.fired; m.on = i == 0 ? s.ch : i == 1 ? s.br : !lifts && i - 2 < s.mag; m.def = m.on ? def : 0; m.rel = i == 0 ? Pose{0, 0, 0.1f, 0, 0, 0, 1} : i == 1 ? Pose{0, 0, 0.1f - 0.05f * s.p, 0, 0, 0, 1} : Pose{0, -0.02f * (i - 1), 0.07f, 0, 0, 0, 1}; } };
         apply(last, t0);
         for (int k = 0; (clock = t0 + k * dt) < t0 + secs + 2 * lag + 2.2; k++) { const double now = clock, t = now - t0; const bool holds = t < secs; const float p = holds ? pull(t) : 0;
-            if (holds) { LeadAt(1, n, (Il2CppObject*)g.b, (Il2CppObject*)g.fa, action, p, {0, 0, -0.05f}, false, now); std::swap(g_rs, local); SimMove(p); std::swap(g_rs, local); }
+            if (holds) { LeadAt(1, n, (Il2CppObject*)g.b, (Il2CppObject*)g.fa, action, p, {0, 0, -0.05f}, false, now, FLD(g.b, RB_POS, float)); std::swap(g_rs, local); SimMove(p); std::swap(g_rs, local); }
             to.push_back({now + lag, p});
             while (!to.empty() && to[0].first <= now) { std::swap(g_rs, theirs); const int was = g_rs.thrown, mw = g_rs.mag; if (!refuses) SimMove(to[0].second); shift = (uint8_t)(shift + mw - g_rs.mag); if (g_rs.thrown != was) outs.push_back({now + lag, was}); std::swap(g_rs, theirs); to.erase(to.begin()); }
             if (now - sent >= 0.033) { sent = now; if (rand() % 100 >= loss) back.push_back({now + lag, theirs.chamber != 0, theirs.breech != 0, theirs.thrown == 0, FLD(g.b, RB_POS, float), theirs.mag, shift}); }
@@ -92,6 +92,23 @@ static void RackRoundsTest(const std::function<void(bool, const char*)>& check) 
     { const Out o = play(0.1, 1.2, racks(2, 0.5), 3, 0, false, false, true); printf("  (a pump, its tube not to be seen into: %d other, %d too many, thrown %d, clean %d %d)\n", o.unlike, o.twice, o.thrown, o.clean, o.theirs); check(o.unlike == 0 && o.twice == 0 && o.thrown == 2 && o.clean && o.theirs, "3430: a pump: the next one comes up out of the tube at once"); }
     { const Out o = play(0.1, 0.6, racks(1, 0.5), 3, 0, false, true, false); check(o.clean && o.theirs && o.maxFly == (PieceOn("RACKROUNDS_OFF") ? 1 : 0), "3431: their slide didn't move at all: the round you saw fly is gone again and theirs is back in the chamber"); }
 
+    for (bool action : {false, true}) {   // 5991-5994: CHAMBERLIES_OFF
+        RrGun g = MakeRrGun(action); FObj* mg = MakeItem("Item_Mag", {0, -0.05f, 0}, 0); g_net.clear(); g_net.emplace_back(); NetItem& n = g_net.back(); n.id = 4702; n.kind = NK_RIGHT; n.key = (Il2CppObject*)VrbOf(g.st);
+        n.magsArr = il2cpp_gchandle_new((Il2CppObject*)MkArray({CompOf(mg->go, &kMagazine)}), false); n.mirror.assign(5, NetItem::Mirror{}); n.rounds.assign(1, NetItem::RoundList(3, {def, false}));
+        for (int i = 0; i < 5; i++) if (i != 1) n.mirror[i].on = true, n.mirror[i].def = def, n.mirror[i].rel = {0, 0, 0.1f - 0.01f * i, 0, 0, 0, 1};
+        int thrown = 0, fed = 0; bool rests = true, shut = false; const double t0 = clock;
+        for (int k = 0; k < 90; k++) { const double t = k / 90.0; const float p = t < 0.2 ? 0.8f + (float)t : t < 0.4 ? 1.f : fmaxf(0.f, 1 - (float)(t - 0.4) * 5); clock = t0 + t; LeadAt(1, n, (Il2CppObject*)g.b, (Il2CppObject*)g.fa, action, p, {0, 0, -0.05f}, false, clock, 0.8f); LeadsFrame(clock, 1 / 90.f);
+            thrown = std::max(thrown, (int)g_fly.size()); fed = std::max(fed, g_lead[1].fed); if (p > 0.1f) rests &= g_lead[1].on && fabsf(g_lead[1].is.pz - 0.1f) < 0.0005f; shut = g_lead[1].r.st == RR_SHUT; }
+        check(!thrown && !fed && rests && shut, action ? "5992: ...a bolt action's just the same" : "5991: a round was laid into the chamber of your friend's open gun, then you pull its slide off the catch: the round stays there, no imaginary one flies out (120)");
+        thrown = 0; for (int k = 0; k < 40; k++) { clock += 1 / 90.0; LeadAt(1, n, (Il2CppObject*)g.b, (Il2CppObject*)g.fa, action, fminf(1.f, k / 20.f), {0, 0, -0.05f}, false, clock, 0); LeadsFrame(clock, 1 / 90.f); thrown = std::max(thrown, (int)g_fly.size()); }
+        check(thrown == 1, action ? "5994: ...and the bolt" : "5993: ...shut on it, the next pull throws it out as ever (120)"); RoundsForget(); g_net.clear(); Kill(g.st->go); Kill(mg->go); clock += 5; }
+    {   // 5995: THROWAS_OFF
+        Vec3 v[2], w[2]; for (int action = 0; action < 2; action++) { RrGun g = MakeRrGun(action); FObj* mg = MakeItem("Item_Mag", {0, -0.05f, 0}, 0); g_net.clear(); g_net.emplace_back(); NetItem& n = g_net.back(); n.id = 4703; n.kind = NK_RIGHT; n.key = (Il2CppObject*)VrbOf(g.st);
+            n.magsArr = il2cpp_gchandle_new((Il2CppObject*)MkArray({CompOf(mg->go, &kMagazine)}), false); n.mirror.assign(5, NetItem::Mirror{}); n.mirror[0].on = true; n.mirror[0].def = def; n.mirror[0].rel = {0, 0, 0.5f, 0, 0, 0, 1};
+            for (int k = 0; k < 60 && g_fly.empty(); k++) { clock += 1 / 90.0; const float a = k / 90.f * 2; g.st->go->rot = {0, sinf(a / 2), 0, cosf(a / 2)}; LeadAt(1, n, (Il2CppObject*)g.b, (Il2CppObject*)g.fa, action, fminf(1.f, k / 50.f), {0, 0, -0.05f}, false, clock, 0); }
+            const Pose at = GoPose(KeyGo(n.key)); const Quat back = QInv({at.qx, at.qy, at.qz, at.qw}); v[action] = g_fly.empty() ? Vec3{} : QRot(back, g_fly[0].v); w[action] = g_fly.empty() ? Vec3{} : g_fly[0].turn; RoundsForget(); g_net.clear(); Kill(g.st->go); Kill(mg->go); clock += 5; }
+        printf("  (turning at 2 radians/s, the round 0.46 m from its middle: thrown %.2f %.2f %.2f, a bolt action's %.2f %.2f %.2f)\n", v[0].x, v[0].y, v[0].z, v[1].x, v[1].y, v[1].z);
+        check(fabsf(v[0].x - (0.7f * 1.5f + 2 * 0.4575f)) < 0.08f && fabsf(v[1].x - 2) < 0.03f && fabsf(w[0].y - 1.5f * 2 * 6.2832f - 2) < 0.1f, "5995: thrown out of a gun that turns, a round gets that movement too, as the game throws it (120)"); }
     {   // 3464: theirs is a bit behind yours in the air (FLYON_OFF)
         FObj* r = MakeItem("Item_Round", {0, 0, 0}, 0); g_net.clear(); g_net.emplace_back(); NetItem& x = g_net.back(); x.id = 4990; x.kind = NK_WORLD; x.defHash = def; x.key = (Il2CppObject*)VrbOf(r); x.madeAt = clock + 0.1; g_fly.clear();
         Fly f; f.gun = 1; f.def = def; f.since = clock; f.v = {2, 2, 0}; f.at = {0, 0, 0, 0, 0, 0, 1}; f.disp = NewRoundDisplay(def, false); FObj* d = DisplayGoOf((FObj*)il2cpp_gchandle_get_target(f.disp)); g_fly.push_back(f);
@@ -106,9 +123,10 @@ static void RackRoundsTest(const std::function<void(bool, const char*)>& check) 
     LD.offData = O_ROUND_DATA; LD.offTarget = 0x28; LD.offUnder = 0x20; LD.Mag = (Il2CppClass*)&kMagazine; LD.Clip = nullptr; LD.mMagBlocked = nullptr; LD.mMagCan = MI(RRT_MAGCAN); LD.offMagSlide = 0x70; PT.offAnimator = 0x38; PT.offOnGp = 0x20; PT.mSetGrab = MI(RRT_SETGRAB);
     struct Seen { bool hand = false, wentOn = false, back = false, clean = false; int two = 0, none = 0; };
     enum { A_YES, A_NO, A_DROPS };
+    static bool lost; lost = false;  // its animator was never told where a round lines up
     auto load = [&](double lag, int answer, bool bunch, bool chamber) {
         Seen s; RrGun g = MakeRrGun(false); FObj *mg = MakeItem("Item_Mag", {0, -0.05f, 0}, 0), *r = MakeItem("Item_Round", {0, 0, 0.2f}, 0), *rend = New(&kRend), *an = New(&kHandAn), *grip = New(&kObj), *own = New(&kObj), *ins = New(&kInsAnim), *tr = New(&kTr), *trig = New(&kTrig), *ref = New(&kObj); rend->go = r->go; r->go->comps.push_back(rend); tr->pos = {0, 0, 0.1f};
-        FLD(ins, IA_GRAB, FObj*) = grip; FLD(ins, IA_TR, FObj*) = tr; FLD(g_hand[1], 0x38, FObj*) = an; FLD(an, 0x20, FObj*) = own; FLD(trig, 0x28, FObj*) = ref; FObj* mag = CompOf(mg->go, &kMagazine); FLD(mag, 0x70, FObj*) = ins; FObj* ch = FLD(g.st->go->barrel, O_BARREL_CHAMBER, FObj*); FLD(ch, 0x40, FObj*) = ins; FLD(ch, 0x48, FObj*) = tr; FLD(ref, 0x20, void*) = chamber ? g.fa : mag; trig->go = g.st->go;
+        FLD(ins, IA_GRAB, FObj*) = grip; if (!lost) FLD(ins, IA_A, FObj*) = FLD(ins, IA_B, FObj*) = own; FLD(ins, IA_TR, FObj*) = tr; FLD(g_hand[1], 0x38, FObj*) = an; FLD(an, 0x20, FObj*) = own; FLD(trig, 0x28, FObj*) = ref; FObj* mag = CompOf(mg->go, &kMagazine); FLD(mag, 0x70, FObj*) = ins; FObj* ch = FLD(g.st->go->barrel, O_BARREL_CHAMBER, FObj*); FLD(ch, 0x40, FObj*) = ins; FLD(ch, 0x48, FObj*) = tr; FLD(ref, 0x20, void*) = chamber ? g.fa : mag; trig->go = g.st->go;
         if (bunch) { NA.throwableType = (Il2CppObject*)&kReachT; NA.offThrowGroup = 0x38; FLD(CompOf(r->go, &kReachT), 0x38, FObj*) = New(&kCompound); FLD(CompOf(r->go, &kReachT), 0x38, FObj*)->go = r->go; }
         g_net.clear(); g_net.emplace_back(); NetItem& n = g_net.back(); n.id = 4801; n.kind = NK_RIGHT; n.key = (Il2CppObject*)VrbOf(g.st); n.magsArr = il2cpp_gchandle_new((Il2CppObject*)MkArray({mag}), false); n.mirror.assign(5, NetItem::Mirror{}); g_held[1].vrb = (Il2CppObject*)VrbOf(r); g_held[0] = {};
         const double dt = 1.0 / 90, t0 = NowSec(); g_handLoads.clear(); FObj* round = CompOf(r->go, &kRoundC); LoadHandAsk(n, (Il2CppObject*)trig, (Il2CppObject*)round, def, 7); bool told = false, there = false;
@@ -126,5 +144,6 @@ static void RackRoundsTest(const std::function<void(bool, const char*)>& check) 
     { const Seen s = load(0.1, A_DROPS, false, false); check(s.back && s.clean, "3436: you let go of it before the answer: it falls and can be seen"); }
     { g_rrMagTakes = false; const Seen s = load(0.1, A_NO, false, false); g_rrMagTakes = true; check(!s.hand && s.back && s.clean, "3437: a full magazine: your hand doesn't even begin"); }
     { const Seen s = load(0.05, A_YES, false, true); check(!s.hand && s.wentOn && s.clean && s.two == 0, "3438: into a chamber that may be shut: your hand goes along once their yes is there"); }
+    { lost = true; const Seen s = load(0.05, A_YES, false, true); lost = false; check(!s.hand && s.clean, "6031: a chamber that was never told where a round lines up: it goes in without the hand, and nothing fails (120)"); }
     LD = ldWas; PT = ptWas; HLD = hldWas; AC = acWas; g_netPlayer = playerWas; g_held[0] = held0, g_held[1] = held1; FLD(g_hand[1], 0x38, FObj*) = gripWas; NA = naWas; RD = rdWas; RK = rkWas; BO = boWas; U.rendererType = uWas; g_rs = rsWas; g_mSphereCast = castWas; il2cpp_runtime_invoke = invWas; g_net.clear();
 }

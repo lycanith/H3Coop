@@ -1225,7 +1225,7 @@ static void OnPuppetMsg(const std::string& msg) {
         strength = fminf(1.f, fmaxf(0.f, strength)), secs = fminf(1.f, fmaxf(0.f, secs));
         for (int h = 0; h < 2; h++) {
             Il2CppObject* ih = (bits >> h & 1) && MyPuppet(h, nullptr) && g_myPup[h].who == g_who && g_netPlayer ? HandOf(g_netPlayer, h) : nullptr;
-            if (!UAlive(ih) || !PU.mBuzz) continue;
+            if (!UAlive(ih) || !PU.mBuzz || OwnBuzzHad(h, now)) continue;  // you've felt it: partsound.inc
             g_handBusy[h] = now;  // ForeignBuzz: this one is for you
             void* a[2] = {&strength, &secs};
             SafeCall(PU.mBuzz, ih, a, "vibration from your friend's gun");

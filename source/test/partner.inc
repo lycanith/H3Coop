@@ -91,6 +91,8 @@ static void GripsTest(const std::function<void(bool, const char*)>& check) {
         fresh(); FLD(slide, 0x20, char*) = MkList({InterOf(gun[0])}); closed[1] = true; to(1, 0.15f); g_gripGift = {}; g_gripGift.id = 1301; g_gripGift.until = NowSec() + 2; g_gripGift.on[1] = true; g_gripGift.gp[1] = (Il2CppObject*)slide; PartGripFrame(NowSec());
         check(PartnerHolding(1) && on(1) == slide && g_partHold[1].entry != kGripPart, "5950: your friend takes the main grip while you have the gun by its slide: it's theirs, and your hand stays on the slide (120, HOLDSTAY_OFF)");
         g_gripGift = {}; g_pt.part = g_pt.gp = nullptr; EndHold(1, PE_GONE, NowSec());
+        { fresh(); const auto dWas = R.offDead; auto pWas = g_netPlayer; g_netPlayer = (Il2CppObject*)g_player; R.offDead = 0x97; const auto bWas = FLD(g_player, 0x97, uint8_t); FLD(g_player, 0x97, uint8_t) = 0; const bool held = take(1, 0.29f); FLD(g_player, 0x97, uint8_t) = 1; frame();
+          check(held && !PartnerHolding(1), "6030: you die with your hand on their gun: it lets go at once (120, DEADHOLD_OFF)"); FLD(g_player, 0x97, uint8_t) = bWas; R.offDead = dWas; g_netPlayer = pWas; open(1); EndHold(1, PE_GONE, NowSec()); }
     }
     // ==== handed over: your hand on the main grip, theirs only on the foregrip (what 8) ====
     Drop(0); Drop(1); FLD(g_hand[0], 0x88, FObj*) = FLD(g_hand[1], 0x88, FObj*) = nullptr; FLD(g_hand[0], O_HOLD_IN, FObj*) = FLD(g_hand[1], O_HOLD_IN, FObj*) = nullptr; open(0); open(1); setup(); M.out.clear(); g_partnerReqs.clear(); g_partnerDone.clear(); grabs = 0;

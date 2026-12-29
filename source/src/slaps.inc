@@ -69,7 +69,9 @@ static NetItem* SlapGun(int k, Il2CppObject* self, int* nth) {  // the gun in th
 template <int K> static void hk_Slap(Il2CppObject* self, Il2CppObject* other, const MethodInfo* m) {
     int nth = 0;
     NetItem* n = SlapsOn(K) ? SlapGun(K, self, &nth) : nullptr;
+    if (!n && TouchLeftOut(self, other, g_slaps[K].says)) return;
     if (!n) return g_slaps[K].orig(self, other, m);
+    if (PieceOn("TOUCHTHEIRS_OFF") && TheirsTouches(other)) return;
     Wr w;
     w.u8((uint8_t)nth);
     const bool slap = SlapTried(K, self, other, m, w);

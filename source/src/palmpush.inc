@@ -79,6 +79,7 @@ static void PalmPushFrame(double now) {
             if (Dist2(GetPos(KeyTransform(n.key)), is) > 1.2f * 1.2f || !PushMeets(n, is, 0.07f, &at)) continue;
             const Vec3 to = VAdd(at, is, -1.f);
             if (HrLen(to) > 0.01f && VDot(to, way) <= 0) continue;  // it's behind the hand: something else stops it
+            if (SlapSpot(n, is)) break;  // a slap, not a press
             PushTake(h, n, at, is, HrAdd({0, 0, 0}, way, 1 / deep));
             break;
         }

@@ -30,6 +30,13 @@ static void CasingTest(const std::function<void(bool, const char*)>& check) {
     g_casings = theirs; if (made) made->go->pos = {801.3f, 0, 0.5f}; if (!lies.empty()) { Rd r(lies); r.u8(); FriendCasingLies(r); } float most = 0; Vec3 last = made ? made->go->pos : Vec3{}; for (int i = 0; i < 30; i++) { step(0.011f); if (made) most = fmaxf(most, fabsf(made->go->pos.x - last.x)), last = made->go->pos; }
     printf("  (it slid to %.3f %.3f, at most %.3f m a frame)\n", last.x, last.z, most); check(fabsf(last.x - 801) < 0.005f && fabsf(last.z - 0.5f) < 0.005f && most < 0.05f, "3846: ...and theirs slides there here: it lies in the same place for both of you (68)");
     if (made) made->go->pos = {801.3f, 0, 0.5f}; if (!lies.empty()) { std::string other = lies; other[1] ^= 0x40; Rd r(other); r.u8(); FriendCasingLies(r); } step(0.3f); check(made && fabsf(made->go->pos.x - 801.3f) < 0.001f, "3847: ...another casing's place moves nothing (68)");
+    if (made) {   // 6020, 6021: it falls through the floor here (CASINGFLOOR_OFF)
+        auto castWas = g_mSphereCast; auto maskWas = g_bodyMask; auto posWas = H.mRbSetPos; H.mRbSetPos = nullptr; g_bodyMask = 1; g_mSphereCast = MI(+[](Vec3 a, float, Vec3 d, void* h, float len, int, int, const MethodInfo*) { const float t = d.y < 0 ? a.y / -d.y : 1e9f; if (a.y < 0 || t > len) return false; float* f = (float*)h; f[3] = 0, f[4] = 1, f[5] = 0, f[7] = t; return true; });
+        g_casings.clear(); FObj* h = hull({820, 1, 0}); g_casings.push_back({il2cpp_gchandle_new((Il2CppObject*)h, false), 0, 0, NowSec(), true, true}); Casing& c = g_casings[0]; float low = 1; lin = {0, -4, 0};
+        for (int i = 0; i < 16; i++) { h->go->pos.y -= 0.09f; CasingLives(c, (Il2CppObject*)h, NowSec()); low = fminf(low, h->go->pos.y); }
+        check(low > 0 && c.saved > 0, "6020: a friend's casing that goes through the floor here is held by it (68, CASINGFLOOR_OFF)");
+        const int n = c.saved; h->go->pos = {820, 0.004f, 0}; c.last = h->go->pos; for (int i = 0; i < 20; i++) h->go->pos.x += 0.02f, CasingLives(c, (Il2CppObject*)h, NowSec()); check(c.saved == n && fabsf(h->go->pos.x - 820.4f) < 0.001f, "6021: ...one that rolls along it isn't touched (68)");
+        g_casings.clear(); g_mSphereCast = castWas, g_bodyMask = maskWas, H.mRbSetPos = posWas; lin = {0, 0, 0}; }
     if (made) {   // 3860-3862: CASINGPICK_OFF
         g_casings.clear(); FObj *a = hull({810, 0, 0}), *b = hull({811, 0, 0}); const uint32_t def = DefHashCached((Il2CppObject*)FLD(FLD(a, O_ROUND_DATA, FObj*), O_RD_DEF, FObj*));
         for (FObj* h : {a, b}) { g_casings.push_back({il2cpp_gchandle_new((Il2CppObject*)h, false), 0, 0, NowSec(), true, true}); g_casings.back().no = h == a ? 7 : 8; g_casings.back().who = (uint8_t)g_who; }
