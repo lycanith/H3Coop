@@ -3,8 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev --local",
-    "test": "node test.mjs"
+    "dev": "wrangler dev --local"
   },
   "devDependencies": {
     "wrangler": "4.177.0"

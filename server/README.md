@@ -2,16 +2,9 @@
 
 A small Cloudflare Worker that introduces players to each other. Once they're connected, it's out of the picture. It also keeps the list of public lobbies.
 
-## Try it
-
-With Node.js 22.19 or newer:
-
-    npm ci
-    node test.mjs
-
 ## Run your own
 
-`npx wrangler deploy`, then put your address into `kMeetUrl` in `source/src/meet.inc` and build the mod.
+With Node.js 22.19 or newer: `npm ci`, `npx wrangler deploy`, then put your address into `kMeetUrl` in `source/src/meet.inc` and build the mod.
 
 Without any keys, players can only connect directly. Add more with `npx wrangler secret put NAME`:
 
