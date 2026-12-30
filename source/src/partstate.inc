@@ -620,6 +620,42 @@ static float StateTheirs(uint32_t gun, int kind, int index) {  // where theirs i
     return a.v[0];
 }
 
+// Its lever keeps the bolt from going back further than 66 mm, on one's own gun and in the holder's game
+static float BoltBlocked(NetItem& gun, Il2CppObject* firearm, float from, float end) {
+    static struct { bool tried = false; size_t events = 0, pos = 0, way = 0, which = 0, props = 0, caught = 0; int size = 0; const MethodInfo* mIf = nullptr; } BB;
+    if (!UAlive(firearm) || !SafetyOn() || !SF.places || !PieceOn("BOLTBLOCK_OFF")) return end;
+    if (!BB.tried) {
+        BB.tried = true;
+        Il2CppClass *S = FindClass("Footlong.FirearmModules", "FireControlGroup/SelectorPosition"), *V = S ? ElementClass(FieldClass(S, "boltBlockEvents")) : nullptr;
+        if (V) BB.events = FieldOff(S, "boltBlockEvents"), BB.caught = FieldOff(S, "forciblyEngagedBoltCatches"), BB.pos = FieldOff(V, "_boltPosNrm"), BB.way = FieldOff(V, "_directionality");
+        Il2CppClass* W = V ? ElementClass(FieldClass(S, "selectorProperties")) : nullptr;  // each block has a property that may ask something: a cocked hammer, say
+        if (W) BB.which = FieldOff(S, "boltBlockEventPropertyIndices"), BB.props = FieldOff(S, "selectorProperties"), BB.mIf = FindMethod(W, "CheckConditionals", 1), BB.size = (int)FieldOff(W, "conditionals") - 0x10 + 8;
+        LOG("a safety that blocks the bolt blocks it under your hand on a friend's gun too: %s (120)", BB.events && BB.pos && BB.way && BB.which && BB.props && BB.mIf ? "yes" : "no, something wasn't found");
+    }
+    if (!BB.events || !BB.pos || !BB.way || !BB.which || !BB.props || !BB.mIf) return end;
+    Il2CppObject *g = RefAt(firearm, SF.gFcg), *set = g ? RefAt(g, SF.fSet) : nullptr;
+    void* all = set ? RefAt(set, SF.setAll) : nullptr;
+    for (uint32_t i = 0, n = all ? il2cpp_array_length(all) : 0; i < n && i < 4; i++) {
+        Il2CppObject* s = (Il2CppObject*)ArrayAt(all, i);
+        void* places = s ? RefAt(s, SF.places) : nullptr;
+        const int at = (int)roundf(StateTheirs(gun.id, SK_SELECTOR, (int)i));
+        if (!places || at < 0 || at >= (int)il2cpp_array_length(places)) continue;
+        Il2CppObject* p = (Il2CppObject*)ArrayAt(places, (uint32_t)at);
+        // a Skorpion on safe: the selector holds its bolt catch up, and that keeps a closed bolt shut; no other gun has it
+        if (void* c = p && BB.caught ? RefAt(p, BB.caught) : nullptr; c && il2cpp_array_length(c) && from < 0.02f) end = fminf(end, 0.01f);
+        void *ev = p ? RefAt(p, BB.events) : nullptr, *which = p ? RefAt(p, BB.which) : nullptr, *props = p ? RefAt(p, BB.props) : nullptr;
+        for (uint32_t k = 0, c = ev ? il2cpp_array_length(ev) : 0; k < c && k < 8; k++) {
+            Il2CppObject* e = (Il2CppObject*)ArrayAt(ev, k);
+            const float to = e && *(int*)((char*)e + BB.way) != 2 ? FloatAt(e, BB.pos) : end;  // 2: only on its way forward
+            const int q = which && k < il2cpp_array_length(which) ? ((int*)((char*)which + 0x20))[k] : -1;
+            if (!props || q < 0 || q >= (int)il2cpp_array_length(props) || !(to >= 0) || to >= end) continue;
+            void* a[1] = {g};
+            if (!BoxedTrue(SafeInvoke(BB.mIf, (char*)props + 0x20 + q * BB.size, a, "does a safety block the bolt"))) continue;
+            if (from <= to + 0.02f) end = fminf(end, to);
+        }
+    }
+    return end;
+}
 // How a part of theirs was shown to you as your hand moved it, in whole places (a trapdoor: 1 open); -1: not known
 static int StateSeen(uint32_t gun, int kind, int index) {
     auto f = g_state.find(gun);
@@ -1043,7 +1079,7 @@ static void DoorLead(int hand, NetItem& n, Vec3 to, bool first, double now) {
 enum { PH_HAMMER = PH_TURN + 4, kHammerWhat = 18, HW_HAND = 16 };
 static struct {
     bool tried = false, ok = false;
-    size_t gp = 0, vec = 0, trs = 0, tr = 0, has[2] = {}, at[3] = {};  // at: safe, half cock, cocked; has: the first two may be missing
+    size_t gp = 0, vec = 0, trs = 0, tr = 0, has[2] = {}, at[3] = {}, applied = 0;  // at: safe, half cock, cocked; has: the first two may be missing
     const MethodInfo *mSet = nullptr, *mPos = nullptr, *mSound[3] = {};
 } HM;
 static bool HammerOn() {
@@ -1054,7 +1090,7 @@ static bool HammerOn() {
     if (C && A) {
         HM.gp = FieldOff(C, "_grabPoint"), HM.vec = FieldOff(C, "_cockVector"), HM.trs = FieldOff(C, "_transforms"), HM.tr = FieldOff(A, "transform");
         HM.has[0] = FieldOff(C, "_hasSafePos"), HM.has[1] = FieldOff(C, "_hasHalfCock"), HM.at[0] = FieldOff(C, "_safePos"), HM.at[1] = FieldOff(C, "_halfCockPos"), HM.at[2] = FieldOff(C, "_cockedPos");
-        HM.mSet = FindMethod(C, "SetPosition", 1), HM.mPos = FindMethod(A, "SetPos", 1);
+        HM.mSet = FindMethod(C, "SetPosition", 1), HM.mPos = FindMethod(A, "SetPos", 1), HM.applied = AppliedPos(A);
         HM.mSound[0] = FindMethod(C, "PlaySafeSound", 0), HM.mSound[1] = FindMethod(C, "PlayHalfCockSound", 0), HM.mSound[2] = FindMethod(C, "PlayCockSound", 1);
         HM.ok = HM.gp && HM.vec && HM.trs && HM.tr && HM.has[0] && HM.has[1] && HM.at[0] && HM.at[1] && HM.at[2] && HM.mSet && HM.mPos;
     }
@@ -1065,7 +1101,7 @@ static void HammerDraw(Il2CppObject* h, float at) {
     void* all = HM.ok && h ? RefAt(h, HM.trs) : nullptr;
     void* a[1] = {&at};
     for (uint32_t i = 0, c = all ? il2cpp_array_length(all) : 0; i < c && i < 8; i++)
-        if (Il2CppObject* t = (Il2CppObject*)ArrayAt(all, i)) if (UAlive(RefAt(t, HM.tr))) SafeCall(HM.mPos, t, a, "showing a hammer");
+        if (Il2CppObject* t = (Il2CppObject*)ArrayAt(all, i)) if (UAlive(RefAt(t, HM.tr))) SetPosAgain(t, HM.mPos, HM.applied, a, "showing a hammer");
 }
 static Il2CppObject* HammerAt(uint32_t id, int index) {
     auto f = PST.tried && HammerOn() ? g_state.find(id) : g_state.end();
@@ -1101,7 +1137,7 @@ static bool HammerReach(NetItem& gun, Vec3 hand, PartSpot& s) {
     float best = 1e9f;
     for (int i = 0; i < 4; i++) {
         Il2CppObject *h = HammerAt(gun.id, i), *gp = h ? RefAt(h, HM.gp) : nullptr;
-        if (!UAlive(gp) || StateTheirs(gun.id, SK_HAMMER, i) >= FloatAt(h, HM.at[2]) - 0.01f) continue;  // cocked: nothing left to pull
+        if (!UAlive(gp) || ReachSkips(gp) || StateTheirs(gun.id, SK_HAMMER, i) >= FloatAt(h, HM.at[2]) - 0.01f) continue;  // cocked: nothing left to pull
         void* all = RefAt(h, HM.trs);
         Il2CppObject *a = all && il2cpp_array_length(all) ? (Il2CppObject*)ArrayAt(all, 0) : nullptr, *t = a ? RefAt(a, HM.tr) : nullptr;
         const Vec3 at = GetPos(CallObj0(H.mCompTransform, gp));
@@ -1125,6 +1161,7 @@ static void HammerHeldBy(NetItem& gun, PartHold& p, int hand, double now) {
     m.most = fmaxf(m.most, x);
     const int step = HammerPassed(h, m.most);
     const float held = step ? HammerPlace(h, step) : 0;
+    x = HammerFeel(h, x, HM.has, HM.at);  // insides.inc
     if (x < held) x = held;  // the sear has it
     if (step > m.asked && !PuppetHere(hand, gun.id)) {  // this very hand
         Wr w;
@@ -1193,7 +1230,7 @@ static bool CoverReach(NetItem& gun, Vec3 hand, PartSpot& s) {
         for (uint32_t k = 0; k < 4; k++) {
             char* p = CoverPoint(c, k);
             Il2CppObject* gp = p ? *(Il2CppObject**)(p + DC.gp - 1) : nullptr;
-            if (!UAlive(gp) || !CoverWay(p, at)) continue;
+            if (!UAlive(gp) || ReachSkips(gp) || !CoverWay(p, at)) continue;
             Il2CppObject* t = CallObj0(H.mCompTransform, gp);
             const Vec3 w = GetPos(t);
             if (!UAlive(t) || Dist2(w, hand) >= best) continue;

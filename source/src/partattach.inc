@@ -364,7 +364,7 @@ static Il2CppObject* AttachGrip(Il2CppObject* a, Vec3 hand, Vec3* where) {  // t
     ListAt(list, 0, &n);
     for (int i = 0; i < n && i < 16; i++) {
         Il2CppObject *g = ListAt(list, i, &n), *go = UAlive(g) ? CallObj0(H.mCompGameObject, g) : nullptr;
-        if (!UAlive(go) || !GoActive(go)) continue;
+        if (!UAlive(go) || ReachSkips(g) || !GoActive(go)) continue;
         Vec3 p = GetPos(CallObj0(H.mCompTransform, g));
         void* arg[1] = {&hand};
         if (Il2CppObject* b = AO.mNearest ? SafeInvoke(AO.mNearest, g, arg, "looking for a grip") : nullptr) memcpy(&p, (char*)b + 0x10, sizeof(float) * 3);

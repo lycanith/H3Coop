@@ -108,6 +108,9 @@ struct MyLook {
     float from = 0, to = 0, secs = 0;     // on its way by itself (goes)
     float scale = 1;
     double since = -1e9;
+    bool springs = false;                 // a folding stock on its way back to the catch it's near (to), let go of
+    float margin = 1, whole = 1;
+    double step = 0;
 };
 static MyLook g_myLook[2];
 static bool PartIsOn(int kind, Il2CppObject* o, Il2CppObject* gp) {  // is that grab point the one that works it
@@ -129,7 +132,18 @@ static float StockStep(Il2CppObject* o, float v) {  // where it goes when it's l
         if (const float s = ((float*)((char*)all + 0x20))[i]; fabsf(s - v) < d) best = s, d = fabsf(s - v);
     return best;
 }
-// A stock on its hinge: how far your hand has turned it since the last frame, 0 to 1
+// A stock on its hinge
+static Vec3 FoldFrom(Il2CppObject* o, int h) {
+    Il2CppObject *ih = PST.mTip && g_netPlayer && PieceOn("FOLDREF_OFF") ? HandOf(g_netPlayer, h) : nullptr, *gp = g_partHold[h].gp ? il2cpp_gchandle_get_target(g_partHold[h].gp) : nullptr;
+    void* all = UAlive(ih) && gp ? RefAt(o, PL.fGps) : nullptr;
+    for (uint32_t i = 0, c = all ? il2cpp_array_length(all) : 0; i < c && i < 8; i++) {
+        char* e = (char*)all + 0x20 + i * 0x18;
+        if (*(Il2CppObject**)e != gp) continue;
+        void* a[1] = {e + 8};
+        if (Il2CppObject* t = SafeInvoke(PST.mTip, ih, a, "a hand's reference point"); UAlive(t)) return GetPos(t);
+    }
+    return PosOf(PartnerHandPose(h));
+}
 static bool FoldHand(Il2CppObject* o, int h, Vec3* at, Vec3* axis, float* whole) {
     Il2CppObject *t = RefAt(o, PL.fTr), *up = UAlive(t) && H.mGetParent ? CallObj0(H.mGetParent, t) : nullptr;
     const Vec3 turn = *(Vec3*)((char*)o + PL.fTurn);
@@ -137,7 +151,7 @@ static bool FoldHand(Il2CppObject* o, int h, Vec3* at, Vec3* axis, float* whole)
     if (!UAlive(up) || !(*whole > 1 && *whole < 720)) return false;
     const Pose hinge = {GetPos(t).x, GetPos(t).y, GetPos(t).z, GetRot(up).x, GetRot(up).y, GetRot(up).z, GetRot(up).w};
     *axis = QRot(*(Quat*)((char*)o + PL.fStart), {turn.x / *whole, turn.y / *whole, turn.z / *whole});
-    *at = InPose(hinge, PosOf(PartnerHandPose(h)));
+    *at = InPose(hinge, FoldFrom(o, h));
     return true;
 }
 static float TurnAbout(Vec3 a, Vec3 b, Vec3 axis) {  // degrees from a to b
@@ -157,6 +171,38 @@ static bool FoldLocked(Il2CppObject* o, float v, float whole, float* nearest) { 
         locked = d * whole <= fmaxf(FloatAt(l, PL.lMargin), 0.5f) && *(bool*)((char*)l + PL.lManual);
     }
     return locked;
+}
+// Let go of near one of its places a folding stock goes there by itself
+static float FoldSpring(float from, float to, float whole, float margin, float dt) {
+    const float d = fabsf(to - from), by = 180.f / whole * (1.f - 0.5f * fminf(1.f, margin > 0.01f ? d * whole / margin : 1.f)) * dt;
+    return d <= by ? to : from + (to > from ? by : -by);
+}
+static bool FoldCatch(Il2CppObject* o, float v, float whole, float* to, float* margin) {  // the place it goes to from here, if any
+    void* all = RefAt(o, PL.fLocks);
+    float d = 1e9f;
+    for (uint32_t i = 0, c = all ? il2cpp_array_length(all) : 0; i < c && i < 8; i++) {
+        Il2CppObject* l = (Il2CppObject*)ArrayAt(all, i);
+        const float off = l ? fabsf(FloatAt(l, PL.lPos) - v) : 1e9f;
+        if (l && off < d && off * whole <= FloatAt(l, PL.lMargin)) d = off, *to = FloatAt(l, PL.lPos), *margin = FloatAt(l, PL.lMargin);
+    }
+    return d < 1e8f;
+}
+static void FoldLetGo(int h, MyLook& l, double now) {  // every picture
+    if (l.kind != SK_FOLD || !PieceOn("FOLDBACK_OFF")) return;
+    if (l.pulls && now - l.since > 0.03) {  // your hand was on it a moment ago
+        l.pulls = l.free = false;
+        auto f = g_state.find(l.gun);
+        Il2CppObject* o = nullptr;
+        if (f != g_state.end()) for (auto& s : f->second.parts) if (s.kind == SK_FOLD && s.index == l.index) o = StateObj(s);
+        l.whole = o ? VLen(*(Vec3*)((char*)o + PL.fTurn)) : 0;
+        l.springs = l.whole > 1 && l.whole < 720 && FoldCatch(o, l.from, l.whole, &l.to, &l.margin) && fabsf(l.to - l.from) > 1e-4f, l.step = now;
+    }
+    if (!l.springs) return;
+    NetItem* n = NetById(l.gun);
+    if (!n || n->mine) return void(l = MyLook());
+    l.from = FoldSpring(l.from, l.to, l.whole, l.margin, (float)fmin(now - l.step, 0.05)), l.step = now;
+    LeadSet(h, l.gun, SK_FOLD, l.index, l.from, StateTheirs(l.gun, SK_FOLD, l.index), 1, now);
+    if (l.from == l.to) l.springs = false;
 }
 static void PartGoes(MyLook& l, float from, float to, float secs, double now) { l.goes = true, l.from = from, l.to = to, l.secs = secs, l.since = now; }
 static void PartLookHeld(NetItem& gun, PartHold& p, int h, double now) {  // every frame your hand is a real one on their gun
@@ -191,7 +237,7 @@ static void PartLookHeld(NetItem& gun, PartHold& p, int h, double now) {  // eve
             Vec3 at, axis;
             float whole, rest = 0;
             if (!FoldHand(o, h, &at, &axis, &whole)) return;
-            if (now - l.since > 0.1) l.pulls = l.free = false;  // a new hold
+            if (now - l.since > 0.1 || l.springs) l.pulls = l.free = l.springs = false;  // a new hold
             l.since = now;
             const float is = l.pulls ? l.from : LeadOr(gun.id, s.kind, s.index, theirs);
             const bool shut = FoldLocked(o, is, whole, &rest) && !HandButton(h, 0, now) && !HandButton(h, 1, now) && !l.free;
@@ -234,6 +280,7 @@ static void PartLookFrame(double now) {  // what goes on by itself, also when th
     }
     for (int h = 0; h < 2; h++) {
         MyLook& l = g_myLook[h];
+        FoldLetGo(h, l, now);
         if (!l.goes) continue;
         NetItem* n = NetById(l.gun);
         if (!n || n->mine) { l = MyLook(); continue; }

@@ -116,13 +116,19 @@ static float CylShownOpen(Il2CppObject* c) {
     const float w = fabsf(q.w), deg = 2 * atan2f(sqrtf(q.x * q.x + q.y * q.y + q.z * q.z), w) * 57.29578f / all;
     return !SaneF(deg) || deg < 0 ? 0 : deg > 1 ? 1 : deg;
 }
+// AnimationTransform.SetPos does nothing for the number it was given last (appliedPos)
+static size_t AppliedPos(Il2CppClass* anim) { return anim ? FieldOff(anim, "appliedPos") : 0; }  // 0: it has none, and draws each time
+static void SetPosAgain(Il2CppObject* a, const MethodInfo* set, size_t applied, void** v, const char* what) {
+    if (applied && PieceOn("DRAWAGAIN_OFF")) FloatAt(a, applied) = -9;
+    SafeInvoke(set, a, v, what);
+}
 static bool CylPoseHeld(Il2CppObject* gun);
 static int CylHandAt(Il2CppObject* gun, Il2CppObject* gp);
 // A finger on the ejector or the latch is RevolverCylinder/ComponentGrabPoint.Update
 static struct {
     bool tried = false, ok = false;
     size_t arr[2] = {}, tr[2] = {};                                                                                       // [0]: the ejector, [1]: the latch
-    size_t gp = 0, keys = 0, all = 0, grips = 0, lock = 0, pressId = 0, pressTime = 0, reach = 0, reachId = 0, reachR = 0, reachL = 0, mid = 0, midId = 0, midAt = 0;  // ComponentGrabPoint
+    size_t gp = 0, keys = 0, all = 0, grips = 0, lock = 0, pressId = 0, pressTime = 0, reach = 0, reachId = 0, reachR = 0, reachL = 0, mid = 0, midId = 0, midAt = 0, applied = 0;  // ComponentGrabPoint
     const MethodInfo* mSet = nullptr;                                                                                     // AnimationTransform.SetPos
 } CYR;
 static bool CylPressOn() {
@@ -136,7 +142,7 @@ static bool CylPressOn() {
         CYR.pressId = FieldOff(K, "pressPoseName"), CYR.pressTime = FieldOff(K, "pressTime"), CYR.reach = FieldOff(K, "useReachAnimation"), CYR.reachId = FieldOff(K, "reachPoseName"), CYR.reachR = FieldOff(K, "reachTimeRight"), CYR.reachL = FieldOff(K, "reachTimeLeft");
         CYR.mid = FieldOff(K, "useReachMiddlePose"), CYR.midId = FieldOff(K, "reachMiddlePoseName"), CYR.midAt = FieldOff(K, "reachMiddlePosePosition");
     }
-    if (Il2CppClass* A = CYR.tr[0] ? ElementClass(FieldClass(C, "ejectorTransforms")) : nullptr) CYR.mSet = FindMethod(A, "SetPos", 1);
+    if (Il2CppClass* A = CYR.tr[0] ? ElementClass(FieldClass(C, "ejectorTransforms")) : nullptr) CYR.mSet = FindMethod(A, "SetPos", 1), CYR.applied = AppliedPos(A);
     CYR.ok = CYR.arr[1] && CYR.gp && CYR.keys && CYR.all && CYR.grips && CYR.lock && CYR.pressId && CYR.pressTime && CYR.reach && CYR.reachId && CYR.reachR && CYR.reachL && CYR.mid && CYR.midId && CYR.midAt;
     LOG("your finger on the ejector of a friend's revolver: %s (120)", CYR.ok ? CYR.mSet ? "seen at once, the rod too" : "seen at once" : "not found, it lies still");
     return CYR.ok && PieceOn("CYLPRESS_OFF");
@@ -191,7 +197,7 @@ static void CylPress(Il2CppObject* gun, Il2CppObject* c) {
             Il2CppObject* trs = CYR.mSet && now - f.rod < 0.4 ? RefAt(c, CYR.tr[a]) : nullptr;  // theirs is a moment behind: without the 0.4 s it would jump in once more after you let go
             for (uint32_t k = 0, m = trs ? il2cpp_array_length(trs) : 0; k < m && k < 8; k++) {
                 void* sa[1] = {&f.press};
-                if (Il2CppObject* t = (Il2CppObject*)ArrayAt(trs, k)) SafeInvoke(CYR.mSet, t, sa, "an ejector under your finger");
+                if (Il2CppObject* t = (Il2CppObject*)ArrayAt(trs, k)) SetPosAgain(t, CYR.mSet, CYR.applied, sa, "an ejector under your finger");
             }
             static int logs = 0;
             if (was < 1 && f.press >= 1 && LogMore(logs, 20)) NLOG("your finger on the %s of your friend's revolver: seen pressed at once (120)", a ? "latch" : "ejector");
@@ -567,7 +573,7 @@ static bool CatchHandCame(NetItem& gun, Il2CppObject* trigger) {
 static bool CatchByMag(Il2CppObject* other) {  // a magazine of yours on its way into their well brushes past it: on your own gun the game lets the two through each other
     const NetItem* n = PieceOn("SLAPHAND_OFF") && UAlive(other) ? NetItemAt(CallObj0(H.mCompTransform, other)) : nullptr;
     if (!n) return false;
-    for (int h = 0; h < 2; h++) if (g_magNat[h].mag == n->id || g_magSlide[h].mag == n->id || g_palmKeep[h].mag == n->id) return true;
+    for (int h = 0; h < 2; h++) if (g_magNat[h].mag == n->id || g_magSlide[h].mag == n->id || g_palmKeep[h].mag == n->id || LoosedHas(n->id)) return true;
     return false;
 }
 static bool CatchSlapOn() { return CS.ok && orig_CatchSlap && CatchOn() && PieceOn("CATCHSLAP_OFF"); }

@@ -144,12 +144,19 @@ static bool BarrelGo(int hand, NetItem& n, Vec3 on, Vec3 to, float shown, float 
 static bool BarrelPushOn();
 static bool PuppetHere(int hand, uint32_t gun);
 static void HandOut(int hand, double now);  // your hand is off it: said to the owner
-static void PushBarrel(OpenBarrel& o, NetItem& n, float deg, uint32_t& asked, double now, int hand, Vec3 on) {
-    deg = deg < 0 ? 0 : deg > o.way.open ? o.way.open : deg;
+// How far your hand may turn it
+static float BarrelMost(float open, float end, bool holds) {
+    end = fabsf(end);
+    return holds && end > open && end < 170 ? end : open;
+}
+static void PushBarrel(OpenBarrel& o, NetItem& n, float deg, uint32_t& asked, double now, int hand, Vec3 on, bool holds = false) {
+    Il2CppObject* h = holds && AC.offMost && PieceOn("BARRELWIDE_OFF") ? HingeOf(o.gun) : nullptr;
+    const float most = BarrelMost(o.way.open, h ? *(float*)((char*)h + AC.offMost) : 0, holds);
+    deg = deg < 0 ? 0 : deg > most ? most : deg;
     const bool go = BarrelPushOn(), puppet = PuppetHere(hand, n.id);
     if (!puppet && !asked && deg < (go ? fminf(4.f, 0.1f * o.way.open) : 0.3f * o.way.open) && (asked = PartnerAsk(3, n, ""))) g_shutAsked = asked, g_shutGun = n.id, g_shutYes = 0;
     const Pose to = HingeTurned(o.a->rest, o.way, deg);
-    if (go && !BarrelGo(hand, n, on, OutOfPose(to, on), deg, HingeAngleTo(o.way, OutOfPose(o.a->rest, on), OutOfPose(o.a->barrel, on)), o.way.open, now) && !asked)
+    if (go && !BarrelGo(hand, n, on, OutOfPose(to, on), deg, HingeAngleTo(o.way, OutOfPose(o.a->rest, on), OutOfPose(o.a->barrel, on)), most, now) && !asked)
         return;  // theirs has been elsewhere for a while: it's shown as it is
     o.a->pushTo = asked ? o.a->rest : to;
     o.a->pushUntil = now + (asked ? 1.2 : 0.1);
@@ -188,7 +195,7 @@ static void BarrelHeld(NetItem& gun, PartHold& p, int hand, double now) {
     OpenBarrel o;
     if (!PartnerPull(p, hand, &to, &from) || !OpenBarrelNear(gun, to, o, BarrelForend())) return PartnerLetGo(hand);  // shut by now: done
     if (p.user && p.user != g_shutAsked) return PartnerLetGo(hand);                                  // they said no
-    PushBarrel(o, gun, HingeAngleTo(o.way, OutOfPose(o.a->rest, p.onPart), InPose(GunPose(o.gun), to)), p.user, now, hand, p.onPart);
+    PushBarrel(o, gun, HingeAngleTo(o.way, OutOfPose(o.a->rest, p.onPart), InPose(GunPose(o.gun), to)), p.user, now, hand, p.onPart, true);
 }
 static void BarrelLeft(NetItem*, PartHold&, int hand, int, double now) { HandOut(hand, now); }
 static const int kBarrelPart = PartnerAddPart({PH_BARREL, "open barrel", "BARRELSHUT_OFF", BarrelReach, nullptr, BarrelHeld, BarrelLeft, 0.12f, 0.4f});
@@ -779,7 +786,7 @@ static bool SlideReach(NetItem& gun, Vec3 hand, PartSpot& s) {
         if (!h || !BoltOfHandle(h)) continue;
         for (int k = 0; k < 8; k++) {
             Il2CppObject *gp = HandlePoint(h, k), *t = gp ? CallObj0(H.mCompTransform, gp) : nullptr;
-            if (!UAlive(t) || !GoActive(CallObj0(H.mCompGameObject, gp))) continue;
+            if (!UAlive(t) || ReachSkips(gp) || !GoActive(CallObj0(H.mCompGameObject, gp))) continue;
             Vec3 p = GetPos(t);
             float d = Dist2(p, hand);
             if (d < best) best = d, s.part = s.gp = gp, s.at = t, s.where = p, s.which = (uint32_t)(i | k << 4);
@@ -787,6 +794,7 @@ static bool SlideReach(NetItem& gun, Vec3 hand, PartSpot& s) {
     }
     return best < 1e8f;
 }
+static float BoltBlocked(NetItem& gun, Il2CppObject* firearm, float from, float end);  // partstate.inc
 static void SlideHeld(NetItem& gun, PartHold& p, int hand, double now) {
     MyRack& r = g_myRack[hand];
     if (OwnerRacking(gun)) {
@@ -830,6 +838,7 @@ static void SlideHeld(NetItem& gun, PartHold& p, int hand, double now) {
         pull = r.cfg.pullsOnly && pull < r.mv.pos ? pull : r.mv.pos;  // a charging handle comes back with the hand, the bolt by itself
     }
     r.pull = !SaneF(pull) || pull < 0 ? 0 : pull > end ? end : pull;
+    if (const float most = BoltBlocked(gun, RefAt(h, RK.hGun), fmaxf(r.base, theirs), end); r.pull > most) r.pull = most, r.mv.pos = fminf(r.mv.pos, most), r.mv.vel = fminf(r.mv.vel, 0.f);
     r.pull = fmaxf(r.pull, fminf(PressCheckStep(h, b, (int)(p.which >> 4), hand, r.pull, now, false), end));  // looking into the chamber
     r.most = fmaxf(r.most, r.pull), r.theirMost = fmaxf(r.theirMost, theirs);
     bool reached = !r.back && r.pull > 0.95f * end;

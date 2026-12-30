@@ -54,7 +54,8 @@ static Pose HeldWant(const Pose& is, Vec3 v, Vec3 w, Vec3 walk, float step, floa
 // ==== what was heard of it ====
 
 static const int kHeldSaid = 6;    // so many places in every packet, a 60th of a second apart: two lost ones in a row are made up for
-struct HeldAt { double t; Pose want, is; Vec3 walk; bool hop; Vec3 kick, kickTurn; };
+// hand: the owner's own leading hand at that moment, as the controller has it (0.71)
+struct HeldAt { double t; Pose want, is; Vec3 walk; bool hop; Vec3 kick, kickTurn; Vec3 hand; bool handHave; };
 struct HeldTrack {
     static const int kKept = 24;
     HeldAt at[kKept];
@@ -62,6 +63,8 @@ struct HeldTrack {
     Pose off = {0, 0, 0, 0, 0, 0, 1};  // place, and the turn as axis x angle in qx..qz
     double offAt = -1;
 };
+// When a word comes and says otherwise than what was shown, the thing glides over to it (`off`)
+static bool g_handGlide = true;
 static HeldAt HeldLook(const HeldTrack& k, double t, bool fade = true) {
     int i = k.n - 1;
     while (i > 0 && k.at[i].t > t) i--;
@@ -70,6 +73,7 @@ static HeldAt HeldLook(const HeldTrack& k, double t, bool fade = true) {
         const HeldAt& b = k.at[i + 1];
         const float g = (float)((t - r.t) / (b.t - r.t));
         r.kick = HrAdd(r.kick, HrAdd(b.kick, r.kick, -1.f), g), r.kickTurn = HrAdd(r.kickTurn, HrAdd(b.kickTurn, r.kickTurn, -1.f), g);
+        r.handHave = r.handHave && b.handHave, r.hand = HrLen(HrAdd(b.hand, r.hand, -1.f)) > 0.75f ? r.hand : HrAdd(r.hand, HrAdd(b.hand, r.hand, -1.f), g);
         float f = b.hop ? 0 : (float)((t - r.t) / (b.t - r.t));
         r.want = HrBetween(r.want, b.want, f), r.is = HrLen({b.is.px - r.is.px, b.is.py - r.is.py, b.is.pz - r.is.pz}) > 0.75f ? r.is : HrBetween(r.is, b.is, f), r.walk = HrAdd(r.walk, HrAdd(b.walk, r.walk, -1.f), f);
     } else if (i > 0 && t > r.t && !r.hop) {  // nothing newer yet
@@ -80,9 +84,16 @@ static HeldAt HeldLook(const HeldTrack& k, double t, bool fade = true) {
         float f = (float)(over / (r.t - b.t));
         if (f > 1.5f) f = 1.5f;
         r.want = HrBetween(b.want, r.want, 1 + f), r.is = HrBetween(b.is, r.is, 1 + f);
+        if (b.handHave) r.hand = HrAdd(r.hand, HrAdd(r.hand, b.hand, -1.f), f);
     }
     r.t = t;
     float left = fade && k.offAt >= 0 && t >= k.offAt ? expf(-(float)(t - k.offAt) / kHeldFade) : 0;
+    if (left > 0.01f && r.handHave && g_handGlide) {
+        const Vec3 d = QRot(QInv({r.want.qx, r.want.qy, r.want.qz, r.want.qw}), HrAdd(r.hand, {r.want.px, r.want.py, r.want.pz}, -1.f));
+        Pose w = r.want;
+        w.px += k.off.px * left, w.py += k.off.py * left, w.pz += k.off.pz * left;
+        HrTurnBy(w, {k.off.qx * left, k.off.qy * left, k.off.qz * left}), r.hand = HrAdd({w.px, w.py, w.pz}, QRot({w.qx, w.qy, w.qz, w.qw}, d));
+    }
     if (left > 0.01f)
         for (Pose* p : {&r.want, &r.is}) {
             p->px += k.off.px * left, p->py += k.off.py * left, p->pz += k.off.pz * left;
@@ -237,9 +248,11 @@ static void PullStep(PullCarry& c, bool can, Vec3 by, float step, bool anew) {
 }
 // But a hand that stays where it is in the room while the owner moves is a place in the world
 struct PullGoes { float cov = 0, var = 0, s = 0.5f; Vec3 hand = {0, 0, 0}, main = {0, 0, 0}; bool have = false; };
-static float PullShare(PullGoes& k, Vec3 hand, Vec3 main, float step) {
+// A hand that isn't tracked for a moment jumps
+static const float kPullJump = 6;
+static float PullShare(PullGoes& k, Vec3 hand, Vec3 main, float step, bool jumps = true) {
     const Vec3 dh = HrAdd(hand, k.hand, -1.f), dm = HrAdd(main, k.main, -1.f);
-    const bool on = k.have && step > 1e-4f && HrLen(dh) < 0.2f && HrLen(dm) < 0.2f;  // more in one picture: another grip, a turn by the stick
+    const bool on = k.have && step > 1e-4f && HrLen(dh) < 0.2f && HrLen(dm) < 0.2f && !(jumps && fmaxf(HrLen(dh), HrLen(dm)) > fmaxf(0.03f, kPullJump * step));  // more in one picture: another grip, a turn by the stick
     k.hand = hand, k.main = main, k.have = true;
     if (!on) return k.s;
     const float v2 = (dm.x * dm.x + dm.y * dm.y + dm.z * dm.z) / (step * step), hv = (dh.x * dm.x + dh.y * dm.y + dh.z * dm.z) / (step * step);
@@ -309,6 +322,20 @@ static void HeldFlung(HeldFling& f, double now) {
     if (now < f.until) return;
     if (now - f.until > 5) f.next = 1;
     f.until = now + f.next, f.next = fminf(4.f, f.next * 2);
+}
+// What sets that off hasn't happened in the lab yet
+struct ShareCalm { Vec3 at[2] = {}, bent = {}; int n = 0; float k = 1; };
+static float ShareCalmStep(ShareCalm& c, Vec3 front, float step) {
+    if (c.n && HrLen(HrAdd(front, c.at[0], -1.f)) > 1.5f) c.n = 0;  // somewhere else at once
+    c.k = fminf(1.f, c.k + step / 0.5f);
+    if (c.n > 1) {
+        const Vec3 b = {front.x - 2 * c.at[0].x + c.at[1].x, front.y - 2 * c.at[0].y + c.at[1].y, front.z - 2 * c.at[0].z + c.at[1].z};
+        const float a = HrLen(b), w = HrLen(c.bent);
+        if (a > 0.012f && w > 0.012f && b.x * c.bent.x + b.y * c.bent.y + b.z * c.bent.z < -0.5f * a * w) c.k *= 0.5f;
+        c.bent = b;
+    } else c.bent = {0, 0, 0};
+    c.at[1] = c.at[0], c.at[0] = front, c.n = c.n < 2 ? c.n + 1 : 2;
+    return c.k;
 }
 static HeldPull HeldSharePull(const Pose& t, const Pose& shared, float resp, float step) {
     HeldPull r = {};

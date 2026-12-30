@@ -94,8 +94,16 @@ static bool BeltGiven(NetItem& n) {  // somebody (g_who) reaches for it
 
 // ==== whoever reaches for it ====
 static bool BeltOpen(const NetItem& n) { return !n.mine && n.kind == NK_BODY && (n.flags & NF_TAKE) && !StuckOn(n.kind, n.parent) && BeltMay(); }
-static bool BeltNear(const NetItem& n) {  // is an empty hand of yours close to it?
-    if (!BeltOpen(n) || !UAlive(n.key) || !UAlive(g_netPlayer)) return false;
+static bool HandNearIt(const NetItem& n);
+static bool BeltNear(const NetItem& n) { return BeltOpen(n) && HandNearIt(n); }  // is an empty hand of yours close to it?
+// 0.71 A blade left in a player is told as a place on their body
+static bool StuckNear(const NetItem& n) {
+    const NetItem* p = &n;
+    for (int i = 0; i < 4 && p && !p->mine && p->kind == NK_ITEM; i++) p = NetById(p->parent);
+    return p && !p->mine && StuckOn(p->kind, p->parent) && PieceOn("STUCKGRAB_OFF") && HandNearIt(n);
+}
+static bool HandNearIt(const NetItem& n) {
+    if (!UAlive(n.key) || !UAlive(g_netPlayer)) return false;
     const Vec3 at = GetPos(KeyTransform(n.key));
     for (int h = 0; h < 2; h++) {
         if (UAlive(g_held[h].vrb)) continue;

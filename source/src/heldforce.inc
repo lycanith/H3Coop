@@ -58,6 +58,7 @@ struct HeldSay {        // one of the places
     float want[3];
     int16_t turn[4];
     int16_t off[3], offTurn[3];  // where it really is, from there: 0.1 mm, and 1/10000 rad
+    int16_t hand[3];             // ...and the owner's leading hand, from there, 0.1 mm; 32767: not told
 };
 struct HeldPacket {
     char magic[4];
@@ -77,8 +78,10 @@ static const char kHeldMagic[4] = {'H', '3', 'T', '1'};
 
 // ==== two players on one thing (shareforce.inc) ====
 static Pose ShareTheirs(uint32_t id, Pose t, Vec3 m, float aim, uint8_t steers, double seen, bool from = false, bool before = false);
+static struct { Vec3 at = {}; bool ok = false; } g_shareHand;  // ...for ShareTheirs: the owner's hand at that moment (HeldAt::hand)
 static bool AheadCalmOn() { static const bool off = TEST_SWITCH("AHEADCALM_OFF"); return !off; }
 static float ShareQuiet(uint32_t id, double at);
+static float g_shareCalm = 1;  // ShareCalmStep, for ShareMine
 static void ShareMine(uint32_t id, const Pose& t, const Pose& rel, Vec3 m, bool both, float resp, Il2CppObject* rb, double at, float step);
 static void ShareOutStep(double at, float step);
 static void ShareOutFrame(double now, float dt);
@@ -111,6 +114,7 @@ struct HeldOut {
     double sent = 0;
     Vec3 mainAt = {}, leadThen = {}, leadNow = {};  // where its main grip was wanted in the last step, and the hand that wanted it there
     double mainSince = 0;
+    ShareCalm calm;
     // 120: how it followed your hand, for one line when you let go
     struct { std::string name; double since = 0; int steps = 0, helped = 0; float far = 0, most = 0, turn = 0, mostTurn = 0, least = 9; } felt;
 };
@@ -128,6 +132,7 @@ static double FrameClock(double at) {  // the game's time of a step, on the cloc
     return g_time.frames + (d < -0.05 ? -0.05 : d > 0.1 ? 0.1 : d);
 }
 // The main grip of what you hold, where your hand wants it now (PullOnto)
+static bool PullHandOn() { return PieceOn("PULLHAND_OFF"); }
 static bool HeldMainOk(const HeldOut& o) { return o.have && o.mainSince > 0 && NowSec() - o.mainSince > 0.7; }
 static bool HeldMainNow(uint32_t id, Vec3* at) {
     for (int h = 0; h < 2; h++) {
@@ -135,7 +140,7 @@ static bool HeldMainNow(uint32_t id, Vec3* at) {
         if (!id || o.id != id || !HeldMainOk(o)) continue;
         const Vec3 d = HrAdd(HeldPos(PartnerHandPose(h)), o.leadThen, -1.f);
         if (!(HrLen(d) < 0.5f)) return false;  // you went somewhere else at once
-        return *at = HrAdd(o.mainAt, d), true;
+        return *at = PullHandOn() ? HeldPos(PartnerHandPose(h)) : HrAdd(o.mainAt, d), true;
     }
     return false;
 }
@@ -152,6 +157,7 @@ static void HeldOutStep(HeldOut& o, double at, float step) {  // before the game
         Pose want = HeldWant(o.was, v, w, walk, step, o.resp);
         if (!SanePose(&want) || HrLen({want.px - o.was.px, want.py - o.was.py, want.pz - o.was.pz}) > 5.f) want = is;
         HeldAt a = {FrameClock(at), PoseMul(want, o.rel), PoseMul(is, o.rel), walk, false};
+        a.hand = o.leadNow, a.handHave = PullHandOn();  // the hand this pull was for
         KickTold(o, a);
         o.last = a, o.walk = walk;
         uint32_t seen = 0;
@@ -166,6 +172,8 @@ static void HeldOutStep(HeldOut& o, double at, float step) {  // before the game
         const int lead = (int)(&o - g_heldOut);
         o.mainAt = HrAt(a.want, HeldPos(o.handAt[lead])), o.leadThen = o.leadNow;
         if (!(o.mainSince > 0)) o.mainSince = NowSec();
+        const float calm = PieceOn("SHARECALM_OFF") ? ShareCalmStep(o.calm, HrAdd(HeldPos(a.is), QRot({a.is.qx, a.is.qy, a.is.qz, a.is.qw}, {0, 0, 0.3f}), 1.f), step) : 1;
+        g_shareCalm = calm;
         ShareMine(o.id, a.want, o.rel, HeldPos(o.handAt[lead]), o.hands == 3, o.resp, o.rb, at, step);
     }
     for (int h = 0; h < 2; h++) if (o.hands >> h & 1) o.handNow[h] = ReadHandPose(g_netPlayer, h, h ? U.mPlayerRight : U.mPlayerLeft);
@@ -199,6 +207,9 @@ static size_t HeldFill(const HeldOut& o, HeldPacket& p) {  // for g_who, if a ha
         s.off[0] = small(a.is.px - a.want.px), s.off[1] = small(a.is.py - a.want.py), s.off[2] = small(a.is.pz - a.want.pz);
         Vec3 t = HrTurn(a.want, a.is);
         s.offTurn[0] = small(t.x), s.offTurn[1] = small(t.y), s.offTurn[2] = small(t.z);
+        const Vec3 hand = HrAdd(a.hand, HeldPos(a.want), -1.f);
+        s.hand[0] = s.hand[1] = s.hand[2] = 32767;
+        if (a.handHave && HrLen(hand) < 3) s.hand[0] = small(hand.x), s.hand[1] = small(hand.y), s.hand[2] = small(hand.z);
     };
     for (auto& a : o.said) add(a);
     if (o.last.t > o.said.back().t) add(o.last);
@@ -359,6 +370,7 @@ static void OnHeldPacket(const char* buf, size_t n) {
         Pose is = {w.px + s.off[0] * 1e-4f, w.py + s.off[1] * 1e-4f, w.pz + s.off[2] * 1e-4f, w.qx, w.qy, w.qz, w.qw};
         HrTurnBy(is, {s.offTurn[0] * 1e-4f, s.offTurn[1] * 1e-4f, s.offTurn[2] * 1e-4f});
         a[i] = {g_trackBase + (int32_t)(s.t - g_trackWas) * 1e-4, w, is, {p.walk[0] * 0.01f, p.walk[1] * 0.01f, p.walk[2] * 0.01f}, false};
+        a[i].handHave = s.hand[0] != 32767, a[i].hand = {w.px + s.hand[0] * 1e-4f, w.py + s.hand[1] * 1e-4f, w.pz + s.hand[2] * 1e-4f};
         if (!kicks) continue;
         int16_t c[6];
         memcpy(c, buf + offsetof(HeldPacket, say) + p.count * sizeof(HeldSay) + i * sizeof(c), sizeof(c));
@@ -509,7 +521,8 @@ static bool HeldMainSeen(uint32_t id, Vec3* at) {
     NetItem* n = NetById(id);
     Who who(n ? n->who : 0);
     if (!k || k->track.n < 2 || !k->hands || g_track.pace < 0) return false;
-    *at = HrAt(HeldLook(k->track, g_track.play).want, HeldInMain(*k, g_track.play));
+    const HeldAt a = HeldLook(k->track, g_track.play);
+    *at = a.handHave ? a.hand : HrAt(a.want, HeldInMain(*k, g_track.play));
     return std::isfinite(HrLen(*at));
 }
 // Where their gun belongs in this picture: where they really have it, with what your own hand on a grip adds
@@ -534,7 +547,9 @@ static void HeldInStep(HeldIn& k, double at, float step) {
     // your hand on it pulls at it too, at once
     const Vec3 m = HeldInMain(k, t);
     const float aim = k.hands == 3 ? 0.5f : 1.f, quiet = ShareQuiet(k.id, FrameClock(at));
-    want.want = ShareTheirs(k.id, want.want, m, aim, k.steers, k.seen + (t + step - k.seenOf), k.from), then.want = ShareTheirs(k.id, then.want, m, aim, k.steers, k.seen + (t - k.seenOf), k.from, true);
+    const HeldAt hand[2] = {HeldLook(k.track, t + step), HeldLook(k.track, t)};
+    g_shareHand = {hand[0].hand, hand[0].handHave}, want.want = ShareTheirs(k.id, want.want, m, aim, k.steers, k.seen + (t + step - k.seenOf), k.from);
+    g_shareHand = {hand[1].hand, hand[1].handHave}, then.want = ShareTheirs(k.id, then.want, m, aim, k.steers, k.seen + (t - k.seenOf), k.from, true);
     const Pose seat = PoseMul(want.want, off);
     k.seatWas = NowSec() - k.seatAt < 0.1 ? k.seat : seat, k.seat = seat, k.seatAt = NowSec();
     KickHeld(k, want, then, FrameClock(at), step);  // after the seat: your hand on it is measured without the jerk
@@ -562,6 +577,7 @@ static void HeldInStep(HeldIn& k, double at, float step) {
 }
 static void HeldStep(double at, float step) {  // hk_LocoFixed: before the game's own pulls and the physics of this step
     if (!HF.ok || !HeldForceOn() || !(step > 0)) return;
+    g_handGlide = PieceOn("HANDGLIDE_OFF");
     ShareOutStep(at, step);
     for (auto& o : g_heldOut) HeldOutStep(o, at, step);
     EachFriend([&] { for (auto& k : g_heldIn) HeldInStep(k, at, step); });
@@ -715,6 +731,7 @@ static void TouchLater(std::vector<Touched>& list, double now) {
         g_touchLater.erase(g_touchLater.begin() + (long)i);
     }
 }
+static double MagCameAt(uint32_t id);  // partmag.inc
 static void CarryFrame(double now) {
     std::vector<Touched> list;
     list.swap(g_touched);
@@ -725,6 +742,7 @@ static void CarryFrame(double now) {
         if (!n || !on || n->lookalike || !UAlive(n->key) || KeyVrb(n->key) != n->key) continue;
         if (!n->mine) {
             if (!TouchTakes(*n, now)) continue;
+            if (now - MagCameAt(t.id) < 2) continue;
             if (JustLeftThem(*n, now)) {
                 bool have = false;
                 for (auto& l : g_touchLater) have |= l.id == t.id;

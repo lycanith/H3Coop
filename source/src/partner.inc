@@ -46,6 +46,9 @@ struct PartnerWhat {
     uint8_t quiet = 0;  // this no (your own `why`) isn't logged here: it's asked again and again
 };
 static std::vector<PartnerPart> g_partnerParts;
+// Which part does this grip belong to? 0.71 Of 26 hands on the slide of a friend's Glock the holder's game said "slide" each time
+static Il2CppObject* g_reachOnly = nullptr;
+static bool ReachSkips(Il2CppObject* gp) { return g_reachOnly && gp != g_reachOnly; }
 static std::vector<PartnerWhat> g_partnerWhats;
 static int PartnerAddPart(const PartnerPart& p) { g_partnerParts.push_back(p); return (int)g_partnerParts.size() - 1; }
 static int PartnerAddWhat(const PartnerWhat& w) { g_partnerWhats.push_back(w); return (int)g_partnerWhats.size() - 1; }
@@ -253,6 +256,7 @@ static void BeginHold(int hand, int entry, NetItem& gun, const PartSpot& s, bool
 static bool GunInTheirHand(const NetItem& n) { return !n.mine && !n.lookalike && (n.kind == NK_LEFT || n.kind == NK_RIGHT) && UAlive(n.key); }
 
 static bool UnderTheirHand(const NetItem& gun, Il2CppObject* gp);  // is a hand of theirs on that grab point?
+static bool BothMay(NetItem& gun, Il2CppObject* gp);  // ...and may yours be there too?
 static bool BeamWaits(int hand);                                   // partturn.inc
 static bool BeamSpot(int hand, uint32_t& gun, int& entry, PartSpot& s);
 static bool GameGripOn();                                          // gamegrip.inc: the game's own choice
@@ -308,7 +312,7 @@ static void PartnerHand(int h, double now) {
             int entry = -1;
             const bool there = BeamSpot(h, gid, entry, s);
             NetItem* g = there ? NetById(gid) : nullptr;
-            if (!g || full || g_workHand[h].id || !(grip || trig) || (s.gp && UnderTheirHand(*g, s.gp))) return;
+            if (!g || full || g_workHand[h].id || !(grip || trig) || (s.gp && UnderTheirHand(*g, s.gp) && !BothMay(*g, s.gp))) return;
             BeginHold(h, entry, *g, s, false, !grip, now);
             p.beam = true;
         } else if (!PartnerHolding(h)) {
@@ -357,7 +361,7 @@ static void PartnerHand(int h, double now) {
             Vec3 to, from;
             if (!g || !GunInTheirHand(*g)) return EndHold(h, PE_THEIRS, now);
             if (full || g_workHand[h].id) return EndHold(h, PE_FULL, now);
-            if (p.gp && UnderTheirHand(*g, il2cpp_gchandle_get_target(p.gp))) return EndHold(h, PE_HAND, now);
+            if (Il2CppObject* on = p.gp ? il2cpp_gchandle_get_target(p.gp) : nullptr; on && UnderTheirHand(*g, on) && !BothMay(*g, on)) return EndHold(h, PE_HAND, now);
             if (!(p.trigger ? trig : grip)) return EndHold(h, PE_OPENED, now);
             const float far = p.beam ? 2.f : MagComing(p) ? 1.5f : p.puppet ? fmaxf(kPuppetFar, g_partnerParts[p.entry].far) : g_partnerParts[p.entry].far;
             const bool found = PartnerPull(p, h, &to, &from);

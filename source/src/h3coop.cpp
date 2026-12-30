@@ -39,7 +39,7 @@ static bool g_settingsLocked = false;
 #endif
 #define H3COOP_KIND "testing version: h3coop.cfg counts"
 #endif
-#define H3COOP_VERSION "0.70.0"
+#define H3COOP_VERSION "0.71.0"
 #define TAG "H3Coop"
 
 // ==== logging ====
@@ -1813,6 +1813,7 @@ static void SteerDog(Vec3 headPt, Vec3 fwd, Quat headBoneRot, float dt) {
 }
 
 static void PressBones(double now);
+static void GnawBones(double now);
 static bool DogSteps();        // the head bone is steered step by step (DogStep, further down)
 static void DogSeen(float dt);
 
@@ -1931,6 +1932,7 @@ static void DriveHotdog(const Pose& h, const Pose& l, const Pose& r, const Finge
         }
         if (g_dog.physics && !g_cfg.collide) FitPlacedDog(headPt, fwd, headBoneRot);
         PressBones(NowSec());
+        GnawBones(NowSec());
         if (g_dog.physics) PlaceDogBodies();
         if (g_dog.physics && !g_dog.still) {
             for (int i = 0; i < g_dog.rbCount; i++) {
@@ -2000,7 +2002,7 @@ struct StatePacket {
     uint32_t at;         // when this was so, by the sender's clock (0.1 ms; 0: not said)
 };
 #pragma pack(pop)
-static const uint8_t kProtocol = 82;  // StatePacket.version: both sides need the same
+static const uint8_t kProtocol = 83;  // StatePacket.version: both sides need the same
 // The most one packet may carry: 1200 bytes on the wire, less the encryption's 32 (net.inc)
 static const size_t kNetMaxPlain = 1168;
 static_assert(sizeof(StatePacket) <= kNetMaxPlain, "too big to send");
@@ -2017,6 +2019,7 @@ static PerFriend<StatePacket> g_remoteOf;
 static PerFriend<bool> g_haveRemoteOf(false);
 #define g_haveRemote g_haveRemoteOf[g_who]
 static bool g_netReady = false;  // NetInit once the settings are read
+static bool g_menuNet = false;   // the lab: two games on one PC, and the menu listens as it does with a code
 static bool g_meetNet = false;   // the friend comes by code, through the meeting point (meet.inc); else only from this PC (test_friend)
 static bool MeetPeer(sockaddr_in* to);
 static bool MeetRx(uint8_t* out, size_t* n, sockaddr_in* from);
@@ -2250,8 +2253,11 @@ static void MessagesFrame();  // shareditems.inc
 static void OnPlayersPacket(const char* buf, size_t n);
 static void ActionsFrame(double now);  // actions.inc
 // One packet from the friend, by its four letters
+static bool OnEarlyPacket(const char* buf, size_t n);  // earlysave.inc
+static void EarlyMenuFrame(double now);
 static void Dispatch(char* buf, size_t n) {
     if (OnGoodbye(buf, n)) return;  // meet.inc
+    if (OnEarlyPacket(buf, n)) return;  // earlysave.inc
     if (!memcmp(buf, "H3U1", 4)) return OnPlayersPacket(buf, n);  // who's here
     if (!memcmp(buf, kEvMagic, 4)) {
         OnEventPacket(buf, (size_t)n);
@@ -2518,7 +2524,7 @@ static void ReceiveMenu() {
         if (!NetOpen(g_link, wire, got, from, NowSec(), plain, &n, &number) || !GuestMay(wire, plain, n) || !NetWhose(wire, (const char*)plain, n, number, &slot)) continue;
         Who who(slot);
         if (n >= 8 && !memcmp(plain, "H3U1", 4)) OnPlayersPacket((const char*)plain, n);
-        else OnGoodbye((const char*)plain, n);
+        else if (!OnEarlyPacket((const char*)plain, n)) OnGoodbye((const char*)plain, n);
     }
 }
 static void Receive() {
@@ -2693,6 +2699,46 @@ static bool PressOut(Pose p[3], double now) {  // p: where they are; becomes wha
     }
     return true;
 }
+// ==== a friend in the grinder, as a Sosig is ====
+struct Gnaw { double at = -1; float secs = 2, end = -0.2f, high = 1.5f; Vec3 edge = {}, from = {}; double in[4] = {-1, -1, -1, -1}; };
+static PerFriend<Gnaw> g_gnawOf;
+#define g_gnaw g_gnawOf[g_who]
+static const float kGnawMid[4] = {0.3f, 0.7f, 1.1f, 1.5f};
+static bool Gnawing(double now) { return g_gnaw.at >= 0 && now >= g_gnaw.at && now - g_gnaw.at < g_gnaw.secs; }
+// a Sosig is pulled in by its joints, about 23 cm deeper than the place the game sets, from the first moment on
+static float GnawDown(double now) { return (float)((now - g_gnaw.at) / g_gnaw.secs) * (1.8f - g_gnaw.end) + 0.23f * fminf(1.f, (float)(now - g_gnaw.at) / 0.18f); }
+static float GnawY(int link, float down) {  // over the edge; the body may be shorter than a Sosig's (they crouch): then its upper parts come later
+    return fmaxf(fminf(kGnawMid[link] - down, g_gnaw.high - (3 - link) * 0.4f), g_gnaw.end - 0.7f);
+}
+static bool GnawOut(Pose p[3], double now) {  // where head and hands are shown
+    if (!Gnawing(now)) return false;
+    const float down = GnawDown(now), y = g_gnaw.edge.y + GnawY(3, down), drop = p[0].py - y;
+    for (int i = 0; i < 3; i++) {
+        const float k = i ? fmaxf(0.f, fminf(1.f, (g_gnaw.edge.y + 0.9f - (p[i].py - drop)) / 0.6f)) : 0;  // the hands go in with the chest
+        p[i].py = fmaxf(p[i].py - drop, g_gnaw.edge.y - 0.5f);
+        p[i].px += (g_gnaw.edge.x - p[i].px) * k, p[i].pz += (g_gnaw.edge.z - p[i].pz) * k;
+    }
+    return true;
+}
+static void GnawChew(Vec3 at);  // playerwounds.inc
+static void GnawBones(double now) {
+    if (!Gnawing(now)) return;
+    Il2CppObject* t[4] = {g_dog.skelBones[0], g_dog.skelBones[1], g_dog.skelBones[2], g_dog.head};
+    const float down = GnawDown(now);
+    for (int i = 0; i < 4; i++) {
+        if (!Alive(t[i])) continue;
+        const Vec3 is = GetPos(t[i]);
+        const Quat q = GetRot(t[i]);
+        const float y = GnawY(i, down);
+        double& in = g_gnaw.in[i];
+        if (in < 0 && y - 0.3f < 0) in = now;
+        const float k = in < 0 ? 0 : fminf(1.f, (float)((now - in) / (0.15 * g_gnaw.secs)));
+        // NoisyRotation: two slow noises, 8 a second, up to 30 degrees: 0.26 is half of that in radians
+        const float a = k * 0.26f * sinf((float)now * 23.f + 1.7f * i) * cosf((float)now * 13.f), b = k * 0.26f * sinf((float)now * 19.f + 2.9f * i);
+        SetPosRot(t[i], {is.x + (g_gnaw.edge.x - is.x) * k, g_gnaw.edge.y + y, is.z + (g_gnaw.edge.z - is.z) * k}, k > 0 ? QMul(q, {a * 0.5f, 0, b * 0.5f, 1}) : q);
+    }
+    GnawChew(g_gnaw.edge);
+}
 static bool FriendInDispenser(double now) {
     if (!g_arriveIn) return false;
     float below = g_arriveMouth - g_remote.head.py;
@@ -2707,6 +2753,11 @@ static bool FriendInDispenser(double now) {
     return false;
 }
 static bool FriendDoneGrinding(double now) {
+    if (g_gnaw.at >= 0) {
+        if (Gnawing(now)) return g_grindHidden = false;
+        if (g_remote.flags & 4) return g_grindHidden = true;  // all of them is in: hidden while their game loads
+        g_gnaw = Gnaw();
+    }
     if (!(g_remote.flags & 4)) {
         g_grindStill = -1;
         g_grindSince = -1;
@@ -2932,7 +2983,7 @@ static Il2CppObject* BodyHead() {  // the hot dog's head bone, or the cyan spher
 static void UpdateGhost(uint32_t myScene, float dt) {
     bool fresh = g_haveRemote && NowSec() - g_lastRecv < 3.0;
     bool sameScene = fresh && g_remote.sceneHash == myScene;
-    if (!sameScene) g_arriveIn = false, g_pressAt = -1;
+    if (!sameScene) g_arriveIn = false, g_pressAt = -1, g_gnaw = Gnaw();
     if (!sameScene || AtScoreboard() || BurstHides() || FriendDownHere() || FriendDoneGrinding(NowSec()) || FriendInDispenser(NowSec())) {  // nobody stands in front of the scoreboard
         FriendHidden(sameScene && !AtScoreboard());
         if (!sameScene) PrebuildHotdog(myScene, NowSec());
@@ -2944,7 +2995,7 @@ static void UpdateGhost(uint32_t myScene, float dt) {
     FriendHidden(false);
     const Pose* target[3] = {&g_remote.head, &g_remote.left, &g_remote.right};
     FollowFriend(target, dt);
-    const bool pressed = PressOut(g_smooth, NowSec());
+    const bool pressed = PressOut(g_smooth, NowSec()) || GnawOut(g_smooth, NowSec());
     PER_FRIEND(bool, wasPressed, false);
     if (wasPressed && !pressed) g_smoothInit = false;  // from here on they're followed again
     wasPressed = pressed;
@@ -3066,6 +3117,7 @@ static bool SlotHere(int slot) {
 #include "partgrip.inc"  // 120: your hand on a grip of the friend's gun
 #include "puppet.inc"  // 120: the friend's hand on your gun as a real hand of the game
 #include "gamegrip.inc"  // 120, 121: the game itself says where your hand goes on a friend's gun; their magazine in the well of your copy
+#include "magknock.inc"  // 121: a tapped magazine latch, by the game's own well
 #include "partstate.inc"  // 120: how every moving part of a gun stands, the same for both
 #include "partroll.inc"  // 120: your hand on the block behind the barrel of their single-shot rifle
 #include "partlook.inc"  // 120: your hand on their stock or folding sight, seen at once
@@ -3073,6 +3125,8 @@ static bool SlotHere(int slot) {
 #include "props.inc"  // 135: what blows up when it's shot
 #include "avatar.inc"
 #include "economy.inc"
+#include "clearall.inc"  // 163: the Clear buttons in a sandbox, for everybody
+#include "earlysave.inc"  // 164: the host's save before the joiner's Hub is built
 #include "grids.inc"
 #include "bags.inc"
 #include "stores.inc"
@@ -3671,7 +3725,7 @@ static void OnFrame(Il2CppObject* player) {
 
     if (g_cfg.mode == Config::JOIN && !g_havePeer) g_havePeer = ResolvePeer();
     if (menu) {
-        if (g_meetNet) ReceiveMenu();
+        if (g_meetNet || g_menuNet) ReceiveMenu(), EarlyMenuFrame(now), NetFlush();
         else DrainSocket();  // the friend's packets are ignored here (and not piled up for later)
         EachFriend([] {
             ShowGhost(false);
@@ -3721,7 +3775,7 @@ static void OnFrame(Il2CppObject* player) {
         ClipPushFrame(now);  // clips.inc: 120
         AttachFrame(now);   // partattach.inc: 120
         BoltFrame(now);     // partbolt.inc: 120
-        InsidesFrame(now);  // insides.inc: 120
+        KnobFrame(now), InsidesFrame(now);  // insides.inc: 120
         TurnFrame(now);     // partturn.inc: 120
         PartMoreFrame(now);  // partmore.inc: 120
         PartGripFrame(now);  // partgrip.inc: 120

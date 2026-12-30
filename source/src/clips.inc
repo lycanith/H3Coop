@@ -103,6 +103,7 @@ static void ClipOut(NetItem& n) {
 }
 static void ResolveClipPush();  // below
 static void InstallClipNat(Il2CppClass* S1, Il2CppClass* Hs, Il2CppClass* G);  // clipnat.inc
+static void InstallClear();  // clearall.inc
 static void InstallClips() {
     Il2CppClass *T = FindClass("Footlong", "StripperClipSocketTrigger"), *S1 = FindClass("Footlong", "StripperClipSocket"), *C = FindClass("Footlong", "StripperClip");
     const MethodInfo* enter = T ? FindMethod(T, "OnTriggerEnter", 1) : nullptr;
@@ -160,6 +161,7 @@ static void ResolveClipPush() {
     if (Il2CppClass* I = FindClass("Footlong", "Interactable")) CP.mRoot = FindMethod(I, "get_Root", 0);
     if (Il2CppClass* IH = FindClass("Footlong", "InteractionHand")) CP.mGrab = FindMethod(IH, "ForceGrab", 3);
     InstallClipNat(S1, Hs, G);
+    InstallClear();
     LOG("pushing the rounds of a clip into your friend's rifle: %s (120)", !CP.ok ? "missing" : PieceOn("CLIPPUSH_OFF") ? "available" : "switched off");
 }
 static bool ClipLists(Il2CppObject* shown, Il2CppObject* go);

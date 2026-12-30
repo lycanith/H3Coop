@@ -16,7 +16,7 @@ static bool StateOpens(Il2CppObject* gun);                       // it opens by 
 struct ActApi {
     bool tried = false, hingeOk = false, fbOk = false;
     Il2CppObject* gunType = nullptr;
-    size_t offHinge = 0, offFb = 0, offFbOpen = 0, offFbPos = 0, offEject = 0, offPassed = 0, offBarrel = 0;
+    size_t offHinge = 0, offFb = 0, offFbOpen = 0, offFbPos = 0, offEject = 0, offPassed = 0, offBarrel = 0, offMost = 0;
     const MethodInfo *mLocked = nullptr, *mGetAngle = nullptr, *mSetAngle = nullptr, *mLock = nullptr, *mUnlock = nullptr,
                      *mFbTransforms = nullptr;
     // shells taken by hand out of the friend's open one (OpenBreech, below)
@@ -43,7 +43,7 @@ static void ResolveActions() {
     if (B) {
         AC.mLocked = FindMethod(B, "get_Locked", 0);
         AC.mGetAngle = FindMethod(B, "GetHingeAngle", 0);
-        AC.mSetAngle = FindMethod(B, "SetHingeAngle", 1);
+        AC.mSetAngle = FindMethod(B, "SetHingeAngle", 1), AC.offMost = FieldOff(B, "_maxAngle");
         AC.mLock = FindMethod(B, "Lock", 0);
         AC.mUnlock = FindMethod(B, "Unlock", 0);
         AC.offEject = FieldOff(B, "_ejectorOpening");
@@ -710,7 +710,7 @@ static void OnPartPacket(const char* buf, size_t n) {
     HandEntry e;
     memcpy(&e, buf + 12, sizeof(e));
     for (int i = 0; i < 3; i++) if (!SaneF(e.a[i]) || !SaneF(e.at[i])) return;
-    if (e.hand < 1 || e.hand > 2) return;
+    if (e.hand < 1 || e.hand > (e.kind == PK_MAG ? 3 : 2)) return;
     NetItem* it = NetById(e.id);
     if (!it || it->lookalike) return;
     double now = NowSec();
@@ -745,6 +745,7 @@ static void OnPartPacket(const char* buf, size_t n) {
     else if (e.kind == PK_RAIL) return AttachRailHear(*it, e, now);   // their attachment at your gun: partattach.inc
     else return;
     g_partGot++;
+    if (e.hand > 2) return;  // a magazine no hand is on: magknock.inc
     TheirPart& t = g_theirPart[e.hand - 1];
     if (end || !UAlive(part)) {
         t.at = -1e9;

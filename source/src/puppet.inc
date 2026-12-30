@@ -15,7 +15,7 @@ static struct {
     size_t speed = 0, other = 0, player = 0, walker = 0, anim = 0, audio = 0, ref = 0, tip = 0, heel = 0, side = 0, hover = 0, quiet = 0, ease = 0;  // InteractionHand
     size_t aSide = 0, aPalm = 0, aTip = 0, inHands = 0, gpHands = 0, gpSlow = 0, gripGp = 0, wrist = 0;  // HandAnimator, Interactable, GrabPoint, Grip, HandCollider
     Il2CppObject* aimType = nullptr;  // FirearmAiming (may be missing: any second hand on a grip for aiming counts as steering)
-    size_t aimTwo = 0, aimHand[2] = {};
+    size_t aimTwo = 0, aimUp = 0, aimHand[2] = {};
     const MethodInfo* mMain = nullptr;                   // Grip.IsMainGrip
     size_t slide = 0, samples[2] = {};                   // GrabPoint.shapeAllowSliding; VelocityEstimator's measured speeds
     uintptr_t dropAt = 0;                                // where InteractionHand.Drop's code is (may be missing: PupStores)
@@ -65,7 +65,7 @@ struct Pup {
     bool on = false, tried = false;
     uint8_t no = 0;
     uint32_t gun = 0;
-    GcHandle gp = 0;
+    GcHandle gp = 0, room = 0;  // room: the grip two hands may be on meanwhile, BothMay
     bool grip = false, aim = false, steers = false;  // on a grip; on one for aiming; the gun is turned after it just now
     int led = -1;                                    // your hand on the main grip that leads it a little (kMainLead); where it was in that
     Pose ledRel = {};
@@ -324,7 +324,7 @@ static void ResolvePuppet() {
         PU.aSide = FieldOff(HA, "hand"), PU.aPalm = FieldOff(HA, "defaultPalmPose"), PU.aTip = FieldOff(HA, "defaultIndexTipPos");
         PU.inHands = FieldOff(IN, "holdingHands"), PU.gpHands = FieldOff(GP, "holdingHands"), PU.gpSlow = FieldOff(GP, "advancedEaseIn"), PU.slide = FieldOff(GP, "shapeAllowSliding"), PU.gripGp = FieldOff(GR, "grabPoint"), PU.wrist = FieldOff(HC, "isUsingWristMenu");
         if (Il2CppClass* FA = FindClass("Footlong", "FirearmAiming")) {
-            PU.aimTwo = FieldOff(FA, "_twoHandAiming"), PU.aimHand[0] = FieldOff(FA, "_heldHand0"), PU.aimHand[1] = FieldOff(FA, "_heldHand1");
+            PU.aimTwo = FieldOff(FA, "_twoHandAiming"), PU.aimUp = FieldOff(FA, "_parent"), PU.aimHand[0] = FieldOff(FA, "_heldHand0"), PU.aimHand[1] = FieldOff(FA, "_heldHand1");
             if (PU.aimTwo && PU.aimHand[0] && PU.aimHand[1]) PU.aimType = TypeObj(FA);
         }
         // may be missing: a left hand is then no left hand to a magazine's release
@@ -577,6 +577,12 @@ static bool PupSteersNow(Pup& p) {
         Il2CppObject* a = il2cpp_gchandle_get_target(g);
         if (!UAlive(a)) continue;
         any = true;
+        // It was looked at the gun alone
+        for (int up = 0; up < 4 && PU.aimUp && PieceOn("AIMGROUP_OFF"); up++) {
+            Il2CppObject* p2 = RefAt(a, PU.aimUp);
+            if (!UAlive(p2)) break;
+            a = p2;
+        }
         if (*(bool*)((char*)a + PU.aimTwo) && (RefAt(a, PU.aimHand[0]) == p.ih || RefAt(a, PU.aimHand[1]) == p.ih)) return true;
     }
     return !any;
@@ -679,6 +685,44 @@ static void PupNoGrips(Pup& p) {
     for (GcHandle& g : p.aimers) FreeHandle(g);
     for (PupGrip& g : p.grips) FreeHandle(g.gp);
     p.aimers.clear(), p.grips.clear();
+}
+// Two players' hands on one grip
+static struct { bool tried = false; size_t off = 0; } g_bothGp;
+static bool GpOfHandle(NetItem& gun, Il2CppObject* gp) {
+    void* all = HandlesOf(gun);
+    for (int i = 0; i < 4; i++) if (Il2CppObject* x = HandleAt(all, i)) for (int k = 0; k < 8; k++) if (HandlePoint(x, k) == gp) return true;
+    return false;
+}
+static bool BothMayNow(NetItem& gun, Il2CppObject* gp) {
+    if (!g_bothGp.tried) {
+        g_bothGp.tried = true;
+        if (Il2CppClass* G = FindClass("Footlong", "GrabPoint")) g_bothGp.off = FieldOff(G, "twoHandGrabAllowed");
+    }
+    if (!g_bothGp.off || !UAlive(gp) || !PieceOn("BOTHHOLD_OFF")) return false;
+    if (*(bool*)((char*)gp + g_bothGp.off)) return true;
+    if (!PU.gripType || !PU.gripGp || gp == MainGrip(gun)) return false;
+    bool grip = false;
+    for (Il2CppObject* b : GripBodies(gun)) {
+        void* arr = GetComponentsDeep(KeyGo(b), PU.gripType);
+        for (uint32_t i = 0, n = arr ? il2cpp_array_length(arr) : 0; i < n && i < 32; i++)
+            if (Il2CppObject* g = (Il2CppObject*)ArrayAt(arr, i); UAlive(g) && RefAt(g, PU.gripGp) == gp) grip = !(PU.mMain && BoxedBool(SafeInvoke(PU.mMain, g, nullptr, "looking at a grip")));
+    }
+    return grip && !GpOfHandle(gun, gp);
+}
+static bool BothMay(NetItem& gun, Il2CppObject* gp) {
+    static struct { Il2CppObject* gp; uint32_t gun; double till; bool may; } kept[8] = {};  // asked in every picture, and it looks through the whole gun
+    const double now = NowSec();
+    for (auto& k : kept) if (k.gp == gp && k.gun == gun.id && now < k.till) return k.may;
+    static int next = 0;
+    auto& k = kept[next++ % 8];
+    k = {gp, gun.id, now + 0.7, false};
+    return k.may = BothMayNow(gun, gp);
+}
+static void PupRoom(Pup& p, Il2CppObject* gp) {  // room for both on this grip now (null: as it was)
+    if (Il2CppObject* was = p.room ? il2cpp_gchandle_get_target(p.room) : nullptr; UAlive(was) && was != gp && g_bothGp.off) *(bool*)((char*)was + g_bothGp.off) = false;
+    if (p.room) FreeHandle(p.room), p.room = 0;
+    if (!gp || *(bool*)((char*)gp + g_bothGp.off)) return;
+    *(bool*)((char*)gp + g_bothGp.off) = true, p.room = il2cpp_gchandle_new(gp, false);
 }
 static void PupSetGp(int h, NetItem& gun, Il2CppObject* gp) {
     Pup& p = g_pup[h];
@@ -797,6 +841,7 @@ static void PupReleased(int h, uint8_t why, bool tell) {
         why = PN_FAIL;
     }
     PupDrop(p);
+    PupRoom(p, nullptr);
     PupSidesBack(p);
     FreeHandle(p.gp);
     PupNoGrips(p);
@@ -856,7 +901,7 @@ static void PupTake(int h, double play) {  // a new wish: the game's own grab
         Il2CppObject* list = RefAt(gp, PU.gpHands);
         int n = 0;
         ListAt(list, 0, &n);
-        if (n > 0) why = PN_HAND;
+        if (n > 0 && !BothMay(*gun, gp)) why = PN_HAND;
         else if (!(p.p.flags & PF1_ANYWAY) && PU.mModifiers && !BoxedBool(SafeInvoke(PU.mModifiers, gp, nullptr, "looking at a grab point"))) why = PN_SHUT;
         else if (!UAlive(root = SafeInvoke(GG.mRoot, in, nullptr, "looking at a gun"))) why = PN_PLACE;
     }
@@ -864,6 +909,7 @@ static void PupTake(int h, double play) {  // a new wish: the game's own grab
         p.gun = gun->id, p.on = true, p.since = NowSec(), p.gift = 0, p.offFrames = 0, p.unwanted = 0;
         for (int k = 0; k < 5; k++) p.key[k] = p.was[k] = p.down[k] = false, p.seen[k] = 0;
         PupSetGp(h, *gun, gp);
+        PupRoom(p, BothMay(*gun, gp) ? gp : nullptr);
         PupMove(h, play);
         int input = 0;  // InteractionHand.GrabInput.Generic
         void* a[3] = {root, gp, &input};
@@ -877,7 +923,7 @@ static void PupTake(int h, double play) {  // a new wish: the game's own grab
         ok = ok && UAlive(has) && UAlive(at) && PupIn(RefAt(has, PU.inHands), p.ih) && PupIn(RefAt(at, PU.gpHands), p.ih);
         if (!ok) {
             PupDrop(p);
-            p.on = false, p.grip = p.aim = false, PupNoGrips(p), PupSidesBack(p), FreeHandle(p.gp), p.gp = 0, why = PN_FAIL;
+            p.on = false, p.grip = p.aim = false, PupRoom(p, nullptr), PupNoGrips(p), PupSidesBack(p), FreeHandle(p.gp), p.gp = 0, why = PN_FAIL;
             PupFailed("the made hand doesn't hold on to anything");
         }
     }
@@ -1170,6 +1216,7 @@ static void PuppetSend(int h, double now) {
     if (g_mySession) NetSend(&m.last, sizeof(m.last));
 }
 static void PartLookHeld(NetItem& gun, PartHold& p, int h, double now);  // partlook.inc
+static void KnobHeld(NetItem& gun, Il2CppObject* gp, int hand, double now);  // insides.inc
 // The same as with those
 static bool OffAwaits(const PartHold& p, int h, bool gone) {
     static struct { uint32_t no = 0; double at = 0; } since[2];
@@ -1259,6 +1306,7 @@ static void PuppetHeld(NetItem& gun, PartHold& p, int h, double now) {  // every
         }
     }
     PartLookHeld(gun, p, h, now);
+    if (kind == PH_FOREGRIP) KnobHeld(gun, gp, h, now);
     if (!m.moved && (kind == PH_FOREGRIP || kind == PH_SLIDE || kind == PH_BOLT || kind == PH_TURN || kind == PH_TURN + 2 || kind == PH_TURN + 3 || kind == PH_ROLL) && g_partnerParts[p.entry].held) {
         g_pupHeld = 1;
         g_partnerParts[p.entry].held(gun, p, h, now);

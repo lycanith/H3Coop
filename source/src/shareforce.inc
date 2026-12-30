@@ -32,7 +32,7 @@ static float ShareGoes(int h, uint32_t id, Vec3 hand, Vec3 main) {
     if (g.id != id || dt > 0.5 || dt < 0) g = ShareGoing(), g.id = id;
     else if (dt < 1e-4) return g.k.s;
     g.frame = now;
-    return PullShare(g.k, hand, main, (float)fmin(dt, 0.5));
+    return PullShare(g.k, hand, main, (float)fmin(dt, 0.5), PieceOn("PULLJUMP_OFF"));
 }
 
 #pragma pack(push, 1)
@@ -109,17 +109,17 @@ static Pose ShareTheirs(uint32_t id, Pose t, Vec3 m, float aim, uint8_t steers, 
         if (s.id != id || !(s.on > 0)) continue;
         if (i > 1) s.steers = steers >> h & 1, s.led = steers >> (h + 2) & 1;
         if (!LeadFadeOn()) s.lead = steers >> (h + 2) & 1;
-        const Vec3 pm = HrAt(t, m), before = HrAt(t, s.a);
+        const Vec3 pm = HrAt(t, m), before = HrAt(t, s.a), laid = g_shareHand.ok ? g_shareHand.at : pm;  // laid: what your hand's place is laid onto
         if (s.push) {
             if (s.closed) s.in = HeldPalm(t, s.met, s.dir, s.palm);
             t = HeldShare(t, HeldPushed(t, HrAdd({0, 0, 0}, s.dir, s.in.by)), m, s.a, aim, s.on);
             s.most = fmaxf(s.most, HrLen(HrAdd(HrAt(t, s.a), before, -1.f)));
             continue;
         }
-        const Pose want = s.from ? PullLay(s.want, s.main, s.goes, pm) : s.want;
+        const Pose want = s.from ? PullLay(s.want, s.main, s.goes, laid) : s.want;
         if (s.ahead < 1) t = HeldShare(t, s.slides ? HeldAcross(t, want, m, s.a) : want, m, s.a, aim, s.on * (1 - s.ahead));
         Pose was, is;
-        if (s.ahead > 0 && PuppetWas(h, seen, pm, &was, &is, from)) {
+        if (s.ahead > 0 && PuppetWas(h, seen, laid, &was, &is, from)) {
             const Vec3 by = HeldAheadTurn(t, HrAt(PoseMul(was, s.thing), s.a), HrAt(PoseMul(is, s.thing), s.a), m, s.on * s.ahead * (1 - kMainLead * s.lead));
             HrTurnAbout(t, pm, AheadCalmOn() ? AheadEven(s.calm, by, seen, prior) : by);
         }
@@ -250,6 +250,15 @@ static void ShareMine(uint32_t id, const Pose& t, const Pose& rel, Vec3 m, bool 
     Pose r = t;
     EachFriend([&] { r = ShareFrom(r, id, t, m, both, at, step); });
     if (!memcmp(&r, &t, sizeof(r))) return;
+    if (g_shareCalm < 1) {
+        r = HrBetween(t, r, g_shareCalm);
+        static int logs = 0;
+        static double said = -1e9;
+        if (NetItem* n = g_shareCalm < 0.3f && NowSec() - said > 2 ? NetById(id) : nullptr; n && LogMore(logs, 20)) {
+            said = NowSec();
+            NLOG("your %s was shaking under your friend's pull: the pull gives way until it's calm (120)", NN(*n));
+        }
+    }
     const Pose back = PoseRel(rel, {0, 0, 0, 0, 0, 0, 1});
     const HeldPull p = HeldSharePull(PoseMul(t, back), PoseMul(r, back), resp, step);
     if (!std::isfinite(HrLen(p.v)) || !std::isfinite(HrLen(p.w))) return;
@@ -277,7 +286,7 @@ static Pose ShareFrom(Pose r, uint32_t id, const Pose& t, Vec3 m, bool both, dou
         if (s.push) w.want = HeldPushed(r, HrMost({w.want.px, w.want.py, w.want.pz}, kPalmDeep));
         Vec3 now, by = {0, 0, 0};
         const bool can = s.from && !s.push && s.rel.n > 1 && PullFromOn() && HeldMainNow(id, &now);  // known, and for long enough
-        if (can) { const Pose rel = HeldLook(s.rel, when).want; by = HrAdd({0, 0, 0}, HrAdd(HrAdd(HeldPos(rel), HrAt(t, m), 1.f), HeldPos(w.want), -1.f), PullToldShare(rel)); }
+        if (can) { const Pose rel = HeldLook(s.rel, when).want; by = HrAdd({0, 0, 0}, HrAdd(HrAdd(HeldPos(rel), PullHandOn() ? now : HrAt(t, m), 1.f), HeldPos(w.want), -1.f), PullToldShare(rel)); }
         PullStep(s.carry, can, by, step, s.on <= 1.01f * step / kShareFade);
         w.want = PullOnto(w.want, HrAdd({0, 0, 0}, s.carry.by, s.carry.on));
         r = HeldShare(r, s.slides ? HeldAcross(r, w.want, m, s.a) : w.want, m, s.a, both ? 0.5f : 1.f, s.on);

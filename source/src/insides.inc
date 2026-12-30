@@ -221,3 +221,76 @@ static void InsidesByBolt(Il2CppObject* b, float lift, double now) {
         if (a.at > 0 || a.drawn) ArmShow(a);
     }
 }
+// ==== your hand on a bolt action's cocking knob (0.71) ====
+static struct { size_t gp = 0, vec = 0, has[2] = {}, at[3] = {}; bool tried = false; } g_knobAt;
+static struct { GcHandle gp = 0, bolt = 0; uint32_t gun = 0; int which = -1; Vec3 spot = {}; float x = 0; double until = 0; bool held = false; } g_knobHand[2];
+static Il2CppObject* KnobOf(Il2CppObject* b, int i) {
+    Il2CppObject* c = b ? RefAt(b, INS.sHammers) : nullptr;
+    void* many = c ? RefAt(c, INS.cMany) : nullptr;
+    const int n = many ? (int)il2cpp_array_length(many) : 0;
+    return !c || i >= (n ? n : 1) ? nullptr : n ? (Il2CppObject*)ArrayAt(many, (uint32_t)i) : RefAt(c, INS.cOne);
+}
+static void KnobShow(Il2CppObject* b, int which, float x, double now) {
+    bool fresh = false;
+    Inside* in = InsideOf(b, now, &fresh);
+    if (!in) return;
+    if (fresh) for (int i = 0; i < 2; i++) if (Il2CppObject* h = KnobOf(b, i)) ArmAdd(*in, RefAt(h, INS.xTrs));
+    if (which >= (int)in->arms.size()) return;
+    in->arms[which].at = x;
+    ArmShow(in->arms[which]);  // it's shown where it's further back: cocked already, it stays
+}
+// A hammer in a hand goes by notches, not evenly
+static float HammerStep(float x, float from, float to) {
+    if (to == from) return to;
+    const float t = Unit01((Unit01((x - from) / (to - from)) - 0.3f) / 0.7f);
+    return from + (to - from) * t * t;
+}
+static float HammerFeel(Il2CppObject* h, float x, const size_t has[2], const size_t at[3]) {  // has: a safe place, half cock; at: those two, and cocked
+    if (!h || !has[0] || !has[1] || !at[0] || !at[1] || !at[2] || !PieceOn("HAMMERFEEL_OFF")) return x;
+    float from = 0;
+    for (int i = 0; i < 3; i++) {
+        if (i < 2 && !BoolAt(h, has[i])) continue;
+        const float to = FloatAt(h, at[i]);
+        if (x < to) return HammerStep(x, from, to);
+        from = to;
+    }
+    return x;
+}
+static void KnobHeld(NetItem& gun, Il2CppObject* gp, int hand, double now) {  // every picture your hand is on a grab point of theirs
+    auto& k = g_knobHand[hand];
+    Il2CppObject* g = BoltGunOf(gun);
+    if (!UAlive(g) || !UAlive(gp) || !PieceOn("KNOBHAND_OFF")) return;
+    InsidesResolve();
+    if (!g_knobAt.tried) {
+        g_knobAt.tried = true;
+        if (Il2CppClass* X = FindClass("Footlong.FirearmModules", "Hammer")) g_knobAt.gp = FieldOff(X, "_grabPoint"), g_knobAt.vec = FieldOff(X, "_cockVector"),
+            g_knobAt.has[0] = FieldOff(X, "_hasSafePos"), g_knobAt.has[1] = FieldOff(X, "_hasHalfCock"), g_knobAt.at[0] = FieldOff(X, "_safePos"), g_knobAt.at[1] = FieldOff(X, "_halfCockPos"), g_knobAt.at[2] = FieldOff(X, "_cockedPos");
+        LOG("the cocking knob of a friend's rifle goes with your hand at once: %s (120)", INS.striker && g_knobAt.gp && g_knobAt.vec ? "yes" : "no, something wasn't found");
+    }
+    if (!INS.striker || !g_knobAt.gp || !g_knobAt.vec) return;
+    const Pose at = ReadPose(KeyTransform(gun.key));
+    const Vec3 is = InPose(at, HeldPos(PartnerHandPose(hand)));
+    if (!k.gp || il2cpp_gchandle_get_target(k.gp) != gp || k.gun != gun.id || !k.held) {
+        Il2CppObject* b = BoltOfGun(g);
+        FreeHandle(k.gp), FreeHandle(k.bolt);
+        k = {}, k.gun = gun.id, k.gp = il2cpp_gchandle_new(gp, false), k.held = true, k.spot = is, k.until = now + 0.1;
+        for (int i = 0; i < 2; i++) if (Il2CppObject* h = KnobOf(b, i)) if (RefAt(h, g_knobAt.gp) == gp) k.which = i, k.bolt = il2cpp_gchandle_new(b, false);
+    }
+    Il2CppObject *b = k.bolt ? il2cpp_gchandle_get_target(k.bolt) : nullptr, *h = k.which >= 0 ? KnobOf(b, k.which) : nullptr;
+    if (!h) return void(k.until = now + 0.1);
+    const Vec3 way = *(Vec3*)((char*)h + g_knobAt.vec);
+    const float l = VDot(way, way);
+    if (!(l > 1e-8f)) return;
+    const float cocked = FloatAt(h, INS.xCocked), x = HammerFeel(h, Unit01(VDot(VAdd(is, k.spot, -1.f), way) / l), g_knobAt.has, g_knobAt.at);
+    k.x = k.x >= cocked ? fmaxf(x, cocked) : x, k.until = now + 0.1;  // its sear has it
+    KnobShow(b, k.which, k.x, now);
+}
+static void KnobFrame(double now) {  // after the holds: let go of
+    for (auto& k : g_knobHand) {
+        if (!k.gp || now < k.until - 0.08) continue;
+        Il2CppObject *b = k.bolt ? il2cpp_gchandle_get_target(k.bolt) : nullptr, *h = k.which >= 0 ? KnobOf(b, k.which) : nullptr;
+        if (k.held) k.held = false, k.until = now + (h && k.x >= FloatAt(h, INS.xCocked) ? LeadWait() : 0);
+        if (h && now < k.until) { KnobShow(b, k.which, FloatAt(h, INS.xCocked), now); continue; }
+        FreeHandle(k.gp), FreeHandle(k.bolt), k = {};
+    }
+}

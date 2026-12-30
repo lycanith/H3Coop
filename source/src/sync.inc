@@ -44,6 +44,7 @@ enum {
     EV_XP = 39,        // L1, joiner to the host who waits: a = a level's experience, b = stage, f0 = run seed (raw)
     EV_LOOTDONE = 40,  // L1: ...and its extracted things are all told. a = run seed (raw), b = stage
     EV_DEADORDER = 41, // L1: ...a work order done there: a = Fnv, b = stage, f0 = 1: the level's own, f1 = run seed
+    EV_CLEAR = 43,     // 163: a Clear button in a sandbox: a = which of the four, b = the level (clearall.inc)
     EV_RUNLINE = 42,   // L1: ...the run ended there: a = its score, b = stage, f0 = 1: by dying (the line in the host's past runs), f1 = run seed (raw)
 };
 enum { LV_ASK = 0, LV_STATE = 1, LV_FRESH = 2 };
@@ -201,6 +202,7 @@ template <class F> static void EditLast(uint8_t type, F f) {
 }
 
 static void ApplyEvent(const Ev& e);  // below
+static void OnClearEvent(const Ev& e);  // clearall.inc
 static bool g_evDies = false;         // the event being applied is followed by "it died"
 // Weenies (weenies.inc)
 static void OnWeenieEvent(const Ev& e);
@@ -3963,6 +3965,9 @@ static void ApplyEvent(const Ev& e) {
             break;
         case EV_PARTEND:
             OnPartEnd(e);
+            break;
+        case EV_CLEAR:
+            OnClearEvent(e);
             break;
         case EV_XP:
         case EV_LOOTDONE:
