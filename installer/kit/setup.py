@@ -185,6 +185,7 @@ def read_plan(folder):
 def find_builds(scan=False):
     """All install folders: (versionCode, folder, plan, is_store, complete), the one to use last."""
     out = []
+    apk_name = f"{PKG}.apk"
     for folder in [f for d in reversed(games_dirs(scan)) for f in sorted(glob.glob(os.path.join(glob.escape(d), "*")))]:
         if not os.path.isdir(folder):
             continue
@@ -194,12 +195,18 @@ def find_builds(scan=False):
         files = plan.get("files", [])
         if not isinstance(files, list) or any(not isinstance(f, dict) for f in files):
             continue
+        apk_entry = next((f for f in files if f.get("name") == apk_name), None)
         try:
             vc = int(plan.get("versionCode", 0))
-            complete = all(
-                os.path.isfile(os.path.join(folder, f["name"])) and
-                os.path.getsize(os.path.join(folder, f["name"])) == f.get("size", -1)
-                for f in files if f.get("required"))
+            complete = (
+                apk_entry is not None
+                and apk_entry.get("size", 0) > 0
+                and all(
+                    os.path.isfile(os.path.join(folder, f["name"]))
+                    and os.path.getsize(os.path.join(folder, f["name"])) == f.get("size", -1)
+                    for f in files if f is apk_entry or f.get("required")
+                )
+            )
         except (KeyError, OSError, OverflowError, TypeError, ValueError):
             continue
         is_store = plan.get("source") != "import" and bool(plan.get("binaryId"))
