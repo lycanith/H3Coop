@@ -1327,18 +1327,16 @@ static void SaveFilesIn(const std::string& dir, const std::string& pre, std::vec
     }
     closedir(d);
 }
-static void SendSaveFiles() {  // host
-    if (!WholeSave()) return;
+static bool PackSaveFiles(Wr& w, int* count, size_t* sum) {  // host
+    if (!WholeSave()) return false;
     Il2CppObject* scope = CurrentScope();
     bool now = true;
     void* sa[1] = {&now};
-    if (!scope || !SafeCall(EA.mScopeSave, scope, sa, "saving, for your friend's copy")) return;
+    if (!scope || !SafeCall(EA.mScopeSave, scope, sa, "saving, for your friend's copy")) return false;
     NeedParts();
     const std::string root = ScopeRoot(scope);
     std::vector<std::string> names;
     SaveFilesIn(root, "", &names);
-    Wr w;
-    w.u8(EC_FILES);
     w.u32(EC.saveId);
     std::vector<SaveFile> files;
     size_t bytes = 0;
@@ -1355,8 +1353,17 @@ static void SendSaveFiles() {  // host
     }
     w.u32((uint32_t)files.size());
     for (auto& f : files) w.str(f.name), w.str(f.bytes);
+    *count = (int)files.size(), *sum = bytes;
+    return true;
+}
+static void SendSaveFiles() {  // host
+    Wr w;
+    w.u8(EC_FILES);
+    int files = 0;
+    size_t bytes = 0;
+    if (!PackSaveFiles(w, &files, &bytes)) return;
     MsgSend(w.s);
-    LOG("shared economy: your whole save goes to your friend's copy (%d files, %d KB) (125)", (int)files.size(), (int)(bytes >> 10));
+    LOG("shared economy: your whole save goes to your friend's copy (%d files, %d KB) (125)", files, (int)(bytes >> 10));
 }
 
 static bool SwapSave() {
@@ -2521,9 +2528,10 @@ static void SlotsAnew(double now) {
     LOG("the main menu's %d save slots are written anew: they showed the host's save in place of yours (40)", n);
 }
 // In the main menu nothing else runs: the own save must be back before a slot is picked
+static bool EarlyKeeps(double now);  // earlysave.inc
 static void EconomyMenu() {
     static const bool off = TEST_SWITCH("SLOTREDRAW_OFF");
-    if (EC.swapped) {
+    if (EC.swapped && !EarlyKeeps(NowSec())) {
         RestoreSave("main menu");
         if (!off && EA.slotType && EA.mSlotDraw) g_slotsUntil = NowSec() + 8, g_slotsLook = 0;
     }
