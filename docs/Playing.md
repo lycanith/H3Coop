@@ -35,15 +35,16 @@ To mute somebody, press their name on the **Co-op** page.
 
 ## PvP
 
-Off by default. You can only hurt each other if you've both turned it on, on the wrist menu. Armor protects you, the better kinds more.
+Off by default. The host turns it on for everyone, on the wrist menu. Armor protects you, the better kinds more.
 
 ## Hosting
 
 On the wrist menu's **Co-op** page you can:
 
-- kick someone from this lobby, or ban them from all of yours
+- choose how many can play
+- kick someone, or ban them from all your lobbies
 - choose who can spend your money and use your storage
 - let everybody take things from each other's belts and vests (off by default; what's spawnlocked can't be taken)
 - make the lobby public or private, or close it
 
-"Max Players" is in the main menu, where you make the lobby. Bigger groups get more loot.
+Bigger groups get more loot.
