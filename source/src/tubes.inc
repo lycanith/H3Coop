@@ -12,6 +12,7 @@ struct TubeApi {
     size_t offThrottle = 0, offGrindVfx = 0, offGrindSound = 0, offGrindPlaying = 0;  // offGrindSound: the loop's event, a GUID
     // the dispenser players come out of at the top: its own particles and sound for a player
     Il2CppObject* extruderType = nullptr;
+    size_t offSoGrindVfx = 0, offSoGrindFor = 0, offSoGrindEnd = 0, offGrindEdge = 0;  // the grinder's for a Sosig
     size_t offSoVfx = 0, offSoSound = 0;  // ...and those for a Sosig, which go on for as long as it's pressed out
     size_t offExVfx = 0, offExSound = 0, offExMouth = 0, offExLasts = 0, offExSosig = 0, offPressed = 0;
     const MethodInfo* mExtrude = nullptr;  // SosigExtruder.ExtrudePlayer
@@ -53,6 +54,7 @@ static void ResolveTubes() {
         if (st && on >= 0x10) TB.offGrinding = st + on - 0x10, TB.grinderType = TypeObj(G);
         TB.offThrottle = FieldOff(G, "bladesThrottle");
         TB.offGrindVfx = FieldOff(G, "playerGrindVFX");
+        TB.offSoGrindVfx = FieldOff(G, "sosigGrindVFX"), TB.offSoGrindFor = FieldOff(G, "sosigGrindDuration"), TB.offSoGrindEnd = FieldOff(G, "sosigEndHeightOffset"), TB.offGrindEdge = FieldOff(G, "grinderPosition");
         TB.offGrindSound = FieldOff(G, "grindSoundLoop");
         TB.offGrindPlaying = FieldOff(G, "playingGrindSound");
         if (Il2CppClass* PS = FindClass("UnityEngine", "ParticleSystem")) TB.mPlay = FindMethod(PS, "Play", 0), TB.mStop = FindMethod(PS, "Stop", 0);
@@ -360,6 +362,19 @@ static void FriendArrives() {
     if (LogMore(logs, 5)) LOG("your friend comes out of the dispenser above the grinder: its effects%s play here too", sound ? " and sound" : "");
 }
 
+static bool GnawStart(Il2CppObject* grinder, double now) {  // 165: h3coop.cpp
+    Il2CppObject *edge = TB.offGrindEdge ? RefAt(grinder, TB.offGrindEdge) : nullptr, *vfx = TB.offSoGrindVfx ? RefAt(grinder, TB.offSoGrindVfx) : nullptr;
+    if (!TB.offSoGrindFor || !TB.offSoGrindEnd || !Alive(edge) || !UAlive(vfx) || !PieceOn("GRINDWHOLE_OFF")) return false;
+    Gnaw g;
+    const float secs = *(float*)((char*)grinder + TB.offSoGrindFor), end = *(float*)((char*)grinder + TB.offSoGrindEnd);
+    if (secs > 0.5f && secs < 6) g.secs = secs;
+    if (end > -1 && end <= 0) g.end = end;
+    g.at = now, g.edge = GetPos(edge), g.high = fmaxf(0.6f, fminf(1.9f, g_smooth[0].py - g.edge.y));
+    g_gnaw = g;
+    static int logs = 0;
+    if (LogMore(logs, 20)) LOG("your friend goes through the grinder as a Sosig does: %.1f s, part by part, their head %.2f m over its edge (165)", g.secs, g.high);
+    return true;
+}
 static void FriendGrinds(bool together) {  // per friend
     PressFxFrame(NowSec());
     PER_FRIEND(bool, was, false);
@@ -400,7 +415,8 @@ static void FriendGrinds(bool together) {  // per friend
     if (near && TB.offThrottle && !(quiet && friendIn && vfxStop && nowT >= vfxEnd)) *(float*)((char*)near + TB.offThrottle) = 1.f;  // it slows down again by itself
     if (friendIn && !was) {
         LOG("your friend is going through the grinder%s", near ? "" : " (there's none here where they are)");
-        Il2CppObject* vfx = near && TB.offGrindVfx ? RefAt(near, TB.offGrindVfx) : nullptr;
+        const bool whole = near && GnawStart(near, nowT);
+        Il2CppObject* vfx = near && TB.offGrindVfx ? RefAt(near, whole ? TB.offSoGrindVfx : TB.offGrindVfx) : nullptr;
         if (UAlive(vfx) && TB.mPlay) {
             SafeInvoke(TB.mPlay, vfx, nullptr, "showing the grinder at work");
             FreeHandle(vfxOn);

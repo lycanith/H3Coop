@@ -589,6 +589,13 @@ static float LeanRound(Quat& over, Vec3 to, Quat q, Vec3 up, float now) {
     return there <= 0 ? now : now + (VDot({e.x * k, e.y * k, e.z * k}, up) - now) * there;
 }
 
+// 0.71 The head's part has all of the head's tilt
+static const float kSolidShare[3] = {0.08f, 0.28f, 0.6f};  // how much of the head's tilt each has, lowest first
+static bool SolidDog() { static const bool off = TEST_SWITCH("SOLIDDOG_OFF"); return !off && MirrorBody(); }
+static Vec3 SolidUp(Vec3 head, int bone) {  // which way that part points while they stand; head: the head part's own up
+    const float s = sqrtf(head.x * head.x + head.z * head.z), a = fminf(atan2f(s, head.y), 1.3f) * kSolidShare[bone];
+    return s > 1e-4f ? Vec3{head.x / s * sinf(a), cosf(a), head.z / s * sinf(a)} : Vec3{0, 1, 0};
+}
 // False: a bone got away from the head (the body is put back together)
 static bool HoldBodyUp(Vec3 headPt, Vec3 fwd, float dt) {
     if (dt <= 0 || dt > 0.1f) dt = 0.1f;
@@ -614,6 +621,7 @@ static bool HoldBodyUp(Vec3 headPt, Vec3 fwd, float dt) {
     float calm = g_dogCalm;
     // going down fast it draws its feet up: one that met the floor first stayed there, and the rest came down over it
     const float drop = fmaxf(0, fminf(1.5f, -walk.y - 0.4f)) * 0.3f;
+    const bool solid = SolidDog();
     const bool lean = !fit && LeanFrame(from, atan2f(fwd.x, fwd.z), hu, foot, g_dog.shapes ? fmaxf(ball, 0.16f * g_dog.scale) : ball, dt, false, drop);
     if (!fit && g_dogFloor == g_dogFloor) {  // how much of its length there's room for
         float room = ((headPt.y - g_dogFloor) / (first + 6.f * hu) - 0.82f) / 0.1f;
@@ -640,8 +648,9 @@ static bool HoldBodyUp(Vec3 headPt, Vec3 fwd, float dt) {
     bool stuck = false;  // a led part lies more than 75 degrees from where it belongs
     Quat over = hr;
     Vec3 hang = from;  // where the led body hangs: under the head as long as it stands, from the head's own end when it's low
+    const bool piece = lean && solid && g_lean.a[2] < 0.35f && g_lean.room > 0.85f && g_lean.side == 0;  // nearly standing, and nothing behind them
     if (lean) {
-        const float s = g_lean.a[2] < 0.35f ? g_lean.a[2] / 0.35f : 1.f;
+        const float s = piece || g_lean.a[2] >= 0.35f ? 1.f : g_lean.a[2] / 0.35f;
         hang.x = headPt.x + (from.x - headPt.x) * s, hang.z = headPt.z + (from.z - headPt.z) * s;
     }
     for (int i = 2; i >= 0; i--) {
@@ -667,6 +676,11 @@ static bool HoldBodyUp(Vec3 headPt, Vec3 fwd, float dt) {
         if (lean) {
             const float a = g_lean.a[i], sa = sinf(a), ca = cosf(a), k = g_lean.lead * g_dogCalm;
             Vec3 to = {layFwd.x * sa, ca, layFwd.z * sa};
+            if (piece) {  // nearly standing: the bend of the head runs into it
+                to = VAdd(to, VAdd(SolidUp(ups[3], i), {0, 1, 0}, -1.f), 1.f - g_lean.a[2] / 0.35f);
+                const float l = 1.f / sqrtf(VDot(to, to));
+                to = {to.x * l, to.y * l, to.z * l};
+            }
             Vec3 at = VAdd(hang, to, -hu);
             hang = VAdd(hang, to, -2 * hu);
             if (at.y < g_dogFloor + ball) at.y = g_dogFloor + ball;
@@ -675,7 +689,7 @@ static bool HoldBodyUp(Vec3 headPt, Vec3 fwd, float dt) {
                 at.y += 0.12f * (far > 0.5f ? 1.f : far * 2.f) * fminf(1.f, a);
             }
             const Vec3 e = VAdd(VAdd(at, give), c, -1.f), up = QRot(q, {0, 1, 0});
-            const float pull = kPull * kPull * dt * k, hold = 1.f - expf(-2.f * kPull * dt * k), some = fminf(1.f, a * 5.f);
+            const float pull = kPull * kPull * dt * k, hold = 1.f - expf(-2.f * kPull * dt * k), some = piece ? 1.f : fminf(1.f, a * 5.f);
             // Standing: the same soft pull as ever
             const Vec3 soft = {v.x + e.x * pull + (walk.x - v.x) * hold, v.y + e.y * pull * some, v.z + e.z * pull + (walk.z - v.z) * hold};
             const Vec3 go = VAdd(walk, HrMost({e.x * 14.f, e.y * 14.f, e.z * 14.f}, 6.f));
@@ -695,6 +709,16 @@ static bool HoldBodyUp(Vec3 headPt, Vec3 fwd, float dt) {
             const float round = LeanRound(over, to, q, up, VDot(w, up));
             w = VAdd(w, VAdd({ax.x * by + up.x * round, ax.y * by + up.y * round, ax.z * by + up.z * round}, w, -1.f), k * some);
             if (some < 1.f) w.x += (-up.z * pull - w.x * hold) * (1.f - some), w.z += (up.x * pull - w.z * hold) * (1.f - some);  // nearly standing: as when it stands
+        } else if (calm > 0 && solid && g_dog.lay <= 0 && g_dog.close == 1.f) {  // standing, in one piece
+            const Vec3 to = SolidUp(ups[3], i), at = VAdd(hang, to, -hu), e = VAdd(VAdd(at, give), c, -1.f), up = QRot(q, {0, 1, 0});
+            hang = VAdd(hang, to, -2 * hu);
+            const Vec3 go = VAdd(walk, HrMost({e.x * 22.f, e.y * 22.f, e.z * 22.f}, 6.f));
+            v = VAdd(v, VAdd({go.x, v.y, go.z}, v, -1.f), (1.f - expf(-dt * 60.f)) * calm);
+            Vec3 ax = {up.y * to.z - up.z * to.y, up.z * to.x - up.x * to.z, up.x * to.y - up.y * to.x};
+            float s = sqrtf(VDot(ax, ax));
+            if (s < 0.05f && up.y < 0) ax = QRot(q, {1, 0, 0}), s = 1;  // straight upside down: about its own sideways axis
+            const float by = s > 1e-4f ? atan2f(s, VDot(up, to)) * 20.f / s : 0, round = VDot(w, up);  // round its own length: the joints'
+            w = VAdd(w, VAdd({ax.x * by + up.x * round, ax.y * by + up.y * round, ax.z * by + up.z * round}, w, -1.f), (1.f - expf(-dt * 60.f)) * calm);
         } else if (calm > 0) {
             float pull = kPull * kPull * dt * calm, hold = 1.f - expf(-2.f * kPull * dt * calm);
             float bow = i ? 0.03f : 0;  // the middle a little back: that's where it folds to, not to where they look

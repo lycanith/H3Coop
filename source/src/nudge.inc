@@ -176,6 +176,7 @@ static bool NoWall(NetItem& n, double now) {
 // What your friend has on their belt, rig, back or in a pocket is a copy that's held still and moved along with their body
 static bool RigPassOn() { static const bool off = TEST_SWITCH("RIGPASS_OFF"); return !off; }
 static bool BeltNear(const NetItem& n);  // belts.inc
+static bool StuckNear(const NetItem& n);  // belts.inc
 static bool OnTheirBody(const NetItem& n) {
     if (n.mine || n.lookalike || !UAlive(n.key) || KeyVrb(n.key) != n.key) return false;
     const NetItem* p = &n;
@@ -209,7 +210,7 @@ static void NudgeKids() {
         if (!in && near) in = NoWall(n, now);
         if (in && (MagMeets(n, now) || ClipMeets(n, now))) in = false;
         if (flung && HeldFlungNow(n)) in = true;
-        if (worn && OnTheirBody(n) && !BeltNear(n)) {  // 134: within reach of an empty hand it's there, to be taken
+        if (worn && OnTheirBody(n) && !BeltNear(n) && !StuckNear(n)) {  // 134: within reach of an empty hand it's there, to be taken
             static int logs = 0;
             if (!in && !n.passBy && LogMore(logs, 40)) NLOG("133: your friend's %s is on their body: it hits nothing here until it's in a hand or down again", NN(n));
             in = true;

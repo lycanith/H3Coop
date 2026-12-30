@@ -55,6 +55,7 @@ struct PwFriend {  // a friend's, on their ghost
     GcHandle dog = 0;
     double clothAt = 0;  // when to look at the clothes once more
     int clothLooks = 0;
+    bool chewed = false;  // by the grinder
     uint32_t peer = 0, worn = 0, told = 0;  // told: their game that knows yours
     double lookAt = 0, splashAt = 0;
 };
@@ -553,7 +554,16 @@ static void PwDrawOn(Il2CppObject* rend, const PlayerWound& w) {
     else ((AddDamageFn)MethodPtr(WD.mAdd))(rend, at, w.r, w.dmg, w.deform, 0, WD.mAdd);
     g_woundReplay = false;
 }
+static void GnawChew(Vec3 at) {  // 165: the grinder's blades at a friend's body; once it's all in, the picture is made anew, with only their own wounds
+    Il2CppObject* rend = PG.skin.rend ? il2cpp_gchandle_get_target(PG.skin.rend) : nullptr;
+    if (!WD.ok || !UAlive(rend) || !*((uint8_t*)rend + PW.offOn)) return;
+    g_woundReplay = true;
+    ((AddDamageFn)MethodPtr(WD.mAdd))(rend, at, 0.3f, 0.5f, 0.5f, 0, WD.mAdd);
+    g_woundReplay = false;
+    PG.chewed = true;
+}
 static void PwTheirs(double now, float dt) {
+    if (PG.chewed && !Gnawing(now)) PG.chewed = false, PG.lookAt = 0, FreeHandle(PG.skin.rend);
     if (PG.peer != E.peerSession) {  // another game over there
         PG.peer = E.peerSession;
         PwForget(false);
