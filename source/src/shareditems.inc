@@ -3935,6 +3935,15 @@ static bool LooseEven() {
     if (off < 0 || TEST_SWITCH("HELD_TEST")) off = TEST_SWITCH("LOOSEEVEN_OFF");
     return !off && TrackOn();
 }
+// 0.71 1,100 loose rounds in play: 20,000 places a second, 750 KB, and the mod's 8 ms a picture in both games
+static struct { int going = 0, lying = 0, nGoing = 0, nLying = 0, most = 0; } g_looseMany;
+static bool LooseCapOn() { return RateOn() && PieceOn("LOOSECAP_OFF"); }
+static double LooseStep(const Vec3& at) {
+    const int n = g_looseMany.going;
+    if (n <= 100) return 1 / 30.0;
+    const bool near = AnyFriend([&] { return g_haveRemote && Dist2({g_remote.head.px, g_remote.head.py, g_remote.head.pz}, at) < 2.5f * 2.5f; });
+    return fmin(n / 3000.0, near ? 0.14 : 0.25);
+}
 static void SendNetPoses() {
     double now = NowSec();
     if (g_sock < 0 || !g_havePeer) return;
@@ -3947,8 +3956,19 @@ static void SendNetPoses() {
     p.level = g_netLevel;
     p.seq = g_netSeq;
     p.at = (uint32_t)(int64_t)(g_time.frames * 1e4);
+    const bool cap = LooseCapOn();
+    g_looseMany.going = g_looseMany.nGoing, g_looseMany.lying = g_looseMany.nLying, g_looseMany.nGoing = g_looseMany.nLying = 0;
+    static uint32_t turn = 0;
+    turn++;
+    if (cap && g_looseMany.going > 200 && g_looseMany.going > g_looseMany.most * 3 / 2) {
+        g_looseMany.most = g_looseMany.going;
+        LOG("%d loose things of yours move at once: each is told less often (every %.2f s, near your friend at most %.2f) (163)", g_looseMany.going, fmin(g_looseMany.going / 3000.0, 0.25), 0.14);
+    }
     for (auto& n : g_net) {
         if (!n.mine || !UAlive(n.key)) continue;
+        const bool rests = cap && !n.heldLocal && n.lastKind == NK_WORLD && now - n.lastMoved > 1.0;
+        g_looseMany.nLying += rests;
+        if (rests && g_looseMany.lying > 200 && (turn + n.id) % 4) continue;
         ItemPlace at = PlaceOf(n);
         ReplayPose(n, at.kind, at.rel, now, &at.rel);
         RideSay(n, at);
@@ -3958,8 +3978,10 @@ static void SendNetPoses() {
         bool jump = at.kind != n.lastKind || at.flags != n.lastFlags || at.parent != n.lastParent, moved = jump || PoseMoved(at.kind, dp, dq);
         if (moved) n.lastMoved = now;
         if (jump) n.nextPose = 0;
-        if (moved && !RateDue(&n.nextPose, now, at.kind == NK_BODY && !StuckOn(at.kind, at.parent) ? 0.1 : 1 / 30.0)) continue;
-        double every = now - n.lastMoved < 0.1 && LooseEven() ? 1 / 30.0 : now - n.lastMoved < 1.5 ? 0.1 : 1.0;
+        const bool loose = cap && at.kind == NK_WORLD && !n.heldLocal;
+        g_looseMany.nGoing += loose && moved;
+        if (moved && !RateDue(&n.nextPose, now, at.kind == NK_BODY && !StuckOn(at.kind, at.parent) ? 0.1 : loose ? LooseStep({c.px, c.py, c.pz}) : 1 / 30.0)) continue;
+        double every = now - n.lastMoved < 0.1 && LooseEven() ? 1 / 30.0 : now - n.lastMoved < 1.5 ? (loose && g_looseMany.lying > 200 ? 0.5 : 0.1) : loose ? fmax(1.0, g_looseMany.lying / 300.0) : 1.0;
         if (!moved && now - n.lastPoseSent < every) continue;
         NetPoseEntry& e = p.e[p.count++];
         e.id = n.id;
