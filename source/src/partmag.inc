@@ -30,7 +30,7 @@ static struct {
     // the game's own way in
     const MethodInfo *mTick = nullptr, *mUnaffix = nullptr;
     const MethodInfo* mStopAll = nullptr;  // MonoBehaviour.StopAllCoroutines
-    size_t offInteg = 0, offLockAt = 0, offPos = 0, offFree = 0;  // offFree: _delayedMagReleaseOverride
+    size_t offInteg = 0, offLockAt = 0, offPos = 0, offSpeed = 0, offFree = 0;  // offFree: _delayedMagReleaseOverride
     size_t offHingeMove = 0, offExtract = 0, offWay = 0, offLen = 0;  // MagazineWell._hingeExtractionMovement, ._currentMagazineExtractThreshold, ._insertionType, ._linearInsertionDistance
     size_t offOwnHold = 0, offGive = 0, offInts = 0, offIntId = 0, offIntSides = 0, offPalm = 0, offCount = 0;
     size_t offIntGps = 0;  // ...its .grabPoints: which of the magazine's own (int[])
@@ -57,6 +57,11 @@ static void WellRemove(Il2CppObject* w, void** a, const char* what) {  // out of
     if (MG.mStopAll && PieceOn("MAGSOLID_OFF")) SafeInvoke(MG.mStopAll, w, nullptr, "a magazine and its gun stay let through");
 }
 static bool MagNatOn() { return MG.mTick && MG.mUnaffix && MG.offInteg && MG.offPos && PieceOn("MAGNATIVE_OFF"); }
+static bool LoosedHas(uint32_t id);  // magknock.inc
+static bool LoosenMag(NetItem& gun, NetItem& c, Il2CppObject* well, int hand, const char* by, double now);
+static void LoosedFrame(double now);
+static void LoosedEnd(bool out, const char* why);
+static void LoosedGiven(uint32_t id);
 static bool MagKnockOn() { return PieceOn("MAGKNOCK_OFF"); }
 static bool MagCatchOn() { return PieceOn("MAGCATCH_OFF"); }
 static bool MagSlideOn() { return PieceOn("MAGSLIDE_OFF"); }
@@ -79,7 +84,7 @@ static void ResolveMag() {
     if (W) MG.mHasInt = FindMethod(W, "HasMagazineInteractionID", 3);
     if (W) MG.mTick = FindMethod(W, "Update", 0), MG.offInteg = FieldOff(W, "_magazineIntegrator"), MG.offLockAt = FieldOff(W, "_lockThreshold"), MG.offFree = FieldOff(W, "_delayedMagReleaseOverride");
     if (W) MG.offHingeMove = FieldOff(W, "_hingeExtractionMovement"), MG.offExtract = FieldOff(W, "_currentMagazineExtractThreshold"), MG.offWay = FieldOff(W, "_insertionType"), MG.offLen = FieldOff(W, "_linearInsertionDistance");
-    if (Il2CppClass* V = FindClass("Footlong", "VerletIntegrator")) MG.offPos = FieldOff(V, "position");
+    if (Il2CppClass* V = FindClass("Footlong", "VerletIntegrator")) MG.offPos = FieldOff(V, "position"), MG.offSpeed = FieldOff(V, "velocity");
     if (Il2CppClass* MB = FindClass("UnityEngine", "MonoBehaviour")) MG.mStopAll = FindMethod(MB, "StopAllCoroutines", 0);
     if (NA.Vrb) MG.mUnaffix = FindMethod(NA.Vrb, "Unaffix", 2);
     if (I) MG.mGrab = FindMethod(I, "ForceGrab", 3);
@@ -162,7 +167,7 @@ static std::vector<Il2CppObject*> WellsOf(NetItem& gun) {
     return out;
 }
 enum { MR_NONE = 0, MR_ANY = 1, MR_LEFT = 2, MR_RIGHT = 4 };  // a release; one the left / right hand on the magazine can push
-enum { MB_BUTTON = 1, MB_RIGHT = 2, MB_PULL = 4, MB_KNOCK = 8, MB_PALM = 16, MB_WAIT = 32 };
+enum { MB_BUTTON = 1, MB_RIGHT = 2, MB_PULL = 4, MB_KNOCK = 8, MB_PALM = 16, MB_WAIT = 32, MB_LOOSE = 64 };
 // The four kinds IsMagazineReleasePressed asks for
 static bool MagLeverAt(Il2CppObject* mag, Il2CppObject* lever, Il2CppObject* gp) {
     Il2CppObject *list = MG.offIntGps ? RefAt(lever, MG.offIntGps) : nullptr, *gps = RefAt(mag, MG.offGps);
@@ -352,7 +357,7 @@ static Il2CppObject* MagGrip(const NetItem& n, Vec3 hand, int h, Vec3* where) { 
     for (uint32_t i = 0, c = RefAt(mag, MG.offGps) ? il2cpp_array_length(RefAt(mag, MG.offGps)) : 0; i < c; i++) {
         void* arr = RefAt(mag, MG.offGps);
         Il2CppObject *e = (Il2CppObject*)ArrayAt(arr, i), *gp = e ? RefAt(e, MG.offGp) : nullptr;
-        if (!UAlive(gp) || (MG.offSides && !(*(int*)((char*)gp + MG.offSides) & (h ? 2 : 1)))) continue;
+        if (!UAlive(gp) || ReachSkips(gp) || (MG.offSides && !(*(int*)((char*)gp + MG.offSides) & (h ? 2 : 1)))) continue;
         Vec3 at = GripSpot(gp, hand);
         float d = Dist2(at, hand);
         if (d < bd) bd = d, best = gp, *where = at;
@@ -537,6 +542,7 @@ static Il2CppObject* LatchOf(NetItem& gun, Il2CppObject* well) {  // its Magazin
     }
     return nullptr;
 }
+static void MagCame(uint32_t id);
 static bool MagOutDo(NetItem& gun, Rd& in, int, Wr& out, uint8_t& why) {
     uint32_t id = in.u32();
     int how = in.u8();
@@ -571,6 +577,11 @@ static bool MagOutDo(NetItem& gun, Rd& in, int, Wr& out, uint8_t& why) {
         return false;
     }
     if (!MagGive(c, m, well, out, why)) return false;
+    if ((how & MB_KNOCK) && (how & MB_LOOSE)) {  // 0.71: it's past the catch in the well of their copy, and goes on there: magknock.inc
+        NLOG("your friend tapped the magazine latch of your %s: %s is past the catch, theirs from here on (121)", NN(gun), NN(*c));
+        MagCame(id);
+        return true;
+    }
     if (how & MB_KNOCK) {
         NLOG("your friend knocked the magazine latch of your %s: %s falls out (5)", NN(gun), NN(*c));
         const Vec3 by = {in.f(), in.f(), in.f()};
@@ -797,7 +808,7 @@ static void MagSoftFrame(double now) {
 
 // yours, sliding into their gun
 static struct MagSlide { uint32_t mag = 0, gun = 0; int well = 0, which = 0; float t = 0; bool armed = true; } g_magSlide[2];
-static struct { HandEntry last = {}; double sentAt = -1e9; int ends = 0; } g_magSlideSaid[2];
+static struct { HandEntry last = {}; double sentAt = -1e9; int ends = 0; } g_magSlideSaid[3];  // the third: one no hand has, magknock.inc
 static void MagSlideEnd(int h, const char* why) {
     auto& s = g_magSlide[h];
     if (!s.mag) return;
@@ -833,7 +844,8 @@ static void MagSay(int h, NetItem& n, NetItem& g, int well, int which, float t, 
     HandEntry e = {};
     e.id = g.id, e.epoch = g.epoch, e.kind = PK_MAG, e.which = (uint8_t)(well | which << 4);
     e.a[0] = t < 0 ? 0 : t > 1 ? 1 : t, e.a[1] = (float)(n.id & 0xffff), e.a[2] = (float)(n.id >> 16);
-    PartHand(e, GoTr(KeyGo(n.key)), h);
+    if (h < 2) PartHand(e, GoTr(KeyGo(n.key)), h);
+    else e.hand = 3, e.rot[3] = 32767;
     said.last = e;
     SendPart(e);
 }
@@ -1117,10 +1129,10 @@ static bool MagSlideFrame(int h, NetItem& n, double now) {  // false: it isn't s
 
 // theirs, sliding into your gun
 struct MagSlideTheirT { uint32_t mag = 0, gun = 0; int well = 0, which = 0; float t = 0, want = 0; double at = -1e9; };
-static PerFriend<MagSlideTheirT[2]> g_magSlideTheirOf;
+static PerFriend<MagSlideTheirT[3]> g_magSlideTheirOf;
 #define g_magSlideTheir g_magSlideTheirOf[g_who]
 static Il2CppObject* MagSlideHand(NetItem& gun, const HandEntry& e, double now) {  // what their hand is shown on
-    if (e.hand < 1 || e.hand > 2) return nullptr;
+    if (e.hand < 1 || e.hand > 3) return nullptr;
     MagSlideTheirT& s = g_magSlideTheir[e.hand - 1];
     if (!PieceOn("MAGIN_OFF") || !(e.a[0] >= 0 && e.a[0] <= 1) || e.a[1] < 0 || e.a[1] > 65535 || e.a[2] < 0 || e.a[2] > 65535) return nullptr;
     const uint32_t id = (uint32_t)e.a[1] | (uint32_t)e.a[2] << 16;
@@ -1132,7 +1144,7 @@ static Il2CppObject* MagSlideHand(NetItem& gun, const HandEntry& e, double now) 
     if (!c || c->mine || !gun.heldLocal || !PlainMag(*c)) return nullptr;
     if (s.mag != id || s.gun != gun.id) {
         s = {}, s.t = e.a[0];
-        NLOG("your friend slides %s into your %s by hand (121)", NN(*c), NN(gun));
+        if (e.hand < 3) NLOG("your friend slides %s into your %s by hand (121)", NN(*c), NN(gun));
     }
     s.mag = id, s.gun = gun.id, s.well = e.which & 15, s.which = e.which >> 4, s.want = e.a[0], s.at = now;
     return CallObj0(U.mGoGetTransform, KeyGo(c->key));
@@ -1304,6 +1316,7 @@ static bool MagGiven(NetItem& n) {  // their game claims a magazine you have: it
             MagStaysInHand(h, n.id, g_magNat[h].gun);
             MagNatEnd(h, true, "it's in, theirs now");
         }
+        LoosedGiven(n.id);
         if (HostOf(n) && !PalmStays(n)) DetachBody(n.key);  // in a gun of yours by now: out first, so that the gun stays in your hand
         LOG("your %s goes into your friend's gun: your hand gives it (120)", NN(n));
         return true;
@@ -1702,7 +1715,7 @@ static void MagKnockLook(double now) {
     }
     Il2CppObject* well = RefAt(t, MG.offTrigWell);
     NetItem* c = hand >= 0 ? MagOfWell(*gun, well) : nullptr;
-    if (!c || MagInGrip(well)) return;
+    if (!c || MagInGrip(well) || LoosenMag(*gun, *c, well, hand, by, now)) return;
     Wr w;
     w.u32(c->id), w.u8((uint8_t)(MB_BUTTON | MB_KNOCK | (hand ? MB_RIGHT : 0))), w.u32(g_partnerNo + 1);
     Vec3 v = way[hand].v;
@@ -1769,7 +1782,8 @@ static void MagFrame(double now) {  // after PartnerFrame
     if (level != g_netLevel || peer != GroupSession()) {
         level = g_netLevel, peer = GroupSession(), g_magGifts.clear();
         for (int h = 0; h < 2; h++) MagNatEnd(h, true, "you're somewhere else"), g_magIn[h] = {}, g_magSlide[h] = {}, g_magOff[h] = {};
-        EachFriend([] { for (int h = 0; h < 2; h++) g_magTheir[h] = {}, g_magSlideTheir[h] = {}; });
+        EachFriend([] { for (int h = 0; h < 2; h++) g_magTheir[h] = {}, g_magSlideTheir[h] = {}; g_magSlideTheir[2] = {}; });
+        LoosedEnd(true, "you're somewhere else");
         g_magNatBad = 0, g_magTell.clear();
         for (auto& r : g_magShow) r = MagShow();
     }
@@ -1781,6 +1795,7 @@ static void MagFrame(double now) {  // after PartnerFrame
     if (!PartnerTogether()) {
         // Yours may be held still in the well of their gun
         if (PieceOn("MAGGONE_OFF")) for (int h = 0; h < 2; h++) MagNatEnd(h, true, "nothing is heard of your friend, it's loose in your hand"), MagSlideEnd(h, "nothing is heard of your friend");
+        LoosedEnd(true, "nothing is heard of your friend");
     }
     else MagOffSay(now);
     TouchWayFrame(now);
@@ -1790,6 +1805,7 @@ static void MagFrame(double now) {  // after PartnerFrame
         for (int h = 0; h < 2; h++) MagInFrame(h, now);
     if (MagDepthOn() && PartnerTogether()) MagTellFrame(now), MagShowFrame(now);
     if (PartnerTogether() && MagKnockOn() && MG.relOk && MG.trigType && MG.offTrigWell && MG.mKnocked) MagKnockLook(now), MagKnockShow(now);
+    if (PartnerTogether()) LoosedFrame(now);
     MagSlideTheirFrame(now);
     MagSlideEnds(now);
     MagSoftFrame(now);

@@ -77,6 +77,7 @@ static void MagMeetAgain(uint32_t id, uint32_t gun) {  // just taken out of that
     if (LogMore(logs, 20)) NLOG("%s is out of the well of %s by the game's own code: they stay let through each other (121)", NN(*n), NN(*g));
 }
 // NudgeKids: this one would have gone through everything
+static bool KnockSolid(const NetItem& n, Il2CppObject* held);  // magknock.inc
 static bool MagMeets(NetItem& n, double now) {
     if (n.mine || n.lookalike || n.kind == NK_WORLD || !UAlive(n.key) || KeyVrb(n.key) != n.key || !MagOf(n.key) || !MagMeetOn()) return false;
     NetItem* p = &n;
@@ -89,7 +90,7 @@ static bool MagMeets(NetItem& n, double now) {
     const Vec3 at = {n.cur.px, n.cur.py, n.cur.pz};
     for (int h = 0; h < 2; h++) {
         Il2CppObject* k = UAlive(g_held[h].vrb) ? KeyVrb(g_held[h].vrb) : nullptr;
-        if (k && !(h && UAlive(g_held[0].vrb) && KeyVrb(g_held[0].vrb) == k) && Dist2(GetPos(KeyTransform(k)), at) < 1.5f * 1.5f) MagMeetWant(n, k, false, now);
+        if (k && !(h && UAlive(g_held[0].vrb) && KeyVrb(g_held[0].vrb) == k) && Dist2(GetPos(KeyTransform(k)), at) < 1.5f * 1.5f && !KnockSolid(n, g_held[h].vrb)) MagMeetWant(n, k, false, now);
     }
     return true;
 }

@@ -334,6 +334,8 @@ static bool PalmOutOfGun(NetItem& gun, int h, Il2CppObject* gp = nullptr) {
 static struct { uint32_t mag = 0, own = 0, gun = 0, no = 0, no2 = 0; bool given = false, known = false, pressed = true; double at = 0; std::vector<NetItem::RoundList> rounds; } g_palmSeat[2];
 static void PalmLoose(NetItem& n);
 static bool SeatedOn();                   // gamegrip.inc
+static void SeatWeighs(Il2CppObject* w, Il2CppObject* m);
+static void SeatStands(Il2CppObject* w, Il2CppObject* m);
 static float MagShownDepth(uint32_t mag);
 static bool PalmLockOn() { return MagPalmOn() && SeatedOn() && PieceOn("PALMLOCK_OFF"); }
 static bool PalmSeatHas(uint32_t id) { return id && (g_palmSeat[0].mag == id || g_palmSeat[1].mag == id); }
@@ -353,6 +355,7 @@ static void PalmSeatJoin(uint32_t mag, bool on) {
             bool quiet = true;
             void* a[1] = {&quiet};
             locked = false;
+            SeatWeighs(w, m);
             SafeInvoke(NA.mWellLock, w, a, "the copy of their gun hears of its magazine");
             static int logs = 0;
             if (!locked && LogMore(logs, 10)) NLOG("...the copy of their gun doesn't take the magazine for its own (121)");
@@ -499,12 +502,15 @@ static void PalmSeatFrame(double now) {
         for (auto& x : g_seats) if (x.mag == s.mag) m = il2cpp_gchandle_get_target(x.m);
         if (UAlive(w) && UAlive(m) && RefAt(w, NA.offWellMag) == m) {
             g_wellRuns = w, g_magNatNow = n->id;
+            Pose here;  // along with the gun first, so that it's seen to move as the gun does: SeatMoves
+            if (PieceOn("SEATWEIGHT_OFF") && MagPoseAt(w, fmaxf(0, MagDepth(w)), &here)) MagPut(*n, PoseMul(here, MagWhole(m, *n)));
             MagTick(w);  // the game's own: how your hand pulls, the lever, the catch
             g_wellRuns = nullptr, g_magNatNow = 0;
             if (!(n = NetById(s.mag)) || !(g = NetById(s.gun)) || !s.mag) continue;
             const float d = MagDepth(w);
             Pose p;
             if (d < 0.999f && RefAt(w, NA.offWellMag) == m && MagPoseAt(w, fmaxf(0, d), &p)) MagPut(*n, PoseMul(p, MagWhole(m, *n)));
+            if (RefAt(w, NA.offWellMag) == m) SeatStands(w, m);
         }
         const bool down = UAlive(w) && (!*(bool*)((char*)w + NA.offWellLocked) || BoxedTrue(SafeInvoke(MG.mPressed, w, nullptr, "looking at the magazine release")));
         if (down && !s.pressed && !s.no2) {
