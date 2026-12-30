@@ -117,7 +117,7 @@ def read_plan(folder):
     try:
         with open(os.path.join(folder, "plan.json"), encoding="utf-8") as f:
             return json.load(f)
-    except Exception:
+    except (OSError, ValueError, RecursionError):
         return None
 
 def find_builds(scan=False):
@@ -127,14 +127,20 @@ def find_builds(scan=False):
         if not os.path.isdir(folder):
             continue
         plan = read_plan(folder)
-        if not plan:
+        if not isinstance(plan, dict) or not plan:
             continue
-        vc = int(plan.get("versionCode", 0))
+        files = plan.get("files", [])
+        if not isinstance(files, list) or any(not isinstance(f, dict) for f in files):
+            continue
+        try:
+            vc = int(plan.get("versionCode", 0))
+            complete = all(
+                os.path.isfile(os.path.join(folder, f["name"])) and
+                os.path.getsize(os.path.join(folder, f["name"])) == f.get("size", -1)
+                for f in files if f.get("required"))
+        except (KeyError, OSError, OverflowError, TypeError, ValueError):
+            continue
         is_store = plan.get("source") != "import" and bool(plan.get("binaryId"))
-        complete = all(
-            os.path.isfile(os.path.join(folder, f["name"])) and
-            os.path.getsize(os.path.join(folder, f["name"])) == f.get("size", -1)
-            for f in plan.get("files", []) if f.get("required"))
         out.append((vc, folder, plan, is_store, complete))
     return sorted(out, key=lambda b: b[0])  # the same build twice: the one in Venture's chosen folder stays last
 
