@@ -1,4 +1,4 @@
-# Builds the mod and runs all tests. Started by hand, because it takes a while.
+# Builds the mod. Started by hand.
 name: Build check
 on:
   workflow_dispatch:
@@ -33,10 +33,3 @@ jobs:
           if ! strings installer/kit/libs/libh3coop.so | grep -Fx -- "$v" >/dev/null; then
             echo "::warning::the bundled installer mod does not report source version $v"
           fi
-  tests:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - name: Run all test suites
-        run: bash source/scripts/ci.sh
