@@ -12,7 +12,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import zipfile
+from contextlib import suppress
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -24,16 +26,76 @@ MINE = os.path.join(HERE, "my-setup.json")  # this PC's answers (where the games
 # Started by H3Coop-PC-Setup.exe: nobody can type here
 WINDOW = os.environ.get("H3COOP_WINDOW") == "1"
 
+def settings_object(data):
+    settings = json.loads(data.decode("utf-8"))
+    if not isinstance(settings, dict):
+        raise ValueError("my-setup.json should contain a JSON object")
+    return settings
+
+def read_settings():
+    try:
+        with open(MINE, "rb") as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
 def mine():
     try:
-        with open(MINE, encoding="utf-8") as f:
-            return json.load(f)
+        data = read_settings()
+        return settings_object(data) if data is not None else {}
     except (OSError, ValueError):
         return {}
 
+def write_settings_file(directory, prefix, suffix, data):
+    path = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=directory, prefix=prefix, suffix=suffix, delete=False) as f:
+            path = f.name
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+    except BaseException:
+        if path is not None:
+            with suppress(OSError):
+                os.remove(path)
+        raise
+    return path
+
+def update_settings(answers, remove=()):
+    directory = os.path.dirname(os.path.abspath(MINE))
+    with open(MINE + ".lock", "a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+
+        data = read_settings()
+        try:
+            old = settings_object(data) if data is not None else {}
+        except ValueError:
+            if not answers:
+                return False
+            write_settings_file(directory, "my-setup-invalid-", ".json", data)
+            old = {}
+
+        updated = {**{k: v for k, v in old.items() if k not in remove}, **answers}
+        if updated == old:
+            return False
+        content = json.dumps(updated, indent=1).replace("\n", os.linesep).encode("utf-8")
+        pending = write_settings_file(directory, "my-setup-", ".tmp", content)
+        try:
+            os.replace(pending, MINE)
+        except OSError:
+            with suppress(OSError):
+                os.remove(pending)
+            raise
+        return True
+
 def remember(**answers):
-    with open(MINE, "w", encoding="utf-8") as f:
-        json.dump({**mine(), **answers}, f, indent=1)
+    update_settings(answers)
 
 def _json_paths(v, out):
     """Every string in a JSON value that is an existing folder."""
@@ -314,9 +376,7 @@ def clean_old():
             if clean_cfg(c):
                 done.append("the address in h3coop.cfg")
         old = mine()
-        if "role" in old or "host" in old:
-            with open(MINE, "w", encoding="utf-8") as f:
-                json.dump({k: v for k, v in old.items() if k not in ("role", "host")}, f, indent=1)
+        if ("role" in old or "host" in old) and update_settings({}, remove=("role", "host")):
             done.append("the address in my-setup.json")
         friend = os.path.join(HERE, "install", "friend")
         for p in (os.path.join(HERE, "host.txt"), os.path.join(HERE, "install", "h3coop-host.apk"),
