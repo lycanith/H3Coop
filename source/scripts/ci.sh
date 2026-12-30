@@ -21,14 +21,14 @@ while [ $# -gt 0 ]; do
   bash "$D/one.sh" $port $g > "$HOME/ci-group.txt"; cat "$HOME/ci-group.txt"; out+=$(cat "$HOME/ci-group.txt")$'\n'; port=$((port + 100))
 done
 failed=""
-for s in $SUITES; do echo "$out" | grep -qE "^##### $s: [0-9]+ ok, 0 fail, san 0" || failed="$failed $s"; done
+for s in $SUITES; do echo "$out" | grep -qE "^##### $s: [1-9][0-9]* ok, 0 fail, san 0," || failed="$failed $s"; done
 bad=""
 for s in $failed; do
   ok=0
   for try in 2 3; do
     echo "== $s failed; run $try of 3"; port=$((port + 100))
     bash "$D/one.sh" $port "$s" > "$HOME/ci-retry.txt"; cat "$HOME/ci-retry.txt"
-    if grep -qE "^##### $s: [0-9]+ ok, 0 fail, san 0" "$HOME/ci-retry.txt"; then ok=1; break; fi
+    if grep -qE "^##### $s: [1-9][0-9]* ok, 0 fail, san 0," "$HOME/ci-retry.txt"; then ok=1; break; fi
   done
   [ $ok = 1 ] && echo "== $s passed on a later run (timing)" || bad="$bad $s"
 done
