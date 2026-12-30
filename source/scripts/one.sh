@@ -17,4 +17,9 @@ for j in "$@"; do i=$((i+1)); p=$((P+i*20)); d=$O/$j
      UNITS_SKIP=$(echo $SLOW_UNITS | tr ' ' ',') check_program ./net_test host $p 1 1 units; wait; cat part*.txt; fi;;
    hotdog) check_program ./hotdog_test; check_program ./hotdog_test phys;;
    *) if [ -f run_$j.sh ]; then bash run_$j.sh $p; else check_program "./${j}_test"; fi;; esac ) > $O/$j.log 2>&1; echo $SECONDS > $O/$j.secs ) & done; wait
-for j in "$@"; do echo "##### $j: $(grep -c ' OK$' $O/$j.log) ok, $(grep -c FAIL $O/$j.log) fail, san $(grep -ciE 'runtime error|AddressSanitizer' $O/$j.log), $(cat $O/$j.secs) s"; grep -E 'FAIL|runtime error|AddressSanitizer' $O/$j.log | head -30; done
+for j in "$@"; do
+    log="$O/$j.log"
+    passed=$(awk '/ OK$/ && !/^[[:space:]]*ALL OK$/ { count++ } END { print count + 0 }' "$log")
+    echo "##### $j: $passed ok, $(grep -c FAIL "$log") fail, san $(grep -ciE 'runtime error|AddressSanitizer' "$log"), $(cat "$O/$j.secs") s"
+    grep -E 'FAIL|runtime error|AddressSanitizer' "$log" | head -30
+done
