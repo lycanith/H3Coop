@@ -10,6 +10,9 @@
 .env*
 h3coop-*.txt
 my-setup.json
+/installer/kit/my-setup.json.lock
+/installer/kit/my-setup-invalid-*.json
+/installer/kit/my-setup-*.tmp
 
 # Built or downloaded
 /source/out/

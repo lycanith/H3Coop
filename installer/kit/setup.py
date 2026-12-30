@@ -182,10 +182,17 @@ def read_plan(folder):
     except (OSError, ValueError, RecursionError):
         return None
 
+def plan_apk(files):
+    name = f"{PKG}.apk"
+    entry = next((f for f in files if f.get("name") == name), None)
+    if entry is None or type(entry.get("size")) is not int or entry["size"] <= 0:
+        return None
+    digest = entry.get("sha256")
+    return entry if digest is None or isinstance(digest, str) else None
+
 def find_builds(scan=False):
     """All install folders: (versionCode, folder, plan, is_store, complete), the one to use last."""
     out = []
-    apk_name = f"{PKG}.apk"
     for folder in [f for d in reversed(games_dirs(scan)) for f in sorted(glob.glob(os.path.join(glob.escape(d), "*")))]:
         if not os.path.isdir(folder):
             continue
@@ -195,12 +202,11 @@ def find_builds(scan=False):
         files = plan.get("files", [])
         if not isinstance(files, list) or any(not isinstance(f, dict) for f in files):
             continue
-        apk_entry = next((f for f in files if f.get("name") == apk_name), None)
+        apk_entry = plan_apk(files)
         try:
             vc = int(plan.get("versionCode", 0))
             complete = (
                 apk_entry is not None
-                and apk_entry.get("size", 0) > 0
                 and all(
                     os.path.isfile(os.path.join(folder, f["name"]))
                     and os.path.getsize(os.path.join(folder, f["name"])) == f.get("size", -1)
@@ -288,7 +294,9 @@ def unpatch(apk, out):
 
 def find_java():
     c = mine().get("java", "")
-    c = c if os.path.isfile(c) else patch_apk.venture_java([os.path.join(d, "..", "..") for d in games_dirs()])
+    if isinstance(c, str) and os.path.isfile(c):
+        return c
+    c = patch_apk.venture_java([os.path.join(d, "..", "..") for d in games_dirs()])
     if c:
         return c
     try:
@@ -344,21 +352,63 @@ def install(new_apk, folder, plan):
     """Swaps the APK in the game folder and writes its new size into plan.json."""
     apk = os.path.join(folder, f"{PKG}.apk")
     plan_path = os.path.join(folder, "plan.json")
-    shutil.copyfile(new_apk, apk + ".new")
     with open(plan_path, "rb") as f:
-        text = f.read()
-    old = next(f["size"] for f in plan["files"] if f["name"] == f"{PKG}.apk")
-    if text.count(str(old).encode()) != 1:
-        os.remove(apk + ".new")
+        original = f.read()
+    if json.loads(original.decode("utf-8")) != plan:
+        sys.exit("Venture changed plan.json during setup. Run H3Coop setup again.")
+    entry = plan_apk(plan.get("files", []))
+    old = str(entry["size"]).encode() if entry is not None else None
+    if old is None or original.count(old) != 1:
         sys.exit("plan.json doesn't look as expected; nothing was installed.")
-    swap(apk + ".new", apk)
-    text = text.replace(str(old).encode(), str(os.path.getsize(apk)).encode())
-    was = next(f.get("sha256") for f in plan["files"] if f["name"] == f"{PKG}.apk")
-    if was:
-        with open(apk, "rb") as f:
-            text = text.replace(was.encode(), hashlib.sha256(f.read()).hexdigest().encode())
-    with open(plan_path, "wb") as f:
-        f.write(text)
+
+    stage = tempfile.mkdtemp(prefix=".h3coop-install-", dir=folder)
+    pending_apk = os.path.join(stage, "new.apk")
+    pending_plan = os.path.join(stage, "plan.json")
+    backup = os.path.join(stage, "previous.apk")
+    keep_stage = False
+    try:
+        shutil.copyfile(new_apk, pending_apk)
+        size = os.path.getsize(pending_apk)
+        updated = {**entry, "size": size}
+        text = original.replace(old, str(size).encode())
+        digest = entry.get("sha256")
+        if digest:
+            with open(pending_apk, "rb") as f:
+                updated["sha256"] = hashlib.sha256(f.read()).hexdigest()
+            text = text.replace(digest.encode("utf-8"), updated["sha256"].encode())
+        expected = {**plan, "files": [updated if f is entry else f for f in plan["files"]]}
+        if json.loads(text.decode("utf-8")) != expected:
+            sys.exit("plan.json doesn't look as expected; nothing was installed.")
+        with open(pending_plan, "wb") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            os.link(apk, backup)
+        except OSError:
+            shutil.copyfile(apk, backup)
+        with open(plan_path, "rb") as f:
+            if f.read() != original:
+                sys.exit("Venture changed plan.json during setup. Run H3Coop setup again.")
+        keep_stage = True
+        try:
+            swap(pending_apk, apk)
+        except SystemExit:
+            keep_stage = False
+            raise
+        try:
+            os.replace(pending_plan, plan_path)
+        except OSError:
+            try:
+                os.replace(backup, apk)
+            except OSError as e:
+                raise OSError(f"Could not update plan.json or restore the previous APK. The previous APK is at {backup}.") from e
+            keep_stage = False
+            raise
+        keep_stage = False
+    finally:
+        if not keep_stage:
+            shutil.rmtree(stage, ignore_errors=True)
 
 def clean_cfg(path):
     """Takes the mode, host and port lines (and the mod's own comments on them) out of a settings file; the rest stays."""
