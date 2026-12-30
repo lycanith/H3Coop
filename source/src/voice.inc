@@ -69,7 +69,7 @@ static void MicListen() {
     g_mic.runs = false;
 }
 static void* MicThread(void*) { return MicListen(), nullptr; }
-static void (*g_micStart)() = [] {  // the tests have none
+static void (*g_micStart)() = [] {
     pthread_t t;
     g_mic.runs = true, g_mic.state = MIC_OPENING, g_mic.zeros = 0;
     if (pthread_create(&t, nullptr, MicThread, nullptr)) g_mic.runs = false, g_mic.state = MIC_FAILED;
@@ -197,29 +197,13 @@ static bool VoiceMouthOpen(bool flat, double now) {
     if (LogMore(g_mouth.logs, 5)) LOG("voice chat: player %d is heard%s", TheirNumber() + 1, flat ? ", over the radio" : "");
     return true;
 }
-// Walls dull a voice
-static bool VoiceBlocked(Vec3 from, Vec3 to, float shy, float* dist = nullptr) {  // shy: so far before its end it's looked for
-    const Vec3 way = VAdd(to, from, -1.f);
-    const float len = sqrtf(VDot(way, way)) - shy;
-    if (!(len > 0.05f) || !isfinite(len)) return false;
-    alignas(8) char hit[96] = {};  // RaycastHit
-    g_mouth.casts++;
-    const bool any = ((bool (*)(Vec3, float, Vec3, void*, float, int, int, const MethodInfo*))MethodPtr(g_mSphereCast))(from, 0.03f, VNorm(way), hit, len, g_bodyMask, 1 /* ignore triggers */, g_mSphereCast);
-    if (any && dist) memcpy(dist, hit + 28, 4);
-    return any;
-}
+// Walls dull a voice: WallsBetween, ghostbody.inc, the same for shots
 static float VoiceWallNow(Vec3 me, Vec3 head) {
     static const bool off = TEST_SWITCH("VOICEWALL_OFF");
-    if (off || !g_mSphereCast || !g_bodyMask) return 0;
-    const Vec3 way = VAdd(head, me, -1.f);
-    const float len = sqrtf(VDot(way, way));
-    float mine = 0, theirs = 0;
-    if (!(len < 100) || !VoiceBlocked(me, head, 0.2f, &mine)) return 0;
-    VoiceBlocked(head, me, 0.2f, &theirs);
-    const Vec3 side = QRot(YawQuat(atan2f(way.x, way.z)), {0.7f, 0, 0});
-    const int around = VoiceBlocked(me, VAdd(head, side, 1.f), 0) + VoiceBlocked(me, VAdd(head, side, -1.f), 0) + VoiceBlocked(me, {head.x, head.y + 0.7f, head.z}, 0);
-    const float solid = len - mine - theirs;
-    return VoiceWallOf(true, around, isfinite(solid) ? solid : 0);
+    if (off) return 0;
+    const SoundWalls w = WallsBetween(me, head);
+    g_mouth.casts += w.casts;
+    return WallDull(w);
 }
 static void VoiceMouthFrame(double now) {
     if (!g_mouth.ch) return;

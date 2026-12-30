@@ -2383,7 +2383,8 @@ static void EconomyMessage(const std::string& msg) {
     }
 }
 
-static bool OutLost();  // pausemenu.inc
+static bool OutLost(bool closed);  // pausemenu.inc
+static double g_hostBye = 0;       // joiner: since when the host said goodbye (meet.inc): you go home at once, not after a minute
 static void EconomyFrame(Il2CppObject* player) {
     TIMED_D("save: money and documents");
     if (!g_cfg.shareEconomy || !NA.ok) return;
@@ -2457,6 +2458,12 @@ static void EconomyFrame(Il2CppObject* player) {
     if (here) EC.peerGone = now;
     const bool near = here || (WholeSave() && NetSilent(g_link, now) < 10);
     if (near) EC.peerGone = now;
+    if (here) g_hostBye = 0;
+    // 0.70 Their goodbye was here at once, and the minute was the one for a host who is only silent
+    if (g_hostBye && now - g_hostBye > 0.5 && EC.swapped && PieceOn("HOSTBYE_OFF")) {
+        g_hostBye = 0;
+        if (OutLost(true)) return;
+    }
     HubDarkFrame(near, here, now);
     if (EC.swapped) {
         Il2CppObject* items;
@@ -2466,7 +2473,7 @@ static void EconomyFrame(Il2CppObject* player) {
             return;
         }
         if (now - EC.peerGone > 60.0) {
-            if (OutLost()) return;  // 0.65: in a level the save changes hands on the way to the main menu, never in the middle of it
+            if (OutLost(false)) return;  // 0.65: in a level the save changes hands on the way to the main menu, never in the middle of it
             RestoreSave("your friend is gone");
             EC.helloSession = 0;
             return;

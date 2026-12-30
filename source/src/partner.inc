@@ -2,7 +2,7 @@
 // 120, the base for: magazine out and in, break action shut, racking, attachments, a clip's rounds
 // HOW A PIECE PLUGS IN (own file, included in h3coop.cpp anywhere after partner.inc; no other file to touch)
 
-enum { PH_MAG = 1, PH_SLIDE, PH_BARREL, PH_FOREGRIP, PH_ATTACH, PH_CLIP, PH_BOLT, PH_TURN, PH_ROLL = PH_TURN + 6 };  // kinds of parts (99: the tests')
+enum { PH_MAG = 1, PH_SLIDE, PH_BARREL, PH_FOREGRIP, PH_ATTACH, PH_CLIP, PH_BOLT, PH_TURN, PH_ROLL = PH_TURN + 6 };
 enum { PE_OPENED = 1, PE_FAR, PE_THEIRS, PE_FULL, PE_GONE, PE_PIECE, PE_HAND, PE_DEAD };      // why a hold ended
 enum { PA_NO = 0, PA_YES = 1, PA_LATE = 2 };
 enum { PW_OK = 0, PW_OFF, PW_NOTOWNER, PW_NOTHELD, PW_EPOCH, PW_TIMEOUT, PW_GONE, PW_PIECE = 16 };
@@ -255,7 +255,13 @@ static bool GunInTheirHand(const NetItem& n) { return !n.mine && !n.lookalike &&
 static bool UnderTheirHand(const NetItem& gun, Il2CppObject* gp);  // is a hand of theirs on that grab point?
 static bool BeamWaits(int hand);                                   // partturn.inc
 static bool BeamSpot(int hand, uint32_t& gun, int& entry, PartSpot& s);
+static bool GameGripOn();                                          // gamegrip.inc: the game's own choice
+static bool GameGripPick(int hand, NetItem& gun, PartSpot& s, float* far);
+static int GameGripPiece(NetItem& gun, PartSpot& s);
 
+// 0.70 [R] A round in their hand counted as a gun with a grip
+static bool RoundInTheirHand(const NetItem& n) { return IsRoundGo(KeyGo(n.key)) && PieceOn("ROUNDHOLD_OFF"); }
+static bool MagGoesOn(int hand, double now, uint32_t* gun, int* entry, PartSpot* s);  // partmag.inc
 static void PartnerHand(int h, double now) {
     Il2CppObject* ih = g_netPlayer ? HandOf(g_netPlayer, h) : nullptr;
     if (!UAlive(ih)) return EndHold(h, PE_GONE, now);
@@ -306,17 +312,31 @@ static void PartnerHand(int h, double now) {
             BeginHold(h, entry, *g, s, false, !grip, now);
             p.beam = true;
         } else if (!PartnerHolding(h)) {
-            if ((!pressed && !pressedTrig) || g_workHand[h].id) return;  // 101: the lever has it
+            if (g_workHand[h].id) return;  // 101: the lever has it
             PartSpot best;
             uint32_t gid = 0;
             int entry = -1;
+            if ((grip || trig) && !full && MagGoesOn(h, now, &gid, &entry, &best)) {  // your magazine clicked into their gun: your hand is still on it
+                if (NetItem* g = NetById(gid)) BeginHold(h, entry, *g, best, false, !grip, now);
+                return;
+            }
+            if (!pressed && !pressedTrig) return;
             float bd = 1e9f;
             for (size_t i = 0; i < g_net.size(); i++) {
-                if (!GunInTheirHand(g_net[i]) || Dist2(GetPos(KeyTransform(g_net[i].key)), at) >= 1.0f) continue;
+                if (!GunInTheirHand(g_net[i]) || Dist2(GetPos(KeyTransform(g_net[i].key)), at) >= 1.0f || RoundInTheirHand(g_net[i])) continue;
+                if (GameGripOn()) {
+                    PartSpot s;
+                    float far = 1e9f;
+                    if (GameGripPick(h, g_net[i], s, &far) && far < bd) {
+                        const int k = GameGripPiece(g_net[i], s);
+                        bd = far, best = s, gid = g_net[i].id, entry = k;
+                    }
+                }
                 for (size_t k = 0; k < g_partnerParts.size(); k++) {
                     PartnerPart& e = g_partnerParts[k];
                     PartSpot s;
                     if (!e.reach || !PieceOn(e.off) || !e.reach(g_net[i], at, s) || !UAlive(s.part) || !UAlive(s.at)) continue;
+                    if (s.gp && GameGripOn()) continue;  // the game has chosen among those
                     if (s.gp && PuppetRefuses(s.gp) && e.kind == PH_FOREGRIP) continue;
                     if (s.gp && UnderTheirHand(g_net[i], s.gp)) continue;  // whatever it is: only what their hands aren't on
                     float d = sqrtf(Dist2(s.where, at));

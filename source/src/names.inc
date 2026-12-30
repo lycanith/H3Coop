@@ -19,7 +19,7 @@ struct NameTag {  // one for each friend
     bool on = false, sees = false;
     float seen = 0, alpha = -1;   // seen: 1 nothing between you, 0 a wall
     double lookAt = 0, castAt = 0, was = 0;
-    int casts = 0;                // tests
+    int casts = 0;
 };
 static PerFriend<NameTag> g_tagOf;
 #define g_tag g_tagOf[g_who]

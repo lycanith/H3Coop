@@ -398,6 +398,7 @@ static CoopWords CoopWordsNow() {
     if (g_out.why) {
         const std::string who = g_out.who.empty() ? TX("The host") : g_out.who;
         if (g_out.why == OUT_LOST) return {TF("The connection to {1} is lost.", {g_out.who.empty() ? TX("the host") : g_out.who}), TX("Connection Lost"), TX("You're back in singleplayer, with your own save. \"Back to Last Lobby\" takes you to them again."), TX("connection lost")};
+        if (g_out.why == OUT_CLOSED) return {TF("{1} has closed the lobby.", {who}), TX("Lobby Closed"), TX("You're back in singleplayer, with your own save."), TX("lobby closed")};
         if (g_out.why == OUT_BANNED) return {TF("{1} has banned you.", {who}), TX("Banned"), TX("You're back in singleplayer, with your own save. You can't join this host any more."), TX("banned")};
         return {TF("{1} has kicked you.", {who}), TX("Kicked"), TX("You're back in singleplayer, with your own save."), TX("kicked")};
     }

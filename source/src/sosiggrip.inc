@@ -30,6 +30,32 @@ static bool SosigGripKeep(Il2CppObject* gp, const char* from) {
     if (LogMore(SGR.logs, 10)) LOG("your hand on a friend: as on a Sosig, its grab point is %s (133)", from);
     return true;
 }
+// So its body is loaded for that, as the game would for a Sosig (SosigProfile.sosigBody, an item like any other); nothing is made
+static bool SosigGripLoad() {
+    static size_t offBody = 0;
+    static bool tried = false;
+    if (tried || !S.profileType || !R.mRefGet || !H.mFindAll || !PieceOn("SOSIGEARLY_OFF")) return false;
+    void* arr = ((void* (*)(Il2CppObject*, const MethodInfo*))MethodPtr(H.mFindAll))(S.profileType, H.mFindAll);
+    const double t0 = NowSec();
+    int asked = 0;
+    for (uint32_t i = 0, n = arr ? il2cpp_array_length(arr) : 0; i < n && asked < 3; i++) {
+        Il2CppObject *p = (Il2CppObject*)ArrayAt(arr, i), *def = nullptr;
+        if (!Alive(p)) continue;
+        if (!offBody && !(offBody = FieldOff(il2cpp_object_get_class(p), "sosigBody"))) return false;
+        alignas(16) uint8_t ref[64] = {};
+        const std::string id = RefOf(p, offBody);
+        if (id.empty() || !MakeRef(id, ref) || !((bool (*)(void*, Il2CppObject**, const MethodInfo*))MethodPtr(R.mRefGet))(ref, &def, R.mRefGet) || !Alive(def)) continue;
+        tried = true, asked++;
+        Il2CppObject* go = ItemPrefab(def);
+        void* gps = UAlive(go) ? GetComponentsDeep(go, GG.type) : nullptr;
+        for (uint32_t k = 0, m = gps ? il2cpp_array_length(gps) : 0; k < m && k < 12; k++)
+            if (Il2CppObject* gp = (Il2CppObject*)ArrayAt(gps, k); SosigGripFits(gp) && SosigGripKeep(gp, "of a Sosig loaded for it")) {
+                LOG("...loading it took %.0f ms (133)", (NowSec() - t0) * 1000);
+                return true;
+            }
+    }
+    return false;
+}
 static void SosigGripFind(double now) {  // a look at one Sosig now and then until there's one; what's loaded once in each level
     if (!SosigGripOn() || now - SGR.at < 1.0) return;
     SGR.at = now;
@@ -55,6 +81,7 @@ static void SosigGripFind(double now) {  // a look at one Sosig now and then unt
     const uint32_t n = arr ? il2cpp_array_length(arr) : 0;
     for (uint32_t i = 0; i < n; i++)
         if (Il2CppObject* gp = (Il2CppObject*)ArrayAt(arr, i); SosigGripFits(gp) && SosigGripKeep(gp, "one the game has loaded")) return;
+    if (SosigGripLoad()) return;
     if (LogMore(SGR.logs, 10)) LOG("your hand on a friend: no Sosig's grab point among the %u loaded here (133)", n);
 }
 static bool SosigGripHold(int h, Il2CppObject* ih, Il2CppObject* bone) {  // every frame of a hold

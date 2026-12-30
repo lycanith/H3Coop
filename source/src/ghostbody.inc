@@ -15,6 +15,54 @@ static const MethodInfo* g_mSphereCast = nullptr;
 static Quat QPitch(float a) { return {sinf(a * 0.5f), 0, 0, cosf(a * 0.5f)}; }
 static Vec3 VAdd(Vec3 a, Vec3 b, float k = 1.f) { return {a.x + b.x * k, a.y + b.y * k, a.z + b.z * k}; }
 static float VDot(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+static Vec3 VNorm(Vec3 a);
+// ==== what's between you and a sound ====
+// The straight way, through one wall after the other
+struct SoundWalls { int walls = 0; bool corner = false; int casts = 0; };
+// How dull that is, 0 to 1
+static float WallDull(const SoundWalls& w) {
+    if (w.walls <= 0) return 0;
+    const float k = w.walls == 1 ? 0.5f : w.walls == 2 ? 0.7f : w.walls == 3 ? 0.85f : 1.f;
+    return w.corner ? fminf(0.25f + 0.05f * (w.walls - 1), 0.5f * k) : k;
+}
+static SoundWalls WallsBetween(Vec3 me, Vec3 at) {
+    SoundWalls r;
+    const Vec3 all = VAdd(at, me, -1.f);
+    const float len = sqrtf(VDot(all, all));
+    if (!g_mSphereCast || !g_bodyMask || !(len > 0.3f) || !(len < 150)) return r;
+    const Vec3 way = {all.x / len, all.y / len, all.z / len};
+    auto cast = [&](Vec3 from, Vec3 dir, float far, float* dist) {
+        alignas(8) char hit[96] = {};  // RaycastHit
+        r.casts++;
+        const bool any = far > 0.02f && ((bool (*)(Vec3, float, Vec3, void*, float, int, int, const MethodInfo*))MethodPtr(g_mSphereCast))(from, 0.03f, dir, hit, far, g_bodyMask, 1 /* ignore triggers */, g_mSphereCast);
+        if (any && dist) memcpy(dist, hit + 28, 4);
+        return any;
+    };
+    float at0 = 0, first = -1, last = 0;
+    while (r.walls < 5) {
+        float d = 0;
+        if (!cast(VAdd(me, way, at0), way, len - 0.2f - at0, &d) || !isfinite(d) || d < 0) break;
+        if (first < 0) first = at0 + d;
+        last = at0 + d, at0 += d + 0.35f, r.walls++;
+    }
+    if (!r.walls) return r;
+    const Vec3 mid = VAdd(me, way, fminf(len - 0.1f, (first + last) / 2 + 0.1f));
+    Vec3 side = {way.z, 0, -way.x};
+    const float s = sqrtf(VDot(side, side));
+    side = s > 0.05f ? Vec3{side.x / s, 0, side.z / s} : Vec3{1, 0, 0};
+    auto open = [&](Vec3 a, Vec3 b) {
+        const Vec3 w = VAdd(b, a, -1.f);
+        const float l = sqrtf(VDot(w, w));
+        return l < 0.05f || !cast(a, {w.x / l, w.y / l, w.z / l}, l - 0.1f, nullptr);
+    };
+    static const float beside[3] = {0.8f, 1.6f, 2.5f};
+    for (int i = 0; i < 3 && !r.corner; i++)
+        for (int k = 0; k < 3 && !r.corner; k++) {
+            const Vec3 p = k == 2 ? Vec3{mid.x, mid.y + beside[i], mid.z} : VAdd(mid, side, k ? -beside[i] : beside[i]);
+            r.corner = open(me, p) && open(at, p);
+        }
+    return r;
+}
 static Vec3 VNorm(Vec3 a) {
     float l = sqrtf(VDot(a, a));
     return l > 1e-6f ? Vec3{a.x / l, a.y / l, a.z / l} : Vec3{0, 0, 0};
@@ -121,9 +169,9 @@ static float PoseBody(Vec3 headPt, Quat body, Quat upright, Quat headRot, float 
 // ==== the mirror's joints (ghost_body=2) ====
 
 static PerFriend<float> g_dogLowOf;
-#define g_dogLow g_dogLowOf[g_who]  // how deep the lowest ball was in the floor (tests)
+#define g_dogLow g_dogLowOf[g_who]
 // Standing and walking, it's also drawn under the head, sideways only
-static float g_dogCalm = 1.f;  // 0: without, to compare in tests
+static float g_dogCalm = 1.f;
 static PerFriend<int> g_dogFlipsOf;
 #define g_dogFlips g_dogFlipsOf[g_who]     // times it was found upside down and put straight
 
@@ -376,7 +424,7 @@ static bool FitDog(Vec3 headPt, Vec3 fwd, float dt, bool placed) {
 struct LeanT { float a[3] = {}, lead = 0, side = 0, yaw = 0, room = 1, lookIn = 0, seenOut = 0, ahead = 1; bool on = false, quit = false; };
 static PerFriend<LeanT> g_leanOf;
 #define g_lean g_leanOf[g_who]  // a: from upright, lowest first
-static bool g_leanAllowed = true;  // tests
+static bool g_leanAllowed = true;
 static bool LeanOn() {
     static const bool off = TEST_SWITCH("LEANBACK_OFF");
     return !off && g_leanAllowed && MirrorBody();

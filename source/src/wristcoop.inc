@@ -4,7 +4,7 @@ static const int kWristPage = 40;  // the game's own are 0 to 3
 enum : uint8_t { WP_MAIN, WP_PLAYER, WP_SET, WP_BANNED, WP_WHITE, WP_LEAVE };
 enum : uint8_t { WK_TEXT, WK_ROW, WK_BUTTON, WK_GO, WK_RED };  // a row looks like a button without a frame, and can't be pressed
 enum { WB_NONE, WB_GO, WB_CODE, WB_SET, WB_LEAVE, WB_YES, WB_BACK, WB_NAMES, WB_PVP, WB_PUBLIC, WB_STORE, WB_WHITE, WB_BANNED, WB_PWHITE, WB_KICK, WB_BAN,
-       WB_MORE, WB_MIC, WB_MUTE, WB_BELT, WB_VOICES, WB_SEAT0 = 100, WB_ITEM0 = 200 };
+       WB_MORE, WB_MIC, WB_MUTE, WB_BELT, WB_VOICES, WB_MOST, WB_SEAT0 = 100, WB_ITEM0 = 200 };
 struct WcLine {
     uint8_t kind = WK_TEXT;
     int id = WB_NONE;
@@ -332,14 +332,19 @@ static void WcPlayer(WcPage& p, double now) {
 }
 static void WcSettings(WcPage& p) {
     const bool host = WcHost();
-    // A new switch has to be worth its place here
     const bool voices = VoiceLoudThere();
     if (!NameTagsOff() && voices) p.half(WB_NAMES, TX("Names and Health"), WcOn(NamesShown()), -1), p.half(WB_VOICES, TX("Voices of Others"), VoiceLoudSays(), 1);
     else if (!NameTagsOff()) p.line(WK_BUTTON, WB_NAMES, TX("Names and Health"), WcOn(NamesShown()));
     else if (voices) p.line(WK_BUTTON, WB_VOICES, TX("Voices of Others"), VoiceLoudSays());
-    if (PvpThere() && !M_.stopped) p.line(WK_BUTTON, WB_PVP, WcCut(PvpWords(PauseName(host ? std::max(1, PauseGuest()) : 0)), 88));
+    const bool pvp = PvpThere() && !M_.stopped, most = host && MostThere();
+    if (pvp && PvpHosted() && !host) p.line(WK_ROW, WB_NONE, TX("PvP (the host decides)"), WcOn(PV.mine));
+    else if (pvp && !PvpHosted()) p.line(WK_BUTTON, WB_PVP, WcCut(PvpWords(PauseName(host ? std::max(1, PauseGuest()) : 0)), 88));
     if (host) {
         p.head(TX("Only the host sees these"));
+        const bool pvpHere = pvp && PvpHosted();
+        if (pvpHere) p.half(WB_PVP, TX("PvP"), WcOn(PV.mine), -1);
+        if (most) p.half(WB_MOST, TX("Max Players"), std::to_string(MostMine()), 1);
+        else if (pvpHere) p.y -= 10;
         if (CoopLobbies()) p.line(WK_BUTTON, WB_PUBLIC, TX("Lobby"), LobbyIsPublic() ? TX("Public") : LobbyWantsPublic() ? TX("Going public...") : TX("Private"));
         const bool white = HostSetThere() && !HostEveryone(), banned = !LobbyBanned().empty();
         if (HostSetThere()) p.line(WK_BUTTON, WB_STORE, TX("Who Can Use My Resources"), HostEveryone() ? TX("Everyone") : TX("Whitelist"));
@@ -502,6 +507,7 @@ static void WcPressed(int id, double now) {
         case WB_PVP: PvpSet(!PV.mine); break;
         case WB_PUBLIC: PausePublic(!CoopOpen()); break;
         case WB_STORE: HostSetStorage(!HostEveryone()); break;
+        case WB_MOST: MostNext(); break;
         case WB_BELT: BeltSet(!BeltMay()); break;
         case WB_WHITE: WcTo(WP_WHITE, now); break;
         case WB_BANNED: WcTo(WP_BANNED, now); break;

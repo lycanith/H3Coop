@@ -511,8 +511,10 @@ static void GuardCopy(NetItem& n) {
     }
 }
 static void MagNatLeave(const NetItem& gun);  // partmag.inc
+static void SeatLeave(const NetItem& n);      // gamegrip.inc
 static void UnguardCopy(NetItem& n, bool inUse) {  // inUse: it's yours now and works again
     MagNatLeave(n);  // your magazine in its well comes out first
+    SeatLeave(n);
     for (GcHandle h : n.wells) {
         Il2CppObject* w = il2cpp_gchandle_get_target(h);
         g_copyWells.erase(w);
@@ -2542,7 +2544,7 @@ static void PartThen(const NetItem::PartState& ps, double t, Vec3& lp, Quat& lq)
     lp = LerpV(lp, ps.then[i + 1].lp, f), lq = QNlerp(lq, ps.then[i + 1].lq, f);
 }
 
-static int g_partsGot = 0;  // parts heard of: the tests count them
+static int g_partsGot = 0;
 static void OnPartsPacket(const char* buf, size_t len) {
     if (!NA.ok || len < offsetof(PartsPacket, e)) return;
     PartsPacket p;
@@ -3162,6 +3164,9 @@ static uint32_t MagSeatedIn(uint32_t mag);
 static void PalmTakes(NetItem& n, int h);  // magpalm.inc
 static void PalmLost(NetItem& n);
 static bool PalmTheirs(NetItem& n);
+static bool PalmSeated(NetItem& n, int h);
+static bool PalmSeatHas(uint32_t id);
+static NetItem* PalmMateItem(NetItem& n);
 static int PalmKeepHand(uint32_t id);  // ...the hand of yours it waits beside, or -1
 static bool AttachGiven(NetItem& n);  // partattach.inc
 static bool GripGiven(NetItem& n);  // partgrip.inc
@@ -3186,7 +3191,7 @@ static void LoseItem(NetItem& n, uint32_t epoch, const char* why) {
         NLOG("...it was in your %s: out of it, your hand keeps the gun (121)", NN(*gunOfYours));
         ForceDropKey(n.key);
         if (CompoundOf(gunOfYours->key)) UnfreezeGroup(KeyVrb(gunOfYours->key));
-    } else if (inHand) {
+    } else if (inHand && !PalmSeatHas(n.id)) {  // else: in their gun, and still palmed with yours
         NLOG(why, NN(n));
         if (!HostOf(n) || !TEST_SWITCH("GROUPDROP_OFF")) ForceDropKey(HostOf(n) ? KeyVrb(n.key) : n.key);
     }
@@ -3331,6 +3336,7 @@ static void OnPlayerWounds(const std::string& msg);  // playerwounds.inc
 static void OnWoundPack(const std::string& msg);  // wounds.inc
 static void OnPlaceMsg(const std::string& msg);  // vendo.inc
 static void OnPuppetMsg(const std::string& msg);  // puppet.inc
+static void OnGripBits(const std::string& msg);   // gamegrip.inc
 static void OnHostSetMsg(const std::string& msg);  // hostset.inc
 static void OnNameMsg(const std::string& msg);  // lobby.inc
 static void OnWhereMsg(const std::string& msg);  // wristlobby.inc
@@ -3339,6 +3345,7 @@ static void OnGiftMsg(const std::string& msg);  // gifts.inc
 static void OnBuildMsg(const std::string& msg);  // lobby.inc
 static void ReadMessage(const std::string& msg) {
     if (!msg.empty() && (uint8_t)msg[0] == 70) return OnNameMsg(msg);  // 128: what the other player is called
+    if (!msg.empty() && (uint8_t)msg[0] == 62) return OnGripBits(msg);  // which grips of their gun can be taken now
     if (!msg.empty() && ((uint8_t)msg[0] == 58 || (uint8_t)msg[0] == 59)) return OnPuppetMsg(msg);  // the friend's hand as a real one, puppet.inc
     if (!msg.empty() && (uint8_t)msg[0] == 61) return OnBuildMsg(msg);  // which version of the game they have, lobby.inc
     if (!msg.empty() && (uint8_t)msg[0] == 60) return OnGiftMsg(msg);  // which present a box is, gifts.inc
@@ -3616,12 +3623,12 @@ static void TakeJoined() {
         if (!n || n->mine) continue;
         // 121: a magazine in the friend's hand that your gun took in by itself: theirs
         NetItem* gun = !TEST_SWITCH("COUPLED_OFF") && KeptByPeer(*n) && MagOf(n->key) ? HostOf(*n) : nullptr;
-        if (gun && gun->mine && DetachBody(n->key)) {
+        if (gun && gun->mine && !(MagOf(gun->key) && PalmMateItem(*n)) && DetachBody(n->key)) {  // [R] palmed with a magazine of yours: that's no gun, and it stays in theirs, below
             NLOG("your %s took in the magazine in your friend's hand: out again, it's theirs (121)", NN(*gun));
             UnfreezeGroup(KeyVrb(gun->key));
             continue;
         }
-        if (PalmTheirs(*n)) continue;
+        if (PalmSeated(*n, -1) || PalmTheirs(*n)) continue;
         NLOG("you took %s (it's joined to what you hold)", NN(*n));
         PalmTakes(*n, -1);
         MakeMine(id);
@@ -3658,7 +3665,7 @@ static void MagMeetAgain(uint32_t id, uint32_t gun);
 // That looked like any other grab, so it was claimed without asking the gun it sits in, and their game said no every time
 static bool PalmPolled(NetItem& n, int h) {
     if (!PieceOn("PALMPOLL_OFF") || !PalmMateItem(n)) return false;
-    if (PalmTheirs(n)) return true;
+    if (PalmSeated(n, h) || PalmTheirs(n)) return true;
     const uint32_t id = n.id, gun = n.kind == NK_ITEM ? n.parent : 0;
     NetItem* g = gun ? NetById(gun) : nullptr;
     const bool theirs = g && GunInTheirHand(*g);
@@ -4035,7 +4042,7 @@ static void PlaceCopy(NetItem& n, float dt, int depth) {
     if (n.kind == NK_ITEM && depth < 4)
         if (NetItem* p = NetById(n.parent))
             if (!p->mine && CopyAlive(*p)) PlaceCopy(*p, dt, depth + 1);  // what it's in first
-    if (!CopyAlive(n) || JoinedToHeld(n)) return;  // your hand moves it now
+    if (!CopyAlive(n) || (JoinedToHeld(n) && !PalmSeatHas(n.id))) return;  // your hand moves it now; not a palmed one that's locked in their gun
     if (NowSec() - n.eatenAt < 1.0) {  // 68: it's in your gun already; their hand lets go of it when it hears so
         Il2CppObject* go = n.lookalike ? n.lookGo : KeyGo(n.key);  // itself only, not the bunch it's in
         if (UAlive(go) && GoActive(go)) SetActive(go, false);
@@ -4109,7 +4116,9 @@ static void PlaceCopy(NetItem& n, float dt, int depth) {
     if (n.kind == NK_WORLD && RidePose(n.id, &n.cur)) n.rel = n.cur;  // 59: a blade left in an enemy goes with it; out of it: on from there
     n.init = true;
     if (!n.lookalike) {
-        NetItem* host = HostOf(n);
+        // palmed with yours: one body with that, and still in their gun
+        NetItem* host = PalmSeatHas(n.id) ? nullptr : HostOf(n);
+        if (host && host->mine && n.kind == NK_ITEM && MagOf(n.key) && PalmMateItem(n) == host) return;
         if (host && !(n.kind == NK_ITEM && n.parent == host->id) && !DetachBody(n.key)) {
             // theirs isn't in that gun any more, and ours can't be taken out: a new one is asked for
             SetActive(KeyGo(n.key), false);
@@ -4132,7 +4141,7 @@ static void PlaceCopy(NetItem& n, float dt, int depth) {
         tr = CallObj0(U.mGoGetTransform, n.lookGo);
     } else {
         tr = CallObj0(U.mGoGetTransform, KeyGo(n.key));
-        Il2CppObject* body = HostOf(n) ? tr : KeyTransform(n.key);
+        Il2CppObject* body = HostOf(n) && !PalmSeatHas(n.id) ? tr : KeyTransform(n.key);
         if (body != tr && UAlive(body)) {  // leads a group: the group's object moves, so that this one is right
             w = PoseMul(w, PoseRel(ReadPose(tr), ReadPose(body)));
             tr = body;
@@ -5702,7 +5711,7 @@ static bool NetIsOurCopy(Il2CppObject* storable) {
 #include "nudge.inc"  // 120: pushing what the friend put down
 #include "heldforce.inc"  // 120, 122: what a hand holds, as a force in both games
 // Where a shape is nearest to p
-static const MethodInfo* g_shapeOnTest = nullptr;  // the tests' own
+static const MethodInfo* g_shapeOnTest = nullptr;
 static bool ShapeNear(Il2CppObject* s, Vec3 p, Vec3* at, const char* what) {
     void* a[1] = {&p};
     Il2CppObject* r = BL.mClosest ? SafeInvoke(BL.mClosest, s, a, what) : nullptr;

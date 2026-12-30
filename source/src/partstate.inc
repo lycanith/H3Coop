@@ -173,7 +173,7 @@ struct StateItem {
 };
 static std::unordered_map<uint32_t, StateItem> g_state;
 static uint32_t g_stateLevel = 0;
-static int g_stateGot = 0;             // the tests count them
+static int g_stateGot = 0;
 static std::vector<std::pair<GcHandle, bool>> g_stateOpen;  // copies shown open just now: the gun, fully or not (handles are g_state's)
 
 static void StateFree(StateItem& s) {
@@ -334,7 +334,7 @@ static RHead StateHead(uint8_t what, uint32_t id, uint32_t epoch) {
     h.session = g_mySession, h.level = g_netLevel, h.what = what, h.id = id, h.epoch = epoch;
     return h;
 }
-static void (*g_stateTap)(const char*, size_t) = nullptr;  // the tests read along
+static void (*g_stateTap)(const char*, size_t) = nullptr;
 static void StateSend(const char* buf, size_t n) {
     if (g_stateTap) g_stateTap(buf, n);
     else if (g_mySession) NetSend(buf, n);
@@ -858,7 +858,7 @@ static void OnPartEnd(const Ev& e) {
 
 struct OwnBarrel { Pose rest = {}; bool have = false; HingeWay way; double busyAt = -1e9; const char* busy = nullptr; bool ownHand = false, puppet = false; };
 static std::unordered_map<uint32_t, OwnBarrel> g_ownBarrels;
-static float g_barrelMost = 0;  // rad/s, the most it was given (the tests)
+static float g_barrelMost = 0;
 static void OwnBarrelRest(uint32_t id, const Pose& rest) { OwnBarrel& b = g_ownBarrels[id]; b.rest = rest, b.have = true; }
 static void BarrelTurn(Il2CppObject* rb, Il2CppObject* gunRb, const Pose& gun, const Pose& barrel, const HingeWay& w, float want, float most) {
     const Vec3 ax = QRot({gun.qx, gun.qy, gun.qz, gun.qw}, w.axis);

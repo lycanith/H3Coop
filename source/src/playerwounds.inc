@@ -224,6 +224,18 @@ static bool PwBlade(const char* sum, Vec3 at) {  // what hit you: has it an edge
     }
     return false;
 }
+// A hand has no skin that can show a hole: so nothing is drawn, and it splashes at the hand
+static int PwHandAt(Il2CppObject* player, Vec3 at, Vec3 head) {  // 0 left, 1 right, -1 none
+    if (!PieceOn("HANDHIT_OFF") || Len2(at) < 1e-8f || Len2(Minus(at, head)) < 0.16f * 0.16f) return -1;
+    int best = -1;
+    float bd = 0.14f * 0.14f;
+    for (int h = 0; h < 2; h++) {
+        Il2CppObject *ih = HandOf(player, h), *tr = UAlive(ih) ? CallObj0(H.mCompTransform, ih) : nullptr;
+        const float d = UAlive(tr) ? Len2(Minus(GetPos(tr), at)) : 1e9f;
+        if (d < bd) bd = d, best = h;
+    }
+    return best;
+}
 static void PwHit(Il2CppObject* player, const char* sum, float lost, bool sound, bool vfx, bool scaled, double now) {
     if (!vfx) return;  // radiation: it comes from nowhere
     Il2CppObject* ht = U.mPlayerHead ? CallObj0(U.mPlayerHead, player) : nullptr;
@@ -269,6 +281,13 @@ static void PwHit(Il2CppObject* player, const char* sum, float lost, bool sound,
     // What's above is the mirror's rule for you: up to 40 cm by the health you lost
     if (PieceOn("WOUNDSIZE_OFF") && (w.kind == PWK_SHOT || w.kind == PWK_BLAST)) w.r = fminf(w.r, w.kind == PWK_SHOT ? 0.07f : 0.09f);
     if (PvpStopped() && w.kind == PWK_SHOT) w.kind = PWK_CLUB, w.dmg = PieceOn("CLOTHAGAIN_OFF") ? 0.2f : 0, w.r = 0.08f, w.deform = fmaxf(0.1f, fminf(0.5f, lost / 30.f));  // your armour stopped it: a dent
+    if (const int hand = w.kind == PWK_FALL || w.kind == PWK_BLAST ? -1 : PwHandAt(player, at, head); hand >= 0) {
+        w.part = w.partB = (uint8_t)(4 + hand), w.line = false, w.a = w.b = {0, 0, 0};
+        if (PvpTaking()) w.by = (int8_t)g_who;
+        static int logs = 0;
+        if (LogMore(logs, 20)) LOG("you were hurt by %s (%.1f health) on your %s hand: told so, nothing is drawn on the body", kPwName[w.kind], lost, hand ? "right" : "left");
+        return PW.news.push_back(w);
+    }
     w.part = PwPlace(head, rot, feet, at, &w.a);
     if (!w.line) w.partB = w.part, w.b = w.a;
     // PVPHOLE_OFF: the game's mark
@@ -418,7 +437,7 @@ static void OnPlayerWounds(const std::string& msg) {
         w.a.x = r.f(), w.a.y = r.f(), w.a.z = r.f(), w.b = w.a;
         if (w.line) w.b.x = r.f(), w.b.y = r.f(), w.b.z = r.f(), w.rb = r.f();
         w.r = r.f(), w.dmg = r.f(), w.deform = r.f();
-        if (r.bad || n > (int)kPwMax || w.part > 3 || w.partB > 3 || w.kind >= PWK_COUNT || !near(w.a) || !near(w.b) || !(w.r > 0 && w.r <= 1.f) || !(w.rb >= 0 && w.rb <= 1.f) ||
+        if (r.bad || n > (int)kPwMax || w.part > 5 || w.partB > 5 || (w.part > 3) != (w.partB > 3) || w.kind >= PWK_COUNT || !near(w.a) || !near(w.b) || !(w.r > 0 && w.r <= 1.f) || !(w.rb >= 0 && w.rb <= 1.f) ||
             !(w.dmg >= 0 && w.dmg <= kPwTop) || !(w.deform >= 0 && w.deform <= kPwTop))
             return;
         w.fresh = !(flags & 1);
@@ -431,7 +450,10 @@ static void OnPlayerWounds(const std::string& msg) {
         if (PG.skin.rend) PwHealBody(PG.skin, d, f, false, true);
     }
     for (auto& w : got)
-        if (w.by && GoreOn() && GoreMeant(w.kind)) continue;  // drawn already, as you did it
+        if (w.part > 3) {  // a hand: it splashes there, and nothing stays
+            Il2CppObject* hand = w.part == 4 ? g_dog.left : g_dog.right;
+            if (w.fresh && !w.by && Alive(hand) && g_dog.visible) MustardAt(GetPos(hand), {0, 1, 0}, fminf(1.f, 0.3f + 0.35f * w.dmg));
+        } else if (w.by && GoreOn() && GoreMeant(w.kind)) continue;  // drawn already, as you did it
         else if (PwAdd(PG.theirs, w) && PG.draw.size() < 2 * kPwMax) PG.draw.push_back(w);
 }
 static Vec3 PwWorld(Il2CppObject* bone, Vec3 p) { return ((Vec3(*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(WD.mFwd))(bone, p, WD.mFwd); }

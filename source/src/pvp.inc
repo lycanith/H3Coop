@@ -108,7 +108,7 @@ static struct {
     bool tried = false, ok = false, blows = false, layer = false;
     // the switch
     bool mine = false;
-    bool touch = true;  // touch.inc; the tests of PvP alone switch it off
+    bool touch = true;
     // the game's names
     size_t box[4] = {}, col = 0, entity = 0, handling = 0, resetting = 0, mask = 0;  // box: torso, head, left, right
     size_t eSize = 0, eInst = 0, eVel = 0, eShell = 0, eAfter = 0, eMass = 0, eMassShell = 0, eMassAfter = 0, ePoint = 0, eNormal = 0, eDist = 0, eCol = 0, eType = 0;
@@ -152,12 +152,22 @@ static bool PvpThere() { return !PvpOff() && PV.ok && PV.layer && orig_Distribut
 static bool PvpTheirs() { return PF.theirs && PF.theirsFrom && PF.theirsFrom == M.inSession && PeerLive(); }
 static bool PvpOn() { return  // you and g_who
         PV.mine && g_cfg.mode != Config::OFF && PvpThere() && PvpTheirs(); }
+// So there's one switch for the lobby, the host's; until 0.69 each had their own and it took two
+static bool PvpHosted() { return PieceOn("PVPHOST_OFF"); }
+static bool PvpMayChoose() { return !PvpHosted() || g_cfg.mode != Config::JOIN; }
+static void PvpFromHost() {
+    if (!PvpHosted() || g_cfg.mode != Config::JOIN) return;
+    bool on = false;
+    { Who host(SlotOf(0)); on = PvpTheirs(); }
+    if (PV.mine != on) PV.mine = on, LOG("PvP: the host switched it %s for the lobby (17)", on ? "on" : "off");
+}
 static void PvpSet(bool on) {
-    if (PV.mine == on) return;
+    if (PV.mine == on || !PvpMayChoose()) return;
     PV.mine = on;
     LOG("PvP: you switched it %s (17)", on ? "on" : "off");
 }
 static std::string PvpWords(const std::string& friendName) {  // the button in the pause menu
+    if (PvpHosted()) return PvpMayChoose() ? PV.mine ? TX("PvP: on") : TX("PvP: off") : PV.mine ? TX("PvP: on (the host decides)") : TX("PvP: off (the host decides)");
     if (const int in = FriendsIn(); in > 1) {
         int want = 0;
         EachFriend([&] { want += PvpTheirs(); });
@@ -222,6 +232,9 @@ static void PvpResolve() {
 
 // ==== the friend's hit boxes ====
 
+static bool BodiesReal() {  // everybody who has hit boxes here has a body with weight
+    return !AnyFriend([] { return PF.made && !PF.real; });
+}
 static int32_t PvId(Il2CppObject* o) { return ((int32_t (*)(Il2CppObject*, const MethodInfo*))MethodPtr(PV.mId))(o, PV.mId); }
 static void PvpUnmake() {
     if (PF.real) FleshGone();
@@ -626,7 +639,7 @@ static void PvpDraw(PvWeapon& w, const Pose& is, const Pose& was, const Vec3* bo
     if (LogMore(logs, 60)) LOG("PvP: you cut on through your friend, part %d, %.1f m/s, worth %.0f (17)", w.part, speed, amount);
 }
 // Does it stop at them, as at a Sosig?
-static struct { int n = 0; bool cut = false; float speed = 0; } g_metSaid;  // the tests look at the last one
+static struct { int n = 0; bool cut = false; float speed = 0; } g_metSaid;
 static void PvpMetSay(PvWeapon& w, NetItem& n, bool on, bool cut, int part, float speed, float deep, const Vec3* bones, double now) {
     auto& m = w.met;
     if (on) {
@@ -1147,6 +1160,7 @@ static void PvpFrame(double now) {
     PV.layer = g_hitLayerOk;
     if (!PV.ok) return;
     if (g_cfg.mode == Config::OFF) PV.mine = false;  // a choice is for one lobby
+    PvpFromHost();
     bool any = false;
     g_pvBullets = false;
     EachFriend([&] {

@@ -216,7 +216,13 @@ static void NameTell() {                                     // to g_who
 }
 
 // ==== where the host plays, as a player knows it ====
-static std::string LobbyPlace() {
+static std::string LobbyPlace(bool going = false) {  // going: where you're on your way to, while it loads
+    if (going && g_here.loading && R.fLoading && LB.offSceneName && il2cpp_field_static_get_value) {
+        Il2CppObject* to = nullptr;
+        il2cpp_field_static_get_value(R.fLoading, &to);
+        const std::string n = UAlive(to) ? LobbyText(to, LB.offSceneName) : "";
+        if (!n.empty()) return n == "FacilityScoreboard" ? "Between two levels" : LobbyClean(n, 32);
+    }
     if (InMainMenu(ActiveSceneHash())) return "In the menu";
     Il2CppObject* s = nullptr;
     // The scene the game loaded
@@ -318,8 +324,8 @@ static void LobbyGone(int seat, double now) {  // the friend's things here, as w
 }
 enum : uint8_t { GS_IN, GS_BANNED, GS_AWAY, GS_FULL };                // what somebody who came is told: guests.inc
 static void GuestSay(NetRow& r, uint8_t how);
-static void LobbyAway(int seat, uint8_t how, double now) {   // told why, their seat free, and not let in again (GS_FULL: they may try)
-    const bool again = how == GS_FULL;
+static void LobbyAway(int seat, uint8_t how, double now, bool back = false) {   // told why, their seat free, and not let in again (GS_FULL, back: they may try)
+    const bool again = how == GS_FULL || back;
     NetFlush();
     for (auto& r : g_link.rows) {
         if (!r.state || r.player != seat) continue;
@@ -339,11 +345,12 @@ static void LobbyAway(int seat, uint8_t how, double now) {   // told why, their 
     g_names.theirs[seat].clear();
 }
 static bool LobbySits(int seat) { return M_.role == MEET_HOST && seat >= 1 && seat < kMaxPlayers && !M_.s[seat].secret.empty(); }
-static void LobbyKick(int seat) {  // sent away, and doesn't come back into this lobby
+// Sent away, and may come back: for good is what Ban is for
+static void LobbyKick(int seat) {
     if (!LobbySits(seat)) return;
     NoticeAway(seat, false);
-    LobbyAway(seat, GS_AWAY, NowSec());
-    LOG("you sent player %d away", seat + 1);
+    LobbyAway(seat, GS_AWAY, NowSec(), PieceOn("KICKBACK_OFF"));
+    LOG("you sent player %d away%s", seat + 1, PieceOn("KICKBACK_OFF") ? ": they may come back" : "");
 }
 static void LobbySeats(double now) {
     if (M_.role != MEET_HOST || M_.stopped) return;

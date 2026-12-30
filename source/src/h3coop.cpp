@@ -33,11 +33,13 @@ static bool g_settingsLocked = true;
 #define TEST_SWITCH(name) (false)
 #define H3COOP_KIND "public version: only the game's own menus change settings"
 #else
-static bool g_settingsLocked = false;  // the tests switch it
+static bool g_settingsLocked = false;
+#ifndef TEST_SWITCH  // the lab has its own: changed while the game runs
 #define TEST_SWITCH(name) (getenv(name) != nullptr)
+#endif
 #define H3COOP_KIND "testing version: h3coop.cfg counts"
 #endif
-#define H3COOP_VERSION "0.69.0"
+#define H3COOP_VERSION "0.70.0"
 #define TAG "H3Coop"
 
 // ==== logging ====
@@ -237,7 +239,7 @@ static void ParseConfig(const char* text, const char* source) {
             // One change put back as it was, like MAGNATIVE_OFF=1 (TEST_SWITCH)
             if (strcmp(v, "0")) setenv(k, "1", 1), LOG("switched off here (h3coop.cfg): %s", k);
         } else if (!strcmp(k, "test_friend")) {
-            // The pretend friend of test_echo.bat, and the tests: a game on this same PC, nobody else (OpenSocket)
+
             if (!strcmp(v, "host")) g_cfg.mode = Config::HOST;
             else if (!strcmp(v, "join")) g_cfg.mode = Config::JOIN;
             else g_cfg.mode = Config::OFF;
@@ -408,7 +410,7 @@ static bool ResolveIl2CppApi(void* lib) {
 static Il2CppClass* FindClass(const char* ns, const char* name) {
     static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
     static std::unordered_map<std::string, Il2CppClass*> found;
-    static auto askedWith = il2cpp_class_from_name;  // the tests swap one pretend game for another
+    static auto askedWith = il2cpp_class_from_name;
     const std::string key = std::string(ns) + "." + name;
     pthread_mutex_lock(&lock);
     if (askedWith != il2cpp_class_from_name) askedWith = il2cpp_class_from_name, found.clear();
@@ -1998,7 +2000,7 @@ struct StatePacket {
     uint32_t at;         // when this was so, by the sender's clock (0.1 ms; 0: not said)
 };
 #pragma pack(pop)
-static const uint8_t kProtocol = 80;  // StatePacket.version: both sides need the same
+static const uint8_t kProtocol = 82;  // StatePacket.version: both sides need the same
 // The most one packet may carry: 1200 bytes on the wire, less the encryption's 32 (net.inc)
 static const size_t kNetMaxPlain = 1168;
 static_assert(sizeof(StatePacket) <= kNetMaxPlain, "too big to send");
@@ -2066,7 +2068,7 @@ static bool ResolvePeer() {
     return true;
 }
 
-// Only for a game on this same PC (test_friend, the tests): nobody else can reach this port
+
 static void OpenSocket() {
     g_sock = socket(AF_INET, SOCK_DGRAM, 0);
     if (g_sock < 0) {
@@ -2796,7 +2798,11 @@ static void PressBones(double now) {
             if (!Alive(t[i])) continue;
             const float y = PressLinkY(i, k, gap), low = y < -0.3f ? fminf(1.f, -0.3f - y) : 0;  // what hangs sways a little
             const Vec3 s = {g_pressMouth.x + 0.02f * low * sinf((float)now * 5), g_pressMouth.y + y, g_pressMouth.z + 0.02f * low * sinf((float)now * 3.7f)};
-            SetPosRot(t[i], {s.x + (at[i].x - s.x) * go, s.y + (at[i].y - s.y) * go, s.z + (at[i].z - s.z) * go}, rot[i]);
+            // 0.70 what's still inside wobbles, NoisyRotation: 10 degrees at most, 4 times a second
+            static const bool calm = TEST_SWITCH("PRESSWHOLE_OFF");
+            const float in = calm || k >= kPressFrom[i + 1] ? 0.f : (1 - go) * 0.0873f, a = in * sinf((float)now * 12.f + i), b = in * sinf((float)now * 9.1f + 2.f * i);
+            const Quat r = in > 0 ? QMul(rot[i], {a * 0.5f, 0, b * 0.5f, 1}) : rot[i];
+            SetPosRot(t[i], {s.x + (at[i].x - s.x) * go, s.y + (at[i].y - s.y) * go, s.z + (at[i].z - s.z) * go}, r);
         }
         return;
     }
@@ -3010,6 +3016,7 @@ static void UpdateGhost(uint32_t myScene, float dt) {
 
 static bool HostLetsStorage();  // hostset.inc
 static void NoticeSay(const std::string& text, double seconds);  // notice.inc
+static void NoticeSound();
 static void NoticeAway(int seat, bool banned);
 static void NoticeLeft(int number);
 #include "sync.inc"
@@ -3058,6 +3065,7 @@ static bool SlotHere(int slot) {
 #include "shareforce.inc"  // 120: both players' hands pull at one thing
 #include "partgrip.inc"  // 120: your hand on a grip of the friend's gun
 #include "puppet.inc"  // 120: the friend's hand on your gun as a real hand of the game
+#include "gamegrip.inc"  // 120, 121: the game itself says where your hand goes on a friend's gun; their magazine in the well of your copy
 #include "partstate.inc"  // 120: how every moving part of a gun stands, the same for both
 #include "partroll.inc"  // 120: your hand on the block behind the barrel of their single-shot rifle
 #include "partlook.inc"  // 120: your hand on their stock or folding sight, seen at once
@@ -3718,6 +3726,7 @@ static void OnFrame(Il2CppObject* player) {
         PartMoreFrame(now);  // partmore.inc: 120
         PartGripFrame(now);  // partgrip.inc: 120
         PuppetFrame(now);   // puppet.inc: 120
+        GameGripFrame(now);  // gamegrip.inc: 120, 121
     }
     {
         Timed t(T_WORLD);

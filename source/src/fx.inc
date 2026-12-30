@@ -238,6 +238,11 @@ static void KeepSound(Il2CppObject* playing, uint8_t kind, double secs, uint64_t
     }
     g_keptSounds.push_back({il2cpp_gchandle_new(playing, false), what, g0, item, SoundPlace(), now, now + secs, now, kind, 0});
 }
+static bool PressSound(Il2CppObject* near, const uint8_t* guid, double secs) {  // tubes.inc: a loop with an end
+    Il2CppObject* playing = StartSoundAt(near, guid, "the dispenser's sound");
+    if (playing) KeepSound(playing, SND_LOOP, secs, GuidStart(guid), 0, "your friend is pressed out");
+    return playing != nullptr;
+}
 static void KeptSoundsFrame(double now) {
     static double at = -1e9;
     static uint32_t was = 0;
@@ -882,6 +887,17 @@ static bool PlaySoundIn(const SoundIn& in, Il2CppObject* tr, Il2CppObject** play
     return true;
 }
 
+// 0.70 SoundParams.Apply sets the event's own "occlusion" from one line and a curve that says next to nothing at a few metres
+static void ShotBehindWalls(const SoundIn& in, Il2CppObject* playing, Vec3 me) {
+    if (!in.Gun() || !playing || !FX.mPsSetParam || !PieceOn("SHOTWALL_OFF")) return;
+    const SoundWalls w = WallsBetween(me, in.pos);
+    float v = WallDull(w);
+    if (v <= 0) return;
+    void* a[2] = {il2cpp_string_new("occlusion"), &v};
+    SafeInvoke(FX.mPsSetParam, playing, a, "a shot behind a wall");
+    static int logs = 0;
+    if (LogMore(logs, 20)) LOG("your friend's shot comes through %d wall(s)%s: dulled by %.2f (28)", w.walls, w.corner ? ", round a corner" : "", v);
+}
 static void PlayFriendSound(Rd& r) {
     uint32_t id = r.u32();
     SoundIn in;
@@ -900,6 +916,7 @@ static void PlayFriendSound(Rd& r) {
     memcpy(&g0, in.guid, 8);
     KeepSound(playing, SND_FRIEND, 20.0, g0, id, "your friend's");
     Vec3 me = g_myHeadPos, pos = in.pos;
+    ShotBehindWalls(in, playing, me);
     float far = sqrtf((pos.x - me.x) * (pos.x - me.x) + (pos.y - me.y) * (pos.y - me.y) + (pos.z - me.z) * (pos.z - me.z));
     if (gun && playing && FX.mEvSetVolume && g_shotFades.size() < 64)
         g_shotFades.push_back({il2cpp_gchandle_new(playing, false), far, NowSec() + 6.0, in.guid[0] ^ in.guid[1]});

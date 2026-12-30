@@ -46,6 +46,18 @@ static void NoticeSay(const std::string& text, double seconds) {
     g_no.wait.push_back({text, fmax(1, fmin(30, seconds)), now, 0});
 }
 
+// 0.70: the wrist menu's own sound for "done"
+static void NoticeSound() {
+    static size_t off = 0;
+    static bool tried = false;
+    if (!UAlive(g_wrc.menu) || !PieceOn("ALERTSOUND_OFF")) return;
+    if (!tried) tried = true, off = FieldOff(FindClass("Footlong", "WristMenuManager"), "confirmSound");
+    if (!off) return;
+    const bool ok = PlayEventAt(g_wrc.menu, (const uint8_t*)(Il2CppObject*)g_wrc.menu + off, "an alert");
+    static int logs = 0;
+    if (LogMore(logs, 5)) LOG("an alert with a sound: %s", ok ? "played" : "the game gave nothing to play");
+}
+
 // ==== the thing itself ====
 static bool NoticeReady() {
     if (g_no.looked) return g_no.ok;
@@ -307,6 +319,8 @@ static void NoticePlaces(NoticeWho& w, int k, double now) {
     if (g_wh.session[k] != E.peerSession || g_wh.theirs[k].empty()) return;
     const std::string key = NoticeKey(g_wh.theirs[k]);
     if (w.place.empty()) w.place = key;  // the first one after coming in
+    const bool soon = PieceOn("ALERTSOON_OFF");
+    if (soon && w.place == "Facility" && !key.compare(0, 11, "Facility - ")) w.place = key;  // said as they left; now it's known which level
     if (key == w.place) return w.going.clear();
     if (key != w.going) w.going = key, w.goAt = now;
     const std::string mine = NoticeKey(g_nw.mine);
@@ -314,7 +328,9 @@ static void NoticePlaces(NoticeWho& w, int k, double now) {
     if (here && (NoticeRun(key) || fabs(g_nw.mineAt - w.goAt) <= 15)) return void(w.place = key);  // together
     // Where one takes the other along it can take a while until both are there
     const bool along = (NoticeRun(key) || NoticeRun(w.place)) && g_wh.theirs[k].find("until the next level") == std::string::npos;
-    if (!here && now - w.goAt < (along ? 15 : 4)) return;
+    // you're in the run too, or on your way: together, most likely
+    const bool with = !soon || NoticeRun(mine) || g_here.loading || g_follow.type;
+    if (!here && now - w.goAt < (along && with ? 15 : soon ? 0.7 : 4)) return;
     w.place = key;
     if (key == "Between two levels") NoticeName(w, "{1} is between two levels");
     else if (key == "Hub") NoticeName(w, here ? "{1} came to the Hub" : "{1} went to the Hub");
@@ -353,7 +369,7 @@ static void NoticeWhoFrame(double now) {
             }
             NoticeKeepName(w, k);
             const bool known = g_names.session[k] == E.peerSession && !g_names.theirs[k].empty();
-            if (!known && now - w.since < 3) continue;
+            if (!known && now - w.since < (PieceOn("ALERTSOON_OFF") ? 1.5 : 3)) continue;
             w.at = NW_HERE, w.id = id;
             if (!k) g_nw.inAt = now;
             if (g_link.host || (k && !w.been && g_nw.w[0].at == NW_HERE && now - g_nw.inAt > 10)) NoticeName(w, "{1} joined");

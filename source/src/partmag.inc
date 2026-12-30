@@ -6,7 +6,7 @@
 static Il2CppObject* PuppetHandOn(Il2CppObject* grabPoint);  // owner: theirs, on this grab point
 static bool MyPuppet(int hand, uint32_t* gun);               // friend: is this hand of mine one over there?
 #if !__has_include("puppet.inc")
-static Il2CppObject* g_noPuppet[2];  // the tests' own: a grab point one is on
+static Il2CppObject* g_noPuppet[2];
 static uint32_t g_noMyPuppet[2];
 static Il2CppObject* PuppetHandOn(Il2CppObject* gp) { return gp && (gp == g_noPuppet[0] || gp == g_noPuppet[1]) ? gp : nullptr; }
 static bool MyPuppet(int hand, uint32_t* gun) { return g_noMyPuppet[hand] ? (gun ? (*gun = g_noMyPuppet[hand], true) : true) : false; }
@@ -30,7 +30,7 @@ static struct {
     // the game's own way in
     const MethodInfo *mTick = nullptr, *mUnaffix = nullptr;
     const MethodInfo* mStopAll = nullptr;  // MonoBehaviour.StopAllCoroutines
-    size_t offInteg = 0, offLockAt = 0, offPos = 0;
+    size_t offInteg = 0, offLockAt = 0, offPos = 0, offFree = 0;  // offFree: _delayedMagReleaseOverride
     size_t offHingeMove = 0, offExtract = 0, offWay = 0, offLen = 0;  // MagazineWell._hingeExtractionMovement, ._currentMagazineExtractThreshold, ._insertionType, ._linearInsertionDistance
     size_t offOwnHold = 0, offGive = 0, offInts = 0, offIntId = 0, offIntSides = 0, offPalm = 0, offCount = 0;
     size_t offIntGps = 0;  // ...its .grabPoints: which of the magazine's own (int[])
@@ -40,11 +40,15 @@ static struct {
     const MethodInfo* mHasInt = nullptr;  // MagazineWell.HasMagazineInteractionID(id, which one, the hands)
 } MG;
 // Your magazine in the well of the copy of their gun, per hand (see "by the game itself", below)
-struct MagNat { uint32_t mag = 0, gun = 0; int well_i = 0, which = 0; GcHandle well = 0; float t = 0; Pose from = kNoPose; double since = 0, asked = 0; bool out = false; int noes = 0; };
+struct MagNat { uint32_t mag = 0, gun = 0; int well_i = 0, which = 0; GcHandle well = 0; float t = 0; Pose from = kNoPose; double since = 0, asked = 0; bool out = false; int noes = 0; double freeTill = 0; };
 static MagNat g_magNat[2];
 static uint32_t g_magNatNow = 0, g_magNatBad = 0;  // whose sounds they are this moment; a gun that can't
 static struct { uint32_t mag = 0, gun = 0; double at = -1e9; } g_magNatWas[2];  // ...it was, a moment ago
+struct Seat { uint32_t mag = 0, gun = 0; GcHandle well = 0, m = 0; float depth = -1; };
+static std::vector<Seat> g_seats;  // a friend's magazine in the well of your copy of their gun (gamegrip.inc)
 static bool MagWellSnaps(Il2CppObject* well);
+static bool SeatIn(Il2CppObject* well, bool out);  // gamegrip.inc
+static void SeatLeave(const NetItem& n);
 static void MagTouch(Il2CppObject* well, Il2CppObject* mag, bool touch);
 static void MagSoften(Il2CppObject* well, Il2CppObject* mag, double now);
 static bool MagNatOut(int h, NetItem& c, uint32_t gunId);
@@ -73,7 +77,7 @@ static void ResolveMag() {
     }
     if (W) MG.mPose = FindMethod(W, "GetMagazinePose", 1), MG.mFits = FindMethod(W, "CompatibleType", 1), MG.mColl = FindMethod(W, "SetCollisionBetweenSelfAndMagazine", 3);
     if (W) MG.mHasInt = FindMethod(W, "HasMagazineInteractionID", 3);
-    if (W) MG.mTick = FindMethod(W, "Update", 0), MG.offInteg = FieldOff(W, "_magazineIntegrator"), MG.offLockAt = FieldOff(W, "_lockThreshold");
+    if (W) MG.mTick = FindMethod(W, "Update", 0), MG.offInteg = FieldOff(W, "_magazineIntegrator"), MG.offLockAt = FieldOff(W, "_lockThreshold"), MG.offFree = FieldOff(W, "_delayedMagReleaseOverride");
     if (W) MG.offHingeMove = FieldOff(W, "_hingeExtractionMovement"), MG.offExtract = FieldOff(W, "_currentMagazineExtractThreshold"), MG.offWay = FieldOff(W, "_insertionType"), MG.offLen = FieldOff(W, "_linearInsertionDistance");
     if (Il2CppClass* V = FindClass("Footlong", "VerletIntegrator")) MG.offPos = FieldOff(V, "position");
     if (Il2CppClass* MB = FindClass("UnityEngine", "MonoBehaviour")) MG.mStopAll = FindMethod(MB, "StopAllCoroutines", 0);
@@ -158,7 +162,7 @@ static std::vector<Il2CppObject*> WellsOf(NetItem& gun) {
     return out;
 }
 enum { MR_NONE = 0, MR_ANY = 1, MR_LEFT = 2, MR_RIGHT = 4 };  // a release; one the left / right hand on the magazine can push
-enum { MB_BUTTON = 1, MB_RIGHT = 2, MB_PULL = 4, MB_KNOCK = 8, MB_PALM = 16 };
+enum { MB_BUTTON = 1, MB_RIGHT = 2, MB_PULL = 4, MB_KNOCK = 8, MB_PALM = 16, MB_WAIT = 32 };
 // The four kinds IsMagazineReleasePressed asks for
 static bool MagLeverAt(Il2CppObject* mag, Il2CppObject* lever, Il2CppObject* gp) {
     Il2CppObject *list = MG.offIntGps ? RefAt(lever, MG.offIntGps) : nullptr, *gps = RefAt(mag, MG.offGps);
@@ -376,7 +380,7 @@ static bool MagReach(NetItem& gun, Vec3 hand, PartSpot& s) {
         bool inGrip = false;
         Pose seat;
         for (Il2CppObject* w : WellsOf(gun))
-            inGrip |= MagPoseAt(w, 1, &seat) && Dist2(PosOf(seat), PosOf(c.cur)) < 0.15f * 0.15f && MagInGrip(w) && !(MagCatchOn() && MagFoot(w, hand) && WellReleases(gun, w, m));
+            inGrip |= !GameGripOn() && MagPoseAt(w, 1, &seat) && Dist2(PosOf(seat), PosOf(c.cur)) < 0.15f * 0.15f && MagInGrip(w) && !(MagCatchOn() && MagFoot(w, hand) && WellReleases(gun, w, m));
         if (inGrip) {
             static uint32_t told = 0;
             if (told != gun.id) {
@@ -479,7 +483,7 @@ static void MagOutEnd(MagOut& o) {
     FreeHandle(o.well), o = MagOut();
 }
 // owner: the friend's hands on magazines of guns in yours, per hand (one friend; a row per player when there are more)
-struct MagTheir { uint32_t mag = 0, gun = 0, epoch = 0, no = 0; };
+struct MagTheir { uint32_t mag = 0, gun = 0, epoch = 0, no = 0; bool palm = false; };
 static PerFriend<MagTheir[2]> g_magTheirOf;
 #define g_magTheir g_magTheirOf[g_who]
 // Not by heldLocal: that is set for all of a joined body, so also when only the gun is held
@@ -547,12 +551,16 @@ static bool MagOutDo(NetItem& gun, Rd& in, int, Wr& out, uint8_t& why) {
     int h = how & MB_RIGHT ? 1 : 0, rel = WellReleases(gun, well, m);
     const bool inGrip = MagInGrip(well);
     const bool palm = (how & MB_PALM) && (!inGrip || PieceOn("PALMPISTOL_OFF")) && PieceOn("MAGPALM_OFF");  // their palming hand takes it, out of your grip too
-    if (inGrip && !palm && (!rel || !MagCatchOn())) {
+    if (inGrip && !palm && !GameGripOn() && (!rel || !MagCatchOn())) {
         why = MW_HAND;
         return false;
     }
     if (inGrip) how &= ~MB_BUTTON;  // a pistol: only your own release lets it go
     const bool knock = (how & MB_KNOCK) && !inGrip && MagKnockOn() && LatchOf(gun, well);
+    if (palm && (how & MB_WAIT) && !ReleasePushed(well)) {  // 0.70: palmed while it's locked: theirs when your release goes, magpalm.inc
+        g_magTheir[h] = {id, gun.id, gun.epoch, no, true}, why = MW_SEATED;
+        return false;
+    }
     if (rel && !(how & (MB_KNOCK | MB_PALM))) g_magTheir[h] = {id, gun.id, gun.epoch, no};  // a knock is no hand on it
     if (MagInMyHand(*c, well) || MagInPuppet(*c)) {
         why = MW_HAND;
@@ -658,6 +666,7 @@ static bool MagGive(NetItem* c, Il2CppObject* m, Il2CppObject* well, Wr& out, ui
     return true;
 }
 static bool MagKnockAnswer(uint32_t no, bool yes);  // below
+static bool PalmSeatAnswer(uint32_t no, bool yes, bool known, const std::vector<NetItem::RoundList>& rounds);  // magpalm.inc
 static uint32_t g_palmNo[4] = {};  // asked by a palming hand (magpalm.inc): that answer needs nothing done
 static struct { uint32_t id = 0; double at = -1e9; } g_magCame[8];  // which magazines came out of a friend's gun, and when
 static double MagCameAt(uint32_t id) {
@@ -673,6 +682,7 @@ static void MagOutAnswer(uint32_t no, uint32_t gunNo, int result, uint8_t, Rd& i
     int h = g_magPull[0].no == no ? 0 : g_magPull[1].no == no ? 1 : -1;
     const bool knock = MagKnockAnswer(no, result != PA_NO);
     if (result == PA_NO) {
+        PalmSeatAnswer(no, false, false, {});
         if (h >= 0) g_magPull[h].refused = true;
         return;
     }
@@ -681,6 +691,7 @@ static void MagOutAnswer(uint32_t no, uint32_t gunNo, int result, uint8_t, Rd& i
     bool known = GetMagRounds(in, &rounds);
     NetItem* c = NetById(id);
     if (in.bad || !c) return;
+    if (PalmSeatAnswer(no, true, known, rounds)) return;
     auto nobody = [&](int hand) {  // said to their game, or it hangs still there
         if (!PieceOn("MAGHANG_OFF")) return;
         auto& o = g_magOff[hand];
@@ -882,6 +893,7 @@ static void MagHandAgain(int h) {  // ...then back onto the magazine
 static bool MagWellFree(NetItem& gun, Il2CppObject* w, bool sure, bool clear) {
     Il2CppObject* in = RefAt(w, NA.offWellMag);
     if (!UAlive(in)) return true;
+    if (SeatIn(w, false)) return sure && (!clear || SeatIn(w, true));  // theirs, as it is in their gun: gamegrip.inc
     if (!PieceOn("MAGWELLCLEAR_OFF")) return false;
     for (auto& s : g_magNat) if (s.mag && il2cpp_gchandle_get_target(s.well) == w) return false;  // yours, on its way in
     Il2CppObject *go = nullptr, *v = nullptr;
@@ -1026,9 +1038,13 @@ static bool MagNatFrame(int h, double now) {  // true: this hand's magazine is i
     Il2CppObject *w = il2cpp_gchandle_get_target(s.well), *m = n && n->mine && UAlive(n->key) ? MagPart(*n, (uint32_t)s.which) : nullptr;
     if (!m || !g || !UAlive(w) || !GunInTheirHand(*g) || !MagFreeOf(*n, *g)) return MagNatEnd(h, true, !m ? "it isn't yours any more" : "their gun isn't in their hand any more"), false;
     if (RefAt(w, NA.offWellMag) != m) return MagNatEnd(h, false, "it's out of their gun"), false;
+    // The release was theirs, in their game
+    const bool freed = MG.offFree && now < s.freeTill && MagDepth(w) > (MG.offLockAt ? *(float*)((char*)w + MG.offLockAt) : 0.9f) - 0.02f;
+    if (freed) *(bool*)((char*)w + MG.offFree) = true;
     g_wellRuns = w, g_magNatNow = n->id;
     MagTick(w);
     g_wellRuns = nullptr, g_magNatNow = 0;
+    if (freed && UAlive(w)) *(bool*)((char*)w + MG.offFree) = false;
     n = NetById(s.mag);
     if (!n || !s.mag) return false;
     if (RefAt(w, NA.offWellMag) != m) return MagNatEnd(h, false, n->heldLocal ? "you pulled it out again, nothing was asked" : "it fell out again"), false;
@@ -1251,6 +1267,32 @@ static void MagInFrame(int h, double now) {
 static struct { uint32_t gun = 0; double freeAt = 0; } g_latchRest;  // LatchRests
 static struct { uint32_t mag = 0, gun = 0; double at = -1e9; } g_magSeat;  // given a moment ago, and it was all the way in
 static uint32_t MagSeatedIn(uint32_t mag) { return g_magSeat.mag == mag && NowSec() - g_magSeat.at < 0.05 && PieceOn("MAGSEAT_OFF") ? g_magSeat.gun : 0; }
+static bool PalmStays(NetItem& n);  // magpalm.inc
+// 0.70. [R] In the game the hand stays on a magazine that has clicked in
+static struct { uint32_t mag = 0, gun = 0; GcHandle gp = 0; double at = -1e9; } g_magOn[2];
+static void MagStaysInHand(int h, uint32_t mag, uint32_t gun) {
+    Il2CppObject *ih = g_netPlayer && PieceOn("MAGGOESON_OFF") ? HandOf(g_netPlayer, h) : nullptr, *gp = UAlive(ih) && NA.offGrabPoint ? RefAt(ih, NA.offGrabPoint) : nullptr;
+    FreeHandle(g_magOn[h].gp);
+    g_magOn[h].gp = 0, g_magOn[h].mag = 0;
+    if (UAlive(gp)) g_magOn[h].mag = mag, g_magOn[h].gun = gun, g_magOn[h].gp = il2cpp_gchandle_new(gp, false), g_magOn[h].at = NowSec();
+}
+static bool MagGoesOn(int h, double now, uint32_t* gun, int* entry, PartSpot* s) {
+    auto& o = g_magOn[h];
+    if (!o.mag) return false;
+    NetItem *g = NetById(o.gun), *c = g ? MagInGun(o.mag, *g) : nullptr;
+    Il2CppObject* gp = il2cpp_gchandle_get_target(o.gp);
+    const bool waits = now - o.at < 0.6 && g && GunInTheirHand(*g) && UAlive(gp);
+    if (waits && !c) return false;  // that it's in the gun comes in a moment
+    if (waits) {
+        Il2CppObject* tr = CallObj0(H.mCompTransform, gp);
+        *s = PartSpot(), s->part = c->key, s->at = CallObj0(U.mGoGetTransform, KeyGo(c->key)), s->gp = gp, s->where = GetPos(tr), s->which = c->id, s->reached = true;
+        *gun = o.gun, *entry = kMagPart;
+        static int logs = 0;
+        if (LogMore(logs, 20)) NLOG("your hand stays on %s in your friend's %s (121)", NN(*c), NN(*g));
+    }
+    FreeHandle(o.gp), o.gp = 0, o.mag = 0;
+    return waits;
+}
 static bool MagGiven(NetItem& n) {  // their game claims a magazine you have: it's in their gun, as you asked
     for (size_t i = 0; i < g_magGifts.size(); i++) {
         if (g_magGifts[i].mag != n.id) continue;
@@ -1258,9 +1300,11 @@ static bool MagGiven(NetItem& n) {  // their game claims a magazine you have: it
         for (int h = 0; h < 2; h++) if (g_magNat[h].mag == n.id) {
             g_magSeat.mag = n.id, g_magSeat.gun = g_magNat[h].gun, g_magSeat.at = NowSec();
             g_latchRest.gun = g_magNat[h].gun, g_latchRest.freeAt = 0;
+            if (PalmStays(n)) continue;  // two in your hand, and still one: magpalm.inc
+            MagStaysInHand(h, n.id, g_magNat[h].gun);
             MagNatEnd(h, true, "it's in, theirs now");
         }
-        if (HostOf(n)) DetachBody(n.key);  // in a gun of yours by now: out first, so that the gun stays in your hand
+        if (HostOf(n) && !PalmStays(n)) DetachBody(n.key);  // in a gun of yours by now: out first, so that the gun stays in your hand
         LOG("your %s goes into your friend's gun: your hand gives it (120)", NN(n));
         return true;
     }

@@ -258,7 +258,7 @@ static void BarrelPalms(double now) {
 // Your copy of their barrel is one stiff piece with the gun
 struct BarrelPass { uint32_t gun = 0; GcHandle barrel = 0, item = 0; double at = -1e9; bool seen = false; };
 static std::vector<BarrelPass> g_barrelPass;
-static int g_barrelPairs = 0;  // the tests count them
+static int g_barrelPairs = 0;
 static void BarrelPassSet(Il2CppObject* barrel, Il2CppObject* item, bool pass) {
     Il2CppObject *ga = UAlive(barrel) ? KeyGo(barrel) : nullptr, *gb = UAlive(item) ? KeyGo(item) : nullptr;
     void *as = UAlive(ga) ? GetComponentsDeep(ga, U.colliderType) : nullptr, *bs = UAlive(gb) ? GetComponentsDeep(gb, U.colliderType) : nullptr;
@@ -459,7 +459,7 @@ struct Racked {  // owner: the friend's hand on one of your guns
     double last = -1e9;
 };
 static std::unordered_map<uint32_t, Racked> g_racked;
-static int g_racks = 0;      // the tests count them
+static int g_racks = 0;
 
 static void* HandlesOf(NetItem& n) {  // searches the whole gun: once per grab, not per handle
     Il2CppObject* go = UAlive(n.key) ? KeyGo(n.key) : nullptr;
@@ -842,8 +842,7 @@ static void SlideHeld(NetItem& gun, PartHold& p, int hand, double now) {
         if (!p.puppet) PushEvent(e);  // puppet.inc: the game there does it
         NLOG("you pulled the slide of your friend's %s all the way back (120)", NN(gun));
     } else if (r.pull < 0.5f * end) r.back = false;
-    // shown at once where your hand has it, unless it stays behind in their game or stays back while your hand goes forward
-    if (r.known && (r.pull - theirs > 0.5f || (r.feel && !r.cfg.pullsOnly && theirs - r.pull > 0.5f))) {
+    if (r.known && (r.pull - theirs > 0.5f || (r.pull > 0.15f && theirs < 0.04f && PieceOn("STUCKSOON_OFF")) || (r.feel && !r.cfg.pullsOnly && theirs - r.pull > 0.5f))) {
         if (!r.slowSince) r.slowSince = now;
         if (!r.stuck && now - r.slowSince > 0.45) {
             r.stuck = true;

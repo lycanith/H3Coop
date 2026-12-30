@@ -18,7 +18,7 @@ static struct {
     size_t offHandsOf = 0, offKnock = 0;                                          // SosigHands.Hand
     size_t offSosig = 0, offReload = 0;                                           // SosigHands
     const MethodInfo *mFire = nullptr, *mGrab = nullptr, *mTakeOut = nullptr, *mTryStore = nullptr, *mStun = nullptr;
-    const MethodInfo* mUndress = nullptr;  // SosigBody.RemoveWearable, looked up when first needed (the tests set it)
+    const MethodInfo* mUndress = nullptr;
 } SQ;
 typedef void (*SosigFireFn)(Il2CppObject*, const MethodInfo*);
 static SosigFireFn orig_SosigFire = nullptr;  // SosigGun.TryToFire; null: not hooked, hooks.inc
@@ -446,7 +446,7 @@ static bool HatsOn() {
     return !off && S.offWearing;
 }
 // Telling each other where two separate hats lie doesn't work
-static bool g_hatReal = true;  // the tests turn it off half way
+static bool g_hatReal = true;
 static bool HasPockets(Il2CppObject* st) {
     Il2CppObject *go = UAlive(st) && S.wearType ? CallObj0(H.mCompGameObject, st) : nullptr, *w = go ? GetComponent(go, S.wearType) : nullptr;
     void* in = UAlive(w) && S.offWearStorages ? RefAt(w, S.offWearStorages) : nullptr;

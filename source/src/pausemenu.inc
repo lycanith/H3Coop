@@ -312,12 +312,12 @@ static void OutNote(bool banned) {  // before the names are forgotten
 // The host kicked or banned you: out of their level at once, and in the main menu nothing of co-op is left but the words
 static void NoticeSay(const std::string& text, double seconds);  // notice.inc
 // 0.65 The host's game is gone for a minute (crashed, no internet) while you're in a level
-static bool OutLost() {
+static bool OutLost(bool closed = false) {  // closed: they said goodbye (closed the lobby, quit to the title)
     if (!PieceOn("HOSTLOST_OFF") || g_atTitle || !R.startOk || M_.role != MEET_JOIN) return false;
     if (g_out.why) return true;
     const std::string who = g_names.theirs[0].empty() ? "" : PlayerName(0);
-    g_out = {}, g_out.why = OUT_LOST, g_out.who = who;
-    LOG("co-op: nothing from the host for a minute: back to the main menu, with your own save");
+    g_out = {}, g_out.why = closed ? OUT_CLOSED : OUT_LOST, g_out.who = who;
+    LOG("co-op: %s: back to the main menu, with your own save", closed ? "the host has left" : "nothing from the host for a minute");
     return true;
 }
 static void OutFrame(bool menu, double now) {
@@ -330,10 +330,10 @@ static void OutFrame(bool menu, double now) {
         g_out.next = now + 4;  // asked again until the menu is there
         const bool goes = LoadScene(kTitleScene, 0, false);
         static int logs = 0;
-        if (LogMore(logs, 20)) LOG("co-op: the host has %s you: on to the main menu%s", g_out.why == OUT_BANNED ? "banned" : g_out.why == OUT_LOST ? "lost" : "kicked", goes ? "" : " (it couldn't be loaded yet)");
+        if (LogMore(logs, 20)) LOG("co-op: the host has %s you: on to the main menu%s", g_out.why == OUT_BANNED ? "banned" : g_out.why == OUT_LOST ? "lost" : g_out.why == OUT_CLOSED ? "left" : "kicked", goes ? "" : " (it couldn't be loaded yet)");
         return;
     }
-    const bool lost = g_out.why == OUT_LOST;
+    const bool lost = g_out.why == OUT_LOST || g_out.why == OUT_CLOSED;
     if (M_.role != MEET_JOIN || (!M_.stopped && !lost)) return;
     if (lost) MeetGoodbye();
     MeetClear(lost);

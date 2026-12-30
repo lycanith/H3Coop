@@ -804,7 +804,7 @@ static void ShareSpawned(uint32_t scene) {
 // ==== friend's side -- ====
 
 // A look-alike that couldn't be made used to be given up for good
-static double g_lookAgainS = 10;  // tests: shorter
+static double g_lookAgainS = 10;
 struct LookAgain {
     double at = 0;
     int tries = 0;

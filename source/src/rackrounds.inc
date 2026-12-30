@@ -260,7 +260,7 @@ static void LeadAt(int hand, NetItem& n, Il2CppObject* bolt, Il2CppObject* firea
     int drawn = -1;
     CountAhead(n, l);
     const bool next = l.r.st == RR_NONE && NextRound(n, l, &def, &drawn);
-    const RackDid d = RackRoundStep(l.r, l.g, p, next);
+    const RackDid d = RackRoundStep(l.r, l.g, PieceOn("SLOWRACK_OFF") ? RackSeen(l.g, l.r, p, theirs, l.speed) : p, next);
     if (d.threw) ThrowRound(l, n, d.at, now), l.def = 0, l.gap = false, l.said = now;
     if (d.fed) {
         l.def = def, l.fired = false, l.said = now;

@@ -1,4 +1,4 @@
-// How the friend's gun sits in the friend's hand, without the game: hold_rules, tested in actions_test.cpp
+// How the friend's gun sits in the friend's hand, without the game: hold_rules
 // Their game says where the gun is in their hand 30 times a second
 #pragma once
 #include <cmath>

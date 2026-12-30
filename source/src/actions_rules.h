@@ -1,4 +1,4 @@
-// The rules of actions.inc without any game call, so a test can run them alone (test/actions_test.cpp)
+// The rules of actions.inc without any game call
 #pragma once
 #include <cmath>
 #include <cstdint>

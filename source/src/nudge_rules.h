@@ -1,4 +1,4 @@
-// The rules of nudge.inc without any game call, so a test can run them alone (test/actions_test.cpp)
+// The rules of nudge.inc without any game call
 #pragma once
 #include <cmath>
 #include <cstdint>

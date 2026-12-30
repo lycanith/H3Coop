@@ -1312,6 +1312,12 @@ static bool TellsNewLead() {
     EachFriend([&] { lower |= g_who != lead && FriendHere() && !MineCounts(); });
     return !lower;
 }
+// So all of its parts burst at once
+static bool PieceOn(const char* off);  // partner.inc
+static bool PairsWith(const EnemyInfo& e, const HostSpawn& hs) {
+    if (!e.late || !PieceOn("PAIRLATE_OFF")) return true;
+    return !hs.dead && !hs.gone && !hs.exploded && !hs.severed && fabs(e.seen - hs.since) < 20;
+}
 static void MatchEnemies() {
     if (Leads()) return;
     const int lead = LeadSlot();
@@ -1334,7 +1340,7 @@ static void MatchEnemies() {
         EnemyInfo* best = nullptr;
         float bestD = 9.0f;  // within 3 m
         for (auto& e : g_enemies) {
-            if (e.netId || e.profHash != hs.profHash) continue;
+            if (e.netId || e.profHash != hs.profHash || !PairsWith(e, hs)) continue;
             // one that vanished from here before it was paired: paired now, the host was told that it's gone, and lost its own
             if (!goneToo && !Alive(e.sosig) && !e.diedHere) continue;
             float dx = e.spawnPos.x - hs.pos.x, dy = e.spawnPos.y - hs.pos.y, dz = e.spawnPos.z - hs.pos.z;

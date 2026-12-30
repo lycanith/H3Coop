@@ -128,6 +128,10 @@ static void GoreFrame(double now) {  // g_who's: what nobody confirmed goes
 // ==== what you did ====
 static void GoreShot(int part, Vec3 at, Vec3 v, const GoreSize& g) {
     if (!GoreOn() || !PW.ok || part >= 6) return;
+    if (part > 3 && PieceOn("HANDHIT_OFF")) {  // a hand has no skin that shows it, and it isn't a wound of the body: only its sound, and the splash. playerwounds.inc
+        if (PieceOn("GORESHOT_OFF")) GoreSound(g_goreSound[6][0] ? 6 : g.strong > 1.2f ? 2 : 3, at, fmaxf(0.35f, fminf(1.f, g.strong / 2)));
+        return;
+    }
     if (part > 3) {  // a hand has no skin that shows it: on the body beside it, as in the game's mirror
         float best = 1e9f;
         int on = 2;

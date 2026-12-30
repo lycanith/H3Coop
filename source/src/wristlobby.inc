@@ -14,10 +14,11 @@ static struct {
 } g_wh;
 static void WhereFrame(double now) {
     if (WristLobbyOff() || (M_.role == MEET_NOBODY && !E.peerSession)) return;
-    if (now - g_wh.look >= 1.0) {
+    // Now it's where you're going, as soon as the loading begins
+    if (now - g_wh.look >= (PieceOn("ALERTSOON_OFF") ? 0.2 : 1.0)) {
         g_wh.look = now;
         LobbyResolve();
-        std::string p = DeadWaiting() ? "Hub - until the next level" : LobbyPlace();
+        std::string p = DeadWaiting() ? "Hub - until the next level" : LobbyPlace(PieceOn("ALERTSOON_OFF"));
         if (!p.empty()) g_wh.mine = p;  // between two scenes there's none: the last one
     }
     EachFriend([] {

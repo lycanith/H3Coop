@@ -761,13 +761,15 @@ static void PupMove(int h, double play) {  // where the friend's hand is at the 
     Pup& p = g_pup[h];
     NetItem* gun = NetById(p.gun);
     if (!p.on || !UAlive(p.go)) return;
-    const bool world = p.grip || p.alone > 0 || p.offFrames > 0 || !gun || !UAlive(gun->key);  // it moves the gun, or what it has is off the gun: in the world
+    // It was put on the gun as it is here, by where they had it on the gun a moment ago
+    const bool pulls = p.grip || (p.fromMain && PieceOn("MAGPULL_OFF"));
+    const bool world = pulls || p.alone > 0 || p.offFrames > 0 || !gun || !UAlive(gun->key);  // it moves the gun, or what it has is off the gun: in the world
     const HeldTrack& k = world ? p.world : p.onGun;
     if (k.n < 1) return;
     Pose at = k.n > 1 && play >= 0 ? HeldLook(k, play).want : k.at[k.n - 1].want;
     if (!world) at = PoseMul(GoPose(KeyGo(gun->key)), at);
     if (!SanePose(&at)) return;
-    if (p.grip && world) {
+    if (pulls && world) {
         Vec3 now, by = {0, 0, 0};
         const double t = NowSec();
         const bool can = p.alone <= 0 && (p.p.flags & PF1_MAIN) && p.p.no == p.no && p.onGun.n > 1 && play >= 0 && PullFromOn() && HeldMainNow(p.gun, &now);
@@ -1238,7 +1240,7 @@ static void PuppetHeld(NetItem& gun, PartHold& p, int h, double now) {  // every
     }
     Vec3 main = {};
     const Pose w = PartnerHandPose(h);
-    const bool from = PullFromOn() && m.grip && HeldMainSeen(gun.id, &main);
+    const bool from = PullFromOn() && (m.grip || (kind == PH_MAG && PieceOn("MAGPULL_OFF"))) && HeldMainSeen(gun.id, &main);
     if (from) k.flags |= PF1_MAIN;
     const float goes = from ? ShareGoes(h, gun.id, HeldPos(w), main) : 0;
     const Pose g = from ? PullTold(w, main, goes) : PoseRel(HeldSeat(gun), w), d = DrawnOnGun(gun.id, CallObj0(H.mCompTransform, gp), h);

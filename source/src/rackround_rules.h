@@ -29,6 +29,12 @@ static inline RackDid RackRoundStep(RackRound& r, const RackGun& g, float p, boo
     if (r.st != RR_NONE && r.st != RR_SHUT && p < 0.02f) r.st = RR_SHUT, r.held = false, d.shut = true;
     return d;
 }
+// Thrown at once as YOUR hand passes the place is right for a quick pull: theirs passes it too, a moment later
+static inline float RackSeen(const RackGun& g, const RackRound& r, float p, float theirs, float speed) {
+    const float eject = RackEject(g);
+    const bool waits = theirs >= 0 && speed < 0.12f && theirs < eject && p >= eject && (r.st == RR_ON || r.st == RR_FEED || r.st == RR_SHUT);
+    return waits ? eject - 0.002f : p;
+}
 // How it's thrown, as the gun sees it (a bolt action's: as the round does): m/s and radians/s
 static inline void RackThrow(const RackGun& g, float speed, Vec3* v, Vec3* turn) {
     const float s = std::isfinite(speed) ? fmaxf(0.f, fminf(speed, 8.f)) : 0.f;

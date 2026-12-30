@@ -1,7 +1,7 @@
 // healthbar.inc: how much health a friend has left, as the bar out of your own wrist menu, upright beside their head
 // The wrist's is "BottomBar/health bar" on the menu's canvas
 static struct { bool tried = false, ok = false, bad = false, told = false; Il2CppObject *type = nullptr, *graphic = nullptr; size_t bar = 0, ends = 0; const MethodInfo* fill = nullptr; } g_hb;
-struct HealthBar { Pin from, go, tr, bar, pen[4]; float low = 0, high = 1, is = -1, alpha = -1; bool on = false; double tryAt = 0, sayAt = 0; };
+struct HealthBar { Pin from, go, tr, bar, pen[4]; float low = 0, high = 1, is = -1, alpha = -1; bool on = false, want = false; double tryAt = 0, sayAt = 0, lookAt = 0; float look = 0; };
 static PerFriend<HealthBar> g_barOf;
 static const char kHbWhat[] = "a friend's health bar";
 
@@ -21,6 +21,30 @@ static BarPlace HealthBarPlace(float far) {
     if (!PieceOn("BARPLACE_OFF")) return {old, 0.2f + 9 * old, 0};
     const float k = fmaxf(old, 0.003f);
     return {k, 0.26f + 9 * k, 0.1f * (!(far >= 3) ? 1.f : far > 8 ? 0.f : (8 - far) / 5)};
+}
+// Within 5 m, and looking at their head or chest: 13 degrees off at most, a little more from close by
+static const float kBarNear = 5, kBarLook = 13, kBarStays = 20;
+static float HealthBarLook(const Pose& me, Vec3 head) {  // how far you look past them, in degrees
+    const Vec3 f = QRot({me.qx, me.qy, me.qz, me.qw}, {0, 0, 1});
+    float best = 180;
+    for (int i = 0; i < 4; i++) {  // head to belt
+        const Vec3 to = {head.x - me.px, head.y - 0.2f * i - me.py, head.z - me.pz};
+        const float d = sqrtf(VDot(to, to));
+        if (d < 0.05f) return 0;
+        best = fminf(best, acosf(fmaxf(-1, fminf(1, VDot(to, f) / d))) * 57.2958f);
+    }
+    return best;
+}
+static float HealthBarSeen(HealthBar& b, Vec3 head, double now) {  // 0 to 1
+    if (!PieceOn("BARLOOK_OFF") || !UAlive(g_netPlayer) || !U.mPlayerHead) return 1;
+    const float dt = (float)fmin(fmax(now - b.lookAt, 0.0), 0.1);
+    b.lookAt = now;
+    const Pose me = ReadPose(CallObj0(U.mPlayerHead, g_netPlayer));
+    const Vec3 to = {head.x - me.px, head.y - me.py, head.z - me.pz};
+    const float far = sqrtf(VDot(to, to)), off = HealthBarLook(me, head);
+    b.want = b.want ? far < kBarNear + 0.5f && off < kBarStays : far < kBarNear && off < kBarLook;
+    b.look = fmaxf(0, fminf(1, b.look + (b.want ? dt : -dt) / 0.2f));
+    return b.look;
 }
 static bool HealthBarWanted() {
     static const bool off = TEST_SWITCH("HEALTHBAR_OFF");
@@ -72,7 +96,9 @@ static bool HealthBarMake(HealthBar& b, Il2CppObject* src) {
 // (names.inc, once the name's own strength is known) head: theirs; far: from yours to it; alpha: as strong as the name
 static void HealthBarFrame(Vec3 head, float alpha, double now) {
     HealthBar& b = g_barOf[g_who];
-    if (alpha <= 0 || !HealthBarWanted()) return HealthBarHide();
+    if (alpha <= 0 || !HealthBarWanted()) return b.look = 0, HealthBarHide();
+    alpha = roundf(alpha * HealthBarSeen(b, head, now) * 32) / 32;
+    if (alpha <= 0) return HealthBarHide();
     if (b.go && (!UAlive(b.go) || !UAlive(b.bar) || !UAlive(b.from))) HealthBarGone();
     if (!b.go) {
         if (now - b.tryAt < 1 || !UAlive(g_wcp.canvas)) return;  // no wrist menu yet

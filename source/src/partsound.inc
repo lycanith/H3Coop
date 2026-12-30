@@ -48,7 +48,7 @@ static Il2CppObject* ProfileOf(Il2CppObject* o, size_t ref) {
     if (!o || !ref || !R.mRefGet || !((bool (*)(void*, Il2CppObject**, const MethodInfo*))MethodPtr(R.mRefGet))((char*)o + ref, &a, R.mRefGet)) return nullptr;
     return UAlive(a) ? a : nullptr;
 }
-static int g_partSounds = 0;  // the tests count them
+static int g_partSounds = 0;
 // `play` may sound on the copy, and the first of theirs that's one of `kin` is left out
 template <typename F> static void HeardHere(uint32_t gun, Il2CppObject* profile, std::initializer_list<size_t> kin, F play) {
     const size_t had = g_ownClicks.size();

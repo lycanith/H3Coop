@@ -16,11 +16,14 @@ static void ResolveMagMeet() {  // from ResolveNudge
 static bool MagMeetOn() { return MM.mIgnore && MM.mTrigger && U.colliderType && !TEST_SWITCH("MAGMEET_OFF"); }
 static std::vector<Il2CppObject*> SolidsOf(Il2CppObject* key, uint32_t most) {  // the shapes of a thing and what's joined to it, without triggers
     std::vector<Il2CppObject*> out;
-    Il2CppObject *group = CompoundOf(key), *go = KeyGo(group ? group : key);
-    void* arr = UAlive(go) ? GetComponentsDeep(go, U.colliderType) : nullptr;
-    for (uint32_t i = 0, c = arr ? il2cpp_array_length(arr) : 0; i < c && out.size() < most; i++) {
-        Il2CppObject* s = (Il2CppObject*)ArrayAt(arr, i);
-        if (UAlive(s) && !BoxedTrue(SafeInvoke(MM.mTrigger, s, nullptr, "looking at a collider"))) out.push_back(s);
+    Il2CppObject* group = CompoundOf(key);
+    // [R] its own first
+    for (Il2CppObject* go : {KeyGo(key), group ? KeyGo(group) : nullptr}) {
+        void* arr = UAlive(go) ? GetComponentsDeep(go, U.colliderType) : nullptr;
+        for (uint32_t i = 0, c = arr ? il2cpp_array_length(arr) : 0; i < c && out.size() < most; i++) {
+            Il2CppObject* s = (Il2CppObject*)ArrayAt(arr, i);
+            if (UAlive(s) && std::find(out.begin(), out.end(), s) == out.end() && !BoxedTrue(SafeInvoke(MM.mTrigger, s, nullptr, "looking at a collider"))) out.push_back(s);
+        }
     }
     return out;
 }

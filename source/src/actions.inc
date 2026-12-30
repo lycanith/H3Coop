@@ -437,7 +437,7 @@ static void LeverSound(Il2CppObject* f, size_t which, size_t at) {
     void* args[2] = {(char*)a + which, t};
     SafeCall(WK.mPlay, f, args, "a lever's sound");
 }
-static int g_leverShuts = 0;  // the tests count them
+static int g_leverShuts = 0;
 static void LeverShutSound(Il2CppObject* f) {
     g_leverShuts++;
     LeverSound(f, WK.offSndShut, WK.offTr);
@@ -462,6 +462,8 @@ static void ShutLever(ActItem& a, NetItem& n, Il2CppObject* gun, Il2CppObject* f
 static LeverMove MoveLever(Il2CppObject* gun, Il2CppObject* f, Vec3 to, bool real) {
     Il2CppObject *t = RefAt(f, WK.offTr), *end = RefAt(f, WK.offEnd), *ch = LeverChamber(gun);
     if (!UAlive(t) || !UAlive(end)) return {};
+    // So it's put where it is first
+    if (!real && PieceOn("LEVERTWICE_OFF")) SafeCall(AC.mFbTransforms, f, nullptr, "a lever where it is");
     Pose at = ReadPose(t);
     Vec3 e = GetPos(end), ax = {0, 0, 0};
     int axis = *(int*)((char*)f + WK.offAxis);
@@ -696,7 +698,7 @@ static void ResolveBolt();
 static Il2CppObject* TurnHand(NetItem& n, const HandEntry& e, double now);  // partturn.inc
 static Il2CppObject* GripHand(NetItem& n, const HandEntry& e, double now);  // partgrip.inc
 static Il2CppObject* MagSlideHand(NetItem& n, const HandEntry& e, double now);  // partmag.inc
-static int g_partGot = 0;  // the tests count them
+static int g_partGot = 0;
 static void MagDepthHear(NetItem& gun, const HandEntry& e, double now);    // partmag.inc
 static void AttachRailHear(NetItem& gun, const HandEntry& e, double now);  // partattach.inc
 static void OnPartPacket(const char* buf, size_t n) {
@@ -839,7 +841,7 @@ static void ActionsFrame(double now) {
     WorkFrame(now);
 }
 
-static int g_actGot = 0;  // the tests count them
+static int g_actGot = 0;
 static void OnActPacket(const char* buf, size_t n) {
     if (n < 12 || (!AC.hingeOk && !AC.fbOk)) return;
     uint32_t session, level;

@@ -449,7 +449,8 @@ static void BackChoice(const Place& p, const FallenAll& f, int what, uint32_t to
     if (g_dead.saidFor == to && g_dead.saidWhat == state) return;
     g_dead.saidFor = to, g_dead.saidWhat = state;
     if (state == RB_CLASS) NoticeSay(TX("Pick a class in the Hub to join the run."), 5);
-    else if (state == RB_READY && !g_dead.asked) NoticeSay(g_dead.join ? TX("You can join the run. Check your wrist menu.") : TX("You can go back in. Check your wrist menu."), 5);
+    if (state == RB_CLASS || (state == RB_READY && !g_dead.asked)) NoticeSound();
+    if (state == RB_READY && !g_dead.asked) NoticeSay(g_dead.join ? TX("You can join the run. Check your wrist menu.") : TX("You can go back in. Check your wrist menu."), 5);
     const StagePos at = UnpackStage(to);
     LOG("somebody is in stage %d-%d: you may go in%s (L1)", at.biome, at.stage, state == RB_CLASS ? " once you've picked a class" : g_dead.asked ? ", as you asked" : "");
 }

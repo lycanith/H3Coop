@@ -1,4 +1,4 @@
-// The rules alone, without any game call; played at random by several players in fallen.inc (held_test)
+// The rules alone, without any game call; played at random by several players in fallen.inc
 #pragma once
 #include <stdint.h>
 #include <vector>

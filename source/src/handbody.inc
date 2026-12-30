@@ -276,9 +276,12 @@ static void HandPassFrame(HandPass& m, uint32_t id, Il2CppObject* a, Il2CppObjec
     static int logs = 0;
     if (fresh && LogMore(logs, 30)) NLOG("%s open hand goes through %s, where the other hand is, and through nothing else: %d shape(s) (120)", whose, NN(*n), (int)m.its.size());
 }
+// In the game the gun, the magazine and the hand on it are one body and let each other through
+static uint32_t MagHandGun(int hand);  // magpalm.inc
+static uint32_t ReachesGun(int hand, double now);  // gamegrip.inc
 static void MyHandPasses(double now) {
     for (int h = 0; h < 2; h++) {
-        const uint32_t id = HandPassOn() && UAlive(g_netPlayer) ? PupPassGun(h) : 0;
+        const uint32_t in = HandPassOn() && UAlive(g_netPlayer) ? MagHandGun(h) : 0, pup = in || !HandPassOn() || !UAlive(g_netPlayer) ? in : PupPassGun(h), id = pup || !HandPassOn() || !UAlive(g_netPlayer) ? pup : ReachesGun(h, now);
         if (!id && !g_handPass[h].id) continue;
         Il2CppObject *ih = UAlive(g_netPlayer) ? HandOf(g_netPlayer, h) : nullptr, *hc = UAlive(ih) && NU.offHandCol ? RefAt(ih, NU.offHandCol) : nullptr;
         HandPassFrame(g_handPass[h], id, UAlive(hc) ? RefAt(hc, HB.offPalm) : nullptr, UAlive(hc) && HB.offFinger ? RefAt(hc, HB.offFinger) : nullptr, now, "your");
@@ -332,10 +335,13 @@ static void HeldMeets(double now) {
 }
 // "your hands just phase right through other players, while your gun does not"
 static const uint32_t kHandStops = 1u << kDogSolid | 1u << kDogHands | 1u << kHitLayer | 1u << kFleshLayer;
+// Your hand met those
+static bool BodiesReal();  // pvp.inc
+static uint32_t HandStopsNow() { return PieceOn("HANDSHAPE_OFF") && BodiesReal() ? kHandStops & ~(1u << kHitLayer) : kHandStops; }
 static void HandMask(Il2CppObject* hc) {
     if (!HB.offMask || !UAlive(hc) || !PieceOn("HANDMASK_OFF")) return;
     uint32_t& mask = *(uint32_t*)((char*)hc + HB.offMask);
-    const uint32_t to = (mask & ~(1u << kMyBodyLayer | 1u << kDogLayer)) | kHandStops;
+    const uint32_t to = (mask & ~(1u << kMyBodyLayer | 1u << kDogLayer | 1u << kHitLayer)) | HandStopsNow();
     if (mask == to) return;
     static int logs = 0;
     if (LogMore(logs, 10)) LOG("your hand looks for your friends' bodies now, as it does for Sosigs and walls (%08x, was %08x): they stop it (133)", to, mask);
@@ -346,12 +352,16 @@ static void MeetsFrame(double now) {
     static double at = 0;
     if (!HB.meets || !HB.meetsTried || now - at < 0.1) return;
     at = now;
+    static uint32_t stopsWas = 0;
+    const uint32_t stops = HandStopsNow();
+    if (stops != stopsWas) for (auto& m : mine) m = nullptr;
+    stopsWas = stops;
     for (int h = 0; h < 2 && g_netPlayer; h++) {
         Il2CppObject *ih = HandOf(g_netPlayer, h), *hc = UAlive(ih) ? RefAt(ih, NU.offHandCol) : nullptr;
         HandMask(hc);
         for (int f = 0; f < 2; f++) {
             Il2CppObject* c = UAlive(hc) ? RefAt(hc, f ? HB.offFinger : HB.offPalm) : nullptr;
-            if (UAlive(c) && !(mine[h * 2 + f] == c) && MeetsSet(c, kHandStops)) mine[h * 2 + f] = c;
+            if (UAlive(c) && !(mine[h * 2 + f] == c) && MeetsSet(c, stops)) mine[h * 2 + f] = c;
         }
     }
     static const bool off = TEST_SWITCH("BODYSOSIG_OFF");

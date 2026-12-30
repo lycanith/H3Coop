@@ -51,7 +51,7 @@ static uint32_t g_lidLevel = 0, g_lidPeer = 0;
 static double g_lidScanAt = 0;
 static int g_lidScans = 0;
 static uint32_t g_lidNews = 0;
-static void (*g_lidOut)(const void*, size_t) = NetSend;  // the tests listen here
+static void (*g_lidOut)(const void*, size_t) = NetSend;
 
 #pragma pack(push, 1)
 struct LidEntry { float at[3]; uint16_t epoch; uint8_t flags, open, part, hand; int16_t rot[4]; float rel[3]; int16_t relRot[4]; };

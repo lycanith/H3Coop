@@ -194,8 +194,8 @@ static void* MeetStartThread(void* p) {
     juice_config_t c;
     memset(&c, 0, sizeof(c));
     c.concurrency_mode = JUICE_CONCURRENCY_MODE_POLL;
-    c.relay_only = l->detour && !TEST_SWITCH("DETOURONLY_OFF");  // only the tests set that: has to fail then
-    if (!TEST_SWITCH("MEET_NOSTUN") && !l->detour) c.stun_server_host = "stun.cloudflare.com", c.stun_server_port = 3478;  // tests: only this PC
+    c.relay_only = l->detour && !TEST_SWITCH("DETOURONLY_OFF");
+    if (!TEST_SWITCH("MEET_NOSTUN") && !l->detour) c.stun_server_host = "stun.cloudflare.com", c.stun_server_port = 3478;
     juice_turn_server_t t;
     memset(&t, 0, sizeof(t));
     if (!l->turn.host.empty() && !l->turn.ports.empty()) {
@@ -305,6 +305,7 @@ struct Meet {
     int seat = 0, fails = 0, renews = 0, askWhat = 0, askN[kMaxPlayers] = {};
     double byeAt = -1e9;  // when the friend said they're off (MeetGoodbye)
     double open = 600;  // how long the code is good, in seconds, by what the meeting point said last
+    double heard = 0, quiet = 0;  // the host: when the meeting point last answered; the joiner: how long ago the host asked it, when it answered last
     double nextAsk = 0, lastAsk = 0, begun = 0, apart = 0, asking = 0, waitUntil = 0, groupAt = 0, savedAt = 0;
     MeetSeat s[kMaxPlayers];
 };
@@ -480,11 +481,12 @@ static void MeetGiveUpKept() {
     if (!g_keptToken.empty() && g_meetLeaveToken.empty()) g_meetLeaveCode = g_keptRoom, g_meetLeaveToken = g_keptToken;
     g_keptRoom.clear(), g_keptToken.clear();
 }
-enum : uint8_t { OUT_NONE, OUT_KICKED, OUT_BANNED, OUT_LOST };
+enum : uint8_t { OUT_NONE, OUT_KICKED, OUT_BANNED, OUT_LOST, OUT_CLOSED };
 static struct { uint8_t why = OUT_NONE; std::string who; bool said = false; double next = 0; } g_out;
 static void OutNote(bool banned);  // pausemenu.inc
 static void MeetClear(bool keep = false) {
     for (auto& s : M_.s) MeetDropLink(s);
+    g_hostBye = 0;
     if (keep && M_.role == MEET_JOIN && M_.room.empty() && !M_.token.empty() && LobbyBackOn()) g_keptRoom = MeetRoom(), g_keptToken = M_.token;
     else if (!M_.token.empty()) g_meetLeaveCode = MeetRoom(), g_meetLeaveToken = M_.token;  // told when the way is free
     M_ = Meet();
@@ -527,6 +529,7 @@ static void MeetFriendOff(double now) {  // g_who's game said goodbye
     for (auto& r : g_link.rows)
         if (all || r.player == was) NetWipeRow(r);  // a host keeps the row of a friend who may only be out for a moment: this one isn't
     M_.byeAt = M_.apart = now;
+    if (M_.role == MEET_JOIN) g_hostBye = now;
     if (M_.role == MEET_JOIN) MeetSays(MS_GONE);  // a host sees the seat go free, and their code again
 }
 static void CoopRole(int mode);  // h3coop.cpp: who hosts, from now on; only in the main menu
@@ -616,7 +619,7 @@ static void MeetOnHostSync(const J& a, double now) {
         here[k] = true;
         MeetSeat& s = M_.s[k];
         if (MeetSecret(k, MeetStr(o, "secret"))) {
-            LOG("joining by code: a friend has the code (player %d)", k);
+            LOG("joining by code: a friend has the code (player %d); asked for that %.0f s before this", k, M_.heard ? now - M_.heard : 0);
             M_.apart = now;
         }
         if (const J* d = o.get("detour"); d && d->v == "true" && !s.detour) {
@@ -638,6 +641,7 @@ static void MeetOnHostSync(const J& a, double now) {
             MeetDropLink(M_.s[k]);
             M_.s[k] = MeetSeat();
         }
+    M_.heard = now;
     const J* shown = a.get("public");
     M_.shown = shown && shown->v == "true";
     M_.shownAt = now;
@@ -670,7 +674,7 @@ static void MeetOnJoinSync(const J& a, double now) {
         MeetDropLink(s);
         s.again = now;
     }
-    double quiet = MeetNum(a, "host", 0);
+    double quiet = M_.quiet = MeetNum(a, "host", 0);
     if (!s.told && quiet > 60 && now - M_.asking > 60) {
         // their game may have crashed, or their internet is out for a moment
         MeetSays(MS_GONE);
@@ -779,12 +783,31 @@ static bool MeetSeatsTaken() {
         if (!s.secret.empty()) return true;
     return false;
 }
+// The host, with somebody already playing along
+static double MeetWaiting(double now) {
+    double w = -1;
+    for (int k = 1; k < kMaxPlayers; k++) {
+        const MeetSeat& s = M_.s[k];
+        if (s.secret.empty()) continue;
+        double t = s.lonely ? now - s.lonely : -1;           // LobbySeats, lobby.inc
+        for (auto& r : g_link.rows)
+            if (r.player == k && r.state == ROW_LIVE && now - r.lastRx > 8) t = fmax(t, now - r.lastRx);  // their game may have been closed and started again: the old way still looks good for 30 s
+        if (t >= 0) w = w < 0 ? t : fmin(w, t);
+    }
+    return w;
+}
 static bool MeetAskNow(double now) {  // whether the usual question is due
     bool up = NetSilent(g_link, now) < 8, taken = MeetSeatsTaken();
     double since = now - M_.lastAsk, apart = now - M_.apart;
     for (auto& s : M_.s)
         if (s.link && !s.ice.empty() && !s.sent) return since >= 0.3;
     if (M_.role == MEET_HOST) {
+        // 22: with one guest in, this asked every 100 s, and every 30 minutes in a private lobby
+        if (up && !TEST_SWITCH("THIRDASK_OFF")) {
+            const double w = MeetWaiting(now);
+            if (w >= 0 && w < 600) return since >= (w < 120 ? 1.0 : 5.0);
+            return since >= (MeetFree() ? M_.wait : 1800);  // full, and all of them there: only so that the room stays
+        }
         if (up) return since >= (M_.shown && MeetFree() ? 100 : 1800);  // so the room stays, and the entry in the list
         if (!taken && M_.shown) return since >= (apart < 60 ? 2.0 : M_.wait);  // anybody could come at any time: nobody sits there waiting
         if (!taken) return since >= (apart < 60 ? 1.0 : apart < 900 ? 2.0 : 4.0);  // the friend waits that long at most
@@ -908,6 +931,7 @@ static void MeetSeatFrame(int k, double now) {
     } else if (up) s.closed = 0;
     if (dead) {
         LOG("joining by code: no way to player %d with this try; %s", M_.role == MEET_HOST ? k : 0, M_.role == MEET_HOST ? "waiting for their next" : "another one");
+        if (M_.role == MEET_JOIN) LOG("...after %.0f s: %s; the host's game last asked the meeting point %.0f s ago (22)", now - s.since, up ? "a way, but their game is silent" : s.told ? "their answer came, but no way" : s.sent ? "NO ANSWER from the host's game" : "the meeting point never had our side", M_.quiet);
         MeetDropLink(s);
         s.again = now + fmin(60, 1 << (s.missed < 6 ? s.missed : 6));
         s.missed++;

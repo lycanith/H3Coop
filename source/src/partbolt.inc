@@ -67,7 +67,7 @@ struct Bolted {
     double last = -1e9, stillSince = 0;
 };
 static std::unordered_map<uint32_t, Bolted> g_bolted;
-static int g_boltEnds = 0;  // the tests count them
+static int g_boltEnds = 0;
 
 static void SayBoltHand(uint32_t id, Bolted& r, bool on) {
     NetItem* n = NetById(id);

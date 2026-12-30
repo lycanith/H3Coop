@@ -33,7 +33,7 @@ struct FairPlayer {
     bool told = false;
 };
 static FairPlayer g_fair[kMaxPlayers];
-static bool g_fairOn = true;  // the tests that throw nonsense on purpose switch it off
+static bool g_fairOn = true;
 static bool FairOff() {
     static const bool off = TEST_SWITCH("FAIRPLAY_OFF");
     return off || !g_fairOn;

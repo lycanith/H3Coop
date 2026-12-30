@@ -758,10 +758,24 @@ static void ClassFrame(Il2CppObject* p) {
 }
 
 static bool DeadHoldsLever();  // deadwait.inc (L1)
+// 0.70 The host's game never took note of its own class list
+static void CopyShared(MenuSnap& to, const MenuSnap& from);
+static MenuSnap ReadMenus();
+static void PanelRuns(Il2CppObject* self) {
+    if (self == (Il2CppObject*)g_mn.panel || !MenuVisible(self) || !PieceOn("MENUPANEL_OFF")) return;
+    if (UAlive(g_mn.panel) && MenuVisible(g_mn.panel)) return;
+    const bool other = UAlive(g_mn.panel);
+    g_mn.panel = self;
+    for (int i = 0; i < 2; i++) g_mn.blanked[i] = false, g_mn.before[i] = nullptr;
+    g_mn.classState = -1, g_mn.picked = false, g_mn.forced = nullptr;
+    if (g_mn.haveSeen) CopyShared(g_mn.seen, ReadMenus());  // how it's found is no click of yours
+    if (LogMore(g_mn.logs, 40)) LOG("menus: the Facility's menu that you're at is %s: followed from now on", other ? "another one than the one found before" : "found now");
+}
 // After FacilityPanel.Update has put the lever out or in by its own rule: in again until all have picked
 static void hk_PanelUpdate(Il2CppObject* self, const MethodInfo* mi) {
     if (orig_PanelUpdate) orig_PanelUpdate(self, mi);
     if (!MenusOn() || !MN.ok || !UAlive(self)) return;
+    PanelRuns(self);
     Il2CppObject* lever = MRef(self, MN.offLever);
     int32_t st = PanelState(self);
     // GoToFacility does nothing while the panel's Grinding is set
@@ -798,6 +812,10 @@ static void hk_PanelUpdate(Il2CppObject* self, const MethodInfo* mi) {
     static bool held = false;
     bool hold = !mine || !theirs || !money;
     if (hold) *(bool*)((char*)lever + MN.offLeverIn) = true;
+    static int why = -1;
+    const int is = !hold ? 0 : !mine ? 1 : !theirs ? 2 : 3;
+    if (is != why && LogMore(g_mn.logs, 40)) LOG("menus: the lever waits for: %s", is == 1 ? "your class" : is == 2 ? "somebody else's class" : is == 3 ? "money for all of your classes" : "nothing");
+    why = is;
     if (hold != held && LogMore(g_mn.logs, 40))
         LOG(hold ? (!money ? "menus: the lever stays in: the money doesn't pay for both of your classes" : "menus: the lever stays in until both of you have picked a class")
                  : "menus: both of you picked a class: the lever may come out");

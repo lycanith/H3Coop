@@ -12,6 +12,7 @@ struct TubeApi {
     size_t offThrottle = 0, offGrindVfx = 0, offGrindSound = 0, offGrindPlaying = 0;  // offGrindSound: the loop's event, a GUID
     // the dispenser players come out of at the top: its own particles and sound for a player
     Il2CppObject* extruderType = nullptr;
+    size_t offSoVfx = 0, offSoSound = 0;  // ...and those for a Sosig, which go on for as long as it's pressed out
     size_t offExVfx = 0, offExSound = 0, offExMouth = 0, offExLasts = 0, offExSosig = 0, offPressed = 0;
     const MethodInfo* mExtrude = nullptr;  // SosigExtruder.ExtrudePlayer
     const MethodInfo *mPlay = nullptr, *mStop = nullptr;  // ParticleSystem.Play, .Stop
@@ -60,6 +61,7 @@ static void ResolveTubes() {
         TB.offExVfx = FieldOff(X, "playerExtrudeVFX");
         TB.offExSound = FieldOff(X, "playerExtrudeSound");
         TB.offExMouth = FieldOff(X, "extruderPosition");
+        TB.offSoVfx = FieldOff(X, "sosigExtrudeVFX"), TB.offSoSound = FieldOff(X, "extrudeSoundLoop");
         TB.offExLasts = FieldOff(X, "playerExtrudeDuration");
         TB.offExSosig = FieldOff(X, "sosigExtrudeDuration");
         TB.mExtrude = FindMethod(X, "ExtrudePlayer", 0);
@@ -292,6 +294,27 @@ static void TubesLevelEnds() {
 }
 
 static void BurstOver();  // burst.inc
+// 0.70 For a Sosig the dispenser has a spray and a looped sound of its own, from its first part to its last
+static PerFriend<Pin> g_pressFxOf;
+static PerFriend<double> g_pressFxTillOf;
+static void PressFxFrame(double now) {
+    Pin& fx = g_pressFxOf[g_who];
+    if (!fx || now < g_pressFxTillOf[g_who]) return;
+    if (UAlive(fx) && TB.mStop) SafeInvoke(TB.mStop, fx, nullptr, "the dispenser has done its work");
+    fx = nullptr;
+}
+static bool PressSound(Il2CppObject* near, const uint8_t* guid, double secs);  // fx.inc
+static bool PressWhole(Il2CppObject* near) {  // once it's known how long it takes
+    Il2CppObject* vfx = TB.offSoVfx ? RefAt(near, TB.offSoVfx) : nullptr;
+    if (!TB.offSoSound || !UAlive(vfx) || !TB.mPlay || !TB.mStop || !PieceOn("PRESSWHOLE_OFF")) return false;
+    const uint8_t* guid = (const uint8_t*)near + TB.offSoSound;
+    SafeInvoke(TB.mPlay, vfx, nullptr, "showing the dispenser at work");
+    g_pressFxOf[g_who] = vfx, g_pressFxTillOf[g_who] = NowSec() + g_pressFor;
+    PressSound(near, guid, g_pressFor);
+    static int logs = 0;
+    if (LogMore(logs, 20)) LOG("your friend is pressed out with a Sosig's spray and sound, all of its %.1f s (61)", g_pressFor);
+    return true;
+}
 static void FriendArrives() {
     BurstOver();  // they died and are back: drawn again
     Il2CppObject* near = nullptr;
@@ -305,9 +328,6 @@ static void FriendArrives() {
         if (dx * dx + dz * dz < best) best = dx * dx + dz * dz, near = x;
     }
     if (!near) return;
-    Il2CppObject* vfx = RefAt(near, TB.offExVfx);
-    if (UAlive(vfx) && TB.mPlay) SafeInvoke(TB.mPlay, vfx, nullptr, "showing the dispenser at work");
-    bool sound = PlayEventAt(near, (const uint8_t*)near + TB.offExSound, "the dispenser's sound");
     // Their game only talks to this one once it has loaded, when the dispenser has pushed them partly out already
     Il2CppObject* mouth = TB.offExMouth ? RefAt(near, TB.offExMouth) : nullptr;
     if (Alive(mouth) && !TEST_SWITCH("ARRIVESLIDE_OFF") && !TEST_SWITCH("ARRIVETOP_OFF")) {
@@ -330,11 +350,18 @@ static void FriendArrives() {
             if (LogMore(said, 3)) LOG("your friend slides out of the dispenser (from %.1f m above their head)", g_arriveFrom);
         }
     }
+    bool sound = g_arriveIn && PressWhole(near);
+    if (!sound) {
+        Il2CppObject* vfx = RefAt(near, TB.offExVfx);
+        if (UAlive(vfx) && TB.mPlay) SafeInvoke(TB.mPlay, vfx, nullptr, "showing the dispenser at work");
+        sound = PlayEventAt(near, (const uint8_t*)near + TB.offExSound, "the dispenser's sound");
+    }
     static int logs = 0;
     if (LogMore(logs, 5)) LOG("your friend comes out of the dispenser above the grinder: its effects%s play here too", sound ? " and sound" : "");
 }
 
 static void FriendGrinds(bool together) {  // per friend
+    PressFxFrame(NowSec());
     PER_FRIEND(bool, was, false);
     // For their first 3 s here it's an arrival, not a departure
     PER_FRIEND(double, togetherSince, -1);

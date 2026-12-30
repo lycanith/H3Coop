@@ -69,7 +69,7 @@ struct Net {
 static Net g_link;
 
 // ==== random numbers: from the system, never the clock ====
-static bool (*g_netRandomHook)(uint8_t*, size_t) = nullptr;  // tests
+static bool (*g_netRandomHook)(uint8_t*, size_t) = nullptr;
 static bool NetRandom(void* out, size_t n) {
     if (g_netRandomHook) return g_netRandomHook((uint8_t*)out, n);
     uint8_t* p = (uint8_t*)out;
@@ -138,7 +138,7 @@ static void NetTestPsk(uint8_t out[32]) {
     crypto_blake2b(out, 32, (const uint8_t*)s, strlen(s));
 }
 
-// ==== the handshake's pieces, pure (known-answer tests call these with fixed secrets) ====
+
 static void NetBuildInit(uint8_t out[kInitLen], const uint8_t psk[32], const uint8_t e[32], uint32_t cid,
                          const uint8_t who[16]) {
     memset(out, 0, kInitLen);

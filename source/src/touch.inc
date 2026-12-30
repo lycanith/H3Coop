@@ -25,7 +25,13 @@ static const float kTouchReach = 0.13f, kTouchFar = 0.35f, kTouchMore = 0.24f, k
 static bool TouchMore() { static const bool off = TEST_SWITCH("TOUCHMORE_OFF"); return !off; }
 // The hand was led, and still drawn up to 75 cm from its place, where the controller was
 static bool TouchLed() { return PieceOn("GRABLED_OFF"); }
-static float TouchReach() { return !TouchMore() ? kTouchReach : TouchLed() ? 0.3f : kTouchMore; }
+// 0.70: 30 cm was a guess on top of guesses
+static bool TouchNearby() { return PieceOn("GRABNEAR_OFF"); }
+static Vec3 TouchFrom(Il2CppObject* ih, Vec3 hand) {
+    Il2CppObject* hp = TouchNearby() && PT.offHover && UAlive(ih) ? RefAt(ih, PT.offHover) : nullptr;
+    return UAlive(hp) ? GetPos(hp) : hand;
+}
+static float TouchReach() { return TouchNearby() ? 0.08f : !TouchMore() ? kTouchReach : TouchLed() ? 0.3f : kTouchMore; }
 static const float kTouchPull = 10.f, kTouchStrong = 35.f;                       // m/s2: 200 N at a part of 20 kg
 static void (*orig_HandFixed)(Il2CppObject*, const MethodInfo*) = nullptr;
 static const int kFreezeAll = 126;                          // RigidbodyConstraints.FreezeAll
@@ -159,7 +165,7 @@ static int TouchNear(Vec3 p, float* nearest) {  // which part of them is within 
         if (!Alive(tr)) continue;
         const float far = i <= kPvHead ? sqrtf(Len2(Minus(p, PvpAxis(i, p)))) - kPwSkin * s : sqrtf(Len2(Minus(p, GetPos(tr)))) - 0.03f;
         if (i > kPvHead && TheirHandFree()) {
-            if (far < 0.1f && far < d) return -1;
+            if (far < (TouchNearby() ? 0.05f : 0.1f) && far < d) return -1;
             continue;
         }
         if (far < d) d = far, best = i;
@@ -173,7 +179,7 @@ static bool TouchClosed(Il2CppObject* ih) {
     return PT.mTrigger && PieceOn("TOUCHTRIG_OFF") && BoxedBool(SafeInvoke(PT.mTrigger, ih, nullptr, "reading the trigger"));
 }
 // Held before their chest, a gun is nearer to your hand than they are
-static bool (*g_testTouchesGun)(Vec3) = nullptr;  // the tests' own
+static bool (*g_testTouchesGun)(Vec3) = nullptr;
 static bool TouchesTheirGun(Vec3 at) {
     if (g_testTouchesGun) return g_testTouchesGun(at);
     bool yes = false;
@@ -214,7 +220,7 @@ static void TouchHand(int h, double now, bool seen) {
     EachFriend([&] {
         float d = 1e9f;
         if (!TouchOn() || !PvpSeen()) return;
-        const int p = TouchNear({is.px, is.py, is.pz}, &d);
+        const int p = TouchNear(TouchFrom(ih, {is.px, is.py, is.pz}), &d);
         if (d < nearest) nearest = d, part = p, whose = g_who;
     });
     Who who(whose);
@@ -229,6 +235,7 @@ static void TouchHand(int h, double now, bool seen) {
     Il2CppObject* had = SafeInvoke(TCH.mGet, rb, nullptr, "how your hand is held");
     if (!had) return;
     t.was = *(int*)((char*)had + 0x10), t.step = TouchStepped();
+    if (TouchNearby()) nearest = part <= kPvHead ? sqrtf(Len2(Minus({is.px, is.py, is.pz}, PvpAxis(part, {is.px, is.py, is.pz})))) - kPwSkin * (g_dog.scale > 0.01f ? g_dog.scale : 1.f) : nearest;  // from here on: from the palm
     if (t.step && part <= kPvHead && nearest > kTouchRest) {  // closed in the air beside them: onto them
         const Vec3 p = {is.px, is.py, is.pz}, in = VAdd(p, VNorm(Minus(PvpAxis(part, p), p)), nearest - kTouchRest);
         is.px = in.x, is.py = in.y, is.pz = in.z;

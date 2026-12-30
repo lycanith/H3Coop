@@ -250,27 +250,21 @@ struct VoiceWall {
         if (--left < 0) {
             left = 31;
             is += (much - is) * (1 - expf(-32.f / (0.08f * rate)));  // 80 ms
-            g = tanf(3.1415927f * std::min(0.4f * rate, 12000 * expf(-3.2f * is)) / rate);  // 12,000 Hz down to 490
+            g = tanf(3.1415927f * std::min(0.4f * rate, 12000 * expf(-2.6f * is)) / rate);  // 12,000 Hz down to 900; one wall 3,300, a corner 6,300
         }
         const float h = (x - 1.4142136f * a - g * a - b) / (1 + 1.4142136f * g + g * g), m = g * h + a, l = g * m + b;  // 12 dB an octave
         a = g * h + m, b = g * m + l;
         const float in = std::min(1.f, is * 20);
-        return (x + (l - x) * in) * (1 - 0.3f * is);
+        return (x + (l - x) * in) * (1 - 0.35f * is);
     }
 };
-// How much of a wall there is. mid
-static inline float VoiceWallOf(bool mid, int around, float solid) {
-    if (!mid) return 0;
-    const float thick = 0.8f + 0.2f * std::max(0.f, std::min(1.f, (solid - 0.5f) / 5));
-    return thick * (0.4f + 0.2f * around);  // round a corner: less
-}
 
 // ==== what comes in. packet(): the game's thread. render(): the sound's ====
 struct VoiceIn {
     VoiceRing ring;
     std::atomic<uint32_t> need{70 * kVoMs}, gaps{0};  // so much is collected before a word is heard (70 ms); how often it wasn't enough
     std::atomic<bool> ended{true};
-    std::atomic<float> wall{0};  // between you (VoiceWallOf)
+    std::atomic<float> wall{0};  // between you (WallDull)
     // the game's thread
     VoiceRadio fx;
     uint16_t last = 0;

@@ -526,7 +526,49 @@ static bool CutSplashes(EnemyInfo& e, uint8_t part, Vec3 at, double now) {
     e.cutHeard[part] = now;
     return gap > 10.0 || moved >= (gap > 0.35 ? 0.015f : 0.04f);
 }
+// 0.70: a shot was left out here, as the game's own copy of it splashes by itself
+static void BleedFrom(Il2CppObject* body, Il2CppObject* tr, Vec3 at, Vec3 n) {
+    float none = 0;
+    void* b[4] = {&none, &at, &n, tr};
+    // it also starts the time anew after which the bleeding wears off faster: that stays as it was
+    static const bool off = TEST_SWITCH("CUTSPLASH_OFF");
+    float* since = WD.offSinceBleed && !off ? (float*)((char*)body + WD.offSinceBleed) : nullptr;
+    float was = since ? *since : 0;
+    SafeInvoke(WD.mBleedAt, body, b, "moving where an enemy bleeds");
+    if (since) *since = was;
+}
+static void ShotBleeds(const WoundOut& w) {
+    EnemyInfo* e = w.kind == 1 && w.dmg > 0.05f && w.link != 255 && WD.mBleedAt && PieceOn("BLEEDSPOT_OFF") ? EnemyByNet(w.net) : nullptr;
+    Il2CppObject *body = e ? SosigBodyOf(e->sosig) : nullptr, *l = Alive(body) && !BodyDead(body) ? LinkByIndex(body, w.link) : nullptr, *tr = Alive(l) ? CallObj0(H.mCompTransform, l) : nullptr;
+    if (!Alive(tr)) return;
+    const Vec3 at = WoundPoint(WD.mFwd, l, w.a);
+    Vec3 n = Minus(at, GetPos(tr));
+    const float len = sqrtf(Len2(n));
+    if (!SaneF(len) || len < 1e-3f) return;
+    Mirroring m;
+    BleedFrom(body, tr, at, {n.x / len, n.y / len, n.z / len});
+    static int logs = 0;
+    if (LogMore(logs, 20)) LOG("your friend's shot: that enemy bleeds from the hole here too (132): part %u, %.0f cm from its middle", w.link, len * 100);
+}
+static bool ShotOnDead(const WoundOut& w) {
+    EnemyInfo* e = w.kind == 1 && fmaxf(w.dmg, w.deform) > 0.05f && w.link != 255 && S.mHitVfx && PieceOn("DEADSPLASH_OFF") ? EnemyByNet(w.net) : nullptr;
+    Il2CppObject *body = e ? SosigBodyOf(e->sosig) : nullptr, *l = Alive(body) && BodyDead(body) ? LinkByIndex(body, w.link) : nullptr, *tr = Alive(l) ? CallObj0(H.mCompTransform, l) : nullptr;
+    if (!Alive(tr) || g_hitSplashes.size() > 64) return false;
+    const Vec3 at = WoundPoint(WD.mFwd, l, w.a);
+    Il2CppObject* out = w.line && w.linkB != 255 ? LinkByIndex(body, w.linkB) : nullptr;  // it splashes back the way the shot came
+    Vec3 n = Minus(at, Alive(out) ? WoundPoint(WD.mFwd, out, w.b) : GetPos(tr));
+    const float len = sqrtf(Len2(n));
+    n = len > 1e-3f ? Vec3{n.x / len, n.y / len, n.z / len} : Vec3{0, 1, 0};
+    const double now = NowSec();
+    for (auto& h : g_hitSplashes) if (h.net == w.net && now - h.at < 0.03) return true;  // a shotgun's pellets
+    g_hitSplashes.push_back({g_enemyLevelKey, w.net, w.link, w.a, n, fminf(1.f, 0.3f + 0.35f * fmaxf(w.dmg, w.deform)), now, now + 0.04});
+    static int logs = 0;
+    if (LogMore(logs, 20)) LOG("your friend's shot into a dead enemy (part %u): splashes here too (97)", w.link);
+    return true;
+}
 static void WoundSplash(const WoundOut& w) {
+    ShotBleeds(w);
+    if (ShotOnDead(w)) return;
     bool blade = w.kind == 3 && BladeLine(w), blunt = w.kind == 2 && !w.line && w.dmg == 0 && w.charred == 0 && w.deform >= 5.f / 30;
     EnemyInfo* e = MeleeSplashOn() && (blade || blunt) && S.mHitVfx ? EnemyByNet(w.net) : nullptr;
     double now = NowSec();
@@ -552,14 +594,7 @@ static void WoundSplash(const WoundOut& w) {
     SafeInvoke(S.mHitVfx, l, a, "showing a hit");
     bool dead = BodyDead(body);
     if (blade && !dead && WD.mBleedAt && now - e->hitMine > 1.0) {  // and what it bleeds comes out there, not where the last wound was: 0 more of it
-        float none = 0;
-        void* b[4] = {&none, &at, &n, tr};
-        // it also starts the time anew after which the bleeding wears off faster: that stays as it was
-        static const bool off = TEST_SWITCH("CUTSPLASH_OFF");
-        float* since = WD.offSinceBleed && !off ? (float*)((char*)body + WD.offSinceBleed) : nullptr;
-        float was = since ? *since : 0;
-        SafeInvoke(WD.mBleedAt, body, b, "moving where an enemy bleeds");
-        if (since) *since = was;
+        BleedFrom(body, tr, at, n);
     }
     static int logs = 0;
     if (LogMore(logs, 20)) LOG("your friend's %s splashes here with its wound (97): part %u%s", blade ? "blade" : "blow", part, dead ? ", a dead one" : "");

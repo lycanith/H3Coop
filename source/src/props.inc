@@ -48,7 +48,7 @@ static double g_propScanAt = 0;
 static int g_propScans = 0;
 static uint32_t g_propNews = 0;
 static double g_propFrameAt = 0;
-static void (*g_propOut)(const void*, size_t) = NetSend;  // the tests listen here
+static void (*g_propOut)(const void*, size_t) = NetSend;
 
 #pragma pack(push, 1)
 struct PropEntry { uint32_t kind; float home[3]; uint16_t epoch; uint8_t flags, hand; float pos[3]; int16_t rot[4]; };
