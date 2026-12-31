@@ -39,7 +39,7 @@ static bool g_settingsLocked = false;
 #endif
 #define H3COOP_KIND "testing version: h3coop.cfg counts"
 #endif
-#define H3COOP_VERSION "0.71.0"
+#define H3COOP_VERSION "0.72.0"
 #define TAG "H3Coop"
 
 // ==== logging ====
@@ -2002,7 +2002,7 @@ struct StatePacket {
     uint32_t at;         // when this was so, by the sender's clock (0.1 ms; 0: not said)
 };
 #pragma pack(pop)
-static const uint8_t kProtocol = 83;  // StatePacket.version: both sides need the same
+static const uint8_t kProtocol = 84;  // StatePacket.version: both sides need the same
 // The most one packet may carry: 1200 bytes on the wire, less the encryption's 32 (net.inc)
 static const size_t kNetMaxPlain = 1168;
 static_assert(sizeof(StatePacket) <= kNetMaxPlain, "too big to send");
