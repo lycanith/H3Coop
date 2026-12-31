@@ -2097,7 +2097,7 @@ static void DocsFrame(bool worked) {  // worked: this frame has done its share
             continue;
         }
         if (!host && (d.way != DW_BOTH || (i == DOC_STORES && !EC.storesSettled))) continue;
-        if (i != DOC_INVENTORY && !d.dirty && (tick + i) % 3) continue;  // these can wait a moment
+        if (i != DOC_INVENTORY && !d.dirty && (tick + i) % 3 && !(i == DOC_TREE && PieceOn("TREEFAST_OFF"))) continue;  // these can wait a moment
         uint32_t f = Finger(c, d);
         if (f != d.finger) {
             d.finger = f;
@@ -2106,7 +2106,8 @@ static void DocsFrame(bool worked) {  // worked: this frame has done its share
             d.dirty = true;
         }
         // Read once it's been quiet for a moment, so that everything that belongs to it is done, or once it has gone on for 1.5 s
-        bool due = d.dirty ? now - d.changed > 0.3 || now - d.first > 1.5 : i != DOC_INVENTORY && i <= DOC_TREE && now - d.looked > again;
+        const double calm = i == DOC_TREE && PieceOn("TREEFAST_OFF") ? 0.02 : 0.3;
+        bool due = d.dirty ? now - d.changed > calm || now - d.first > 1.5 : i != DOC_INVENTORY && i <= DOC_TREE && now - d.looked > again;
         const bool once = d.way == DW_SELDOM || (i <= DOC_TREE && (PlainDoc(d) || i == DOC_TREE || (i == DOC_STORES && StoresAreBoxes())));
         if (once && !d.dirty) due = d.looked < EC.sceneSince && now - EC.sceneSince > 3.0;
         if (!due || worked) continue;

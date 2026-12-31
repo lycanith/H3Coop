@@ -1440,7 +1440,7 @@ static void OnWorldPacket(const char* buf, size_t n) {
 static void UpdateRemoteItems(uint32_t scene, float dt) {
     if (!IT.ok || !g_cfg.showItems) return;
     double now = NowSec();
-    if (!g_hiddenTwins.empty() && now - g_lastItemRecv > 10.0) UnhideTwins();
+    if (!g_hiddenTwins.empty() && now - g_lastItemRecv > kStoodWait) UnhideTwins();
     bool here = g_ritemScene == scene;
     int builds = 0;
     for (size_t i = 0; i < g_ritems.size();) {

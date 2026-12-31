@@ -28,6 +28,7 @@ enum { NM_SPAWN = 1, NM_STATE = 2, NM_CLAIM = 3, NM_GONE = 4, NM_STATE_NOW = 5, 
 enum { NK_WORLD = 0, NK_LEFT = 1, NK_RIGHT = 2, NK_ITEM = 3, NK_BODY = 4, NK_HIDDEN = 5, NK_COUNT };
 enum { NF_RIDES = 2 };   // lying in the world: on that thing in its owner's hand, its place is ON it: 122
 enum { NF_LOCKED = 1 };  // (in an item) seated: the gun feeds from it
+enum { NF_SLUNG = 8 };   // (with NF_TAKE) it hangs across their back or chest: only by its handle
 enum { NF_TAKE = 4 };    // (in a pocket on its owner) the others may take it: belts.inc
 
 #include <algorithm>
@@ -2163,15 +2164,63 @@ static void SetForceOff(Il2CppObject* r, bool off) {
     if (UAlive(r)) ((void (*)(Il2CppObject*, bool, const MethodInfo*))MethodPtr(H.mForceOff))(r, off, H.mForceOff);
 }
 
+//  The rounds in a magazine were switched off as part of the GUN it was in
+struct RoundOff { GcHandle h = 0; uint32_t item = 0; double at = 0; };
+static std::unordered_map<Il2CppObject*, RoundOff> g_roundsOff;  // each held by its handle, so the address stays its own
+static void RoundsBack(double now) {
+    static double next = 0;
+    if (now < next || g_roundsOff.empty()) return;
+    next = now + 0.1;
+    static std::unordered_map<uint32_t, std::vector<Il2CppObject*>> has;  // what each thing hides now
+    has.clear();
+    int back = 0;
+    for (auto it = g_roundsOff.begin(); it != g_roundsOff.end();) {
+        Il2CppObject* r = it->first;
+        const RoundOff& x = it->second;
+        if (UAlive(r) && now - x.at < 0.15) { it++; continue; }
+        bool keep = false;
+        if (NetItem* n = UAlive(r) ? NetById(x.item) : nullptr; n && !n->mine && n->ownHidden && UAlive(n->key)) {
+            auto [e, fresh] = has.try_emplace(x.item);
+            if (fresh) {
+                std::vector<Il2CppObject*> ds;
+                RoundDisplaysOf(*n, ds);
+                for (Il2CppObject* d : ds) {
+                    Il2CppObject* list = d ? *(Il2CppObject**)((char*)d + NA.offDisplayRenderers) : nullptr;
+                    int size = 0;
+                    ListAt(list, 0, &size);
+                    for (int j = 0; j < size; j++) e->second.push_back(ListAt(list, j, &size));
+                }
+            }
+            keep = std::find(e->second.begin(), e->second.end(), r) != e->second.end();
+        }
+        if (keep) { it++; continue; }
+        if (UAlive(r)) SetForceOff(r, false), back++;
+        il2cpp_gchandle_free(x.h);
+        it = g_roundsOff.erase(it);
+    }
+    static int logs = 0;
+    if (back && LogMore(logs, 30)) LOG("%d round picture(s) of a magazine that had been hidden with its gun are shown again (120)", back);
+}
 // Follower: the copy's own round models off (while the friend's are drawn) or back on
 static void HideOwnDisplays(NetItem& n, bool hide) {
+    const bool keep = PieceOn("ROUNDBACK_OFF");
+    const double now = NowSec();
     std::vector<Il2CppObject*> ds;
     RoundDisplaysOf(n, ds);
     for (Il2CppObject* d : ds) {
         Il2CppObject* list = d ? *(Il2CppObject**)((char*)d + NA.offDisplayRenderers) : nullptr;
         int size = 0;
         ListAt(list, 0, &size);
-        for (int j = 0; j < size; j++) SetForceOff(ListAt(list, j, &size), hide);
+        for (int j = 0; j < size; j++) {
+            Il2CppObject* r = ListAt(list, j, &size);
+            SetForceOff(r, hide);
+            if (!keep || !UAlive(r)) continue;
+            if (hide) {
+                RoundOff& x = g_roundsOff[r];
+                if (!x.h) x.h = il2cpp_gchandle_new(r, false);
+                x.item = n.id, x.at = now;
+            } else if (auto it = g_roundsOff.find(r); it != g_roundsOff.end()) il2cpp_gchandle_free(it->second.h), g_roundsOff.erase(it);
+        }
     }
 }
 
@@ -2253,6 +2302,7 @@ static void MoveMirror(NetItem& n, double now, float dt) {
     }
     // Then nobody drew any
     if (live && !drawn && !gap) for (auto& l : n.rounds) if (!l.empty()) gap = "none was told";
+    if (live && !drawn && !gap && PieceOn("ROUNDBACK_OFF")) for (auto& l : n.carried) if (!l.empty()) gap = "none was told of a magazine by itself";
     if (!gap || !live) n.gapSince = 0;
     else if (!n.gapSince) n.gapSince = now;
     const bool own = gap && now - n.gapSince > 0.3 && PieceOn("ROUNDGAP_OFF");
@@ -2268,6 +2318,7 @@ static void MoveMirror(NetItem& n, double now, float dt) {
 }
 
 static void MirrorLate() {  // at the end of a picture: the gun or its magazine was put somewhere else since (latehand.inc)
+    RoundsBack(NowSec());
     if (!RoundsInMag()) return;
     for (auto& n : g_net) {
         if (n.mine || !n.ownHidden || n.mirror.empty() || !UAlive(n.key)) continue;
@@ -2651,11 +2702,14 @@ static void OnPartsPacket(const char* buf, size_t len) {
 
 // Follower: hold the parts where the friend has them while they hold it, and for a moment after
 static bool ClipRoundPart(NetItem& n, Il2CppObject* go);  // clips.inc
+static Vec3 PosOfHand(int k) { return {g_smooth[k].px, g_smooth[k].py, g_smooth[k].pz}; }  // g_who's: 1 left, 2 right
 static void ApplyParts(NetItem& n, double now, float dt, bool held) {
     float a = 1.0f - expf(-(dt > 0 ? dt : 0.011f) * 40.0f);
     void* arr = n.partsArr ? il2cpp_gchandle_get_target(n.partsArr) : nullptr;
     if (!arr) return;
-    const bool byHand = held && HandClockOn() && g_track.pace >= 0 && OwnerHandOn(n);
+    // : the parts only went by the hands' clock once a hand of theirs was known to be on one, and took 80 ms to get there
+    const bool close = held && (n.kind == NK_LEFT || n.kind == NK_RIGHT) && PieceOn("HANDNEARCLOCK_OFF") && Dist2(PosOfHand(n.kind == NK_LEFT ? 2 : 1), GetPos(KeyTransform(n.key))) < 0.5f * 0.5f;
+    const bool byHand = held && HandClockOn() && g_track.pace >= 0 && (OwnerHandOn(n) || close);
     n.handClock = byHand ? fminf(1.f, n.handClock + dt / 0.08f) : fmaxf(0.f, n.handClock - dt / 0.08f);
     for (uint32_t i = 1; i < n.partCount; i++) {
         NetItem::PartState& ps = n.parts[i];
@@ -3371,6 +3425,8 @@ static void OnPuppetMsg(const std::string& msg);  // puppet.inc
 static void OnGripBits(const std::string& msg);   // gamegrip.inc
 static void OnBubbles(const std::string& msg);    // bubbles.inc
 static void OnCorpseMsg(const std::string& msg);  // corpse.inc
+static void OnSlotMsg(const std::string& msg);  // slots.inc
+static void OnLeaksMsg(const std::string& msg);  // leaks.inc
 static void OnHostSetMsg(const std::string& msg);  // hostset.inc
 static void OnNameMsg(const std::string& msg);  // lobby.inc
 static void OnWhereMsg(const std::string& msg);  // wristlobby.inc
@@ -3382,6 +3438,8 @@ static void ReadMessage(const std::string& msg) {
     if (!msg.empty() && (uint8_t)msg[0] == 70) return OnNameMsg(msg);  // 128: what the other player is called
     if (!msg.empty() && (uint8_t)msg[0] == 64) return OnFriendMsg(msg);  // 170: becoming friends
     if (!msg.empty() && (uint8_t)msg[0] == 65) return OnCorpseMsg(msg);  // 167: the body of who died
+    if (!msg.empty() && (uint8_t)msg[0] == 67) return OnLeaksMsg(msg);  // 176: nanites on machines, the gate at the end
+    if (!msg.empty() && (uint8_t)msg[0] == 66) return OnSlotMsg(msg);  // 134: a thing into a pocket of yours
     if (!msg.empty() && (uint8_t)msg[0] == 63) return OnBubbles(msg);  // 168: the bubbles of what they wear
     if (!msg.empty() && (uint8_t)msg[0] == 62) return OnGripBits(msg);  // which grips of their gun can be taken now
     if (!msg.empty() && ((uint8_t)msg[0] == 58 || (uint8_t)msg[0] == 59)) return OnPuppetMsg(msg);  // the friend's hand as a real one, puppet.inc
@@ -3830,11 +3888,12 @@ static const float kGearRound = 1.3f, kGearHips = -0.55f;
 static bool GearOnBody() { return PieceOn("GEARBODY_OFF"); }
 static float GearRest(int part) { return -0.4f * (3 - part); }
 static Pose GearRound(Pose p) { p.pz *= kGearRound; return p; }
+static int PocketPart(Il2CppObject* storage);  // bubbles.inc
 static uint32_t GearPart(float y) { return kGearOn | (y < kGearHips ? 1u : 2u); }
 static bool GearOf(uint32_t parent, int* part) { *part = (int)(parent & 0xff); return (parent & 0xffffff00u) == kGearOn && *part >= 1 && *part <= 2; }
-static ItemPlace GearPlace(uint8_t flags, Pose rel) {  // rel: seen from your head
+static ItemPlace GearPlace(uint8_t flags, Pose rel, int part = 0) {  // rel: seen from your head. part: what its rig hangs on, if that's known
     if (!GearOnBody()) return {NK_BODY, flags, 0, rel};
-    const uint32_t on = GearPart(rel.py);
+    const uint32_t on = part ? kGearOn | (uint32_t)part : GearPart(rel.py);
     rel = GearRound(rel), rel.py -= GearRest((int)(on & 0xff));
     return {NK_BODY, flags, on, rel};
 }
@@ -3843,10 +3902,13 @@ static Pose GearBase(int part) {  // g_who's, as drawn just now
     Il2CppObject* b = Alive(g_dog.go) && g_dog.visible ? g_dog.skelBones[part] : nullptr;
     if (!Alive(b)) return PoseMul(head, {0, GearRest(part), 0, 0, 0, 0, 1});
     const Vec3 at = GetPos(b), up = QRot(GetRot(b), {0, 1, 0});
+    // : in a new place the drawn body can still be falling, or lie where the last floor was, for some pictures
+    if (const Pose there = PoseMul(head, {0, GearRest(part), 0, 0, 0, 0, 1}); Dist2(at, {there.px, there.py, there.pz}) > 0.9f * 0.9f && PieceOn("GEARFAR_OFF")) return there;
     const Quat q = QMul(QFromTo({0, 1, 0}, up), {head.qx, head.qy, head.qz, head.qw});
     return {at.x, at.y, at.z, q.x, q.y, q.z, q.w};
 }
 static bool SlingPose(Il2CppObject* storage, Il2CppObject* st, Pose* out);  // bubbles.inc
+static bool LargePose(Il2CppObject* storage, Il2CppObject* st, Pose* out);
 static ItemPlace PlaceOf(NetItem& n) {
     Pose w = GoPose(KeyGo(n.key));
     if (NetItem* host = HostOf(n)) {
@@ -3877,7 +3939,9 @@ static ItemPlace PlaceOf(NetItem& n) {
             n.wholeShown = by;
         }
         if (!g_netPlayer || !U.mPlayerHead || !OnThePlayer(storage)) return {NK_WORLD, 0, 0, seen};  // a rack, a shelf
-        return GearPlace((uint8_t)(!slung && BeltPocket(storage, false) ? NF_TAKE : 0), PoseRel(BodyFrame(ReadPose(CallObj0(U.mPlayerHead, g_netPlayer))), seen));
+        const bool across = !slung && LargePose(storage, by, &seen);  // a gun in a rig's large pocket: across the body
+        const uint8_t may = (!slung || PieceOn("SLOTSHARE_OFF")) && BeltPocket(storage, false) ? NF_TAKE | (slung || across ? NF_SLUNG : 0) : 0;
+        return GearPlace(may, PoseRel(BodyFrame(ReadPose(CallObj0(U.mPlayerHead, g_netPlayer))), seen), slung || across ? 0 : PocketPart(storage));
     }
     if (const int in = StuckInWho(n.id); in > 0) {
         Who who(in);
