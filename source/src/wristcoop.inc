@@ -345,6 +345,9 @@ static void WcPal(WcPage& p, double now) {
     else if (FriendAskable(f)) p.line(FriendWants(f) ? WK_GO : WK_BUTTON, WB_INVITE, FriendWants(f) ? TX("Send Invite") : M_.role == MEET_NOBODY ? TX("Invite to My Game") : TX("Invite to This Lobby"));
     p.foot(WK_BUTTON, WB_BACK, TX("Back"), -1), p.foot(WK_RED, WB_UNFRIEND, sure == WB_UNFRIEND ? TX("Press again to remove") : TX("Remove Friend"), 1);
 }
+static std::string SeatHex(int number);  // mapr.inc: their colour on the Mapr
+static bool SeatColorsOn();
+static std::string WcInColor(int seat, const std::string& name) { return SeatColorsOn() ? "<color=" + SeatHex(seat) + "><size=220%><voffset=0.027em>\u2022</voffset></size></color> <voffset=0.48em>" + name + "</voffset>" : name; }  // a dot in front of the name; raised, because the big dot pushes the line down
 static void WcMain(WcPage& p) {
     if (M_.role == MEET_NOBODY) return WcAlone(p);
     switch (RunBackState()) {
@@ -369,7 +372,7 @@ static void WcMain(WcPage& p) {
     for (auto& r : rows) {
         const bool open = !r.me && (host ? WcSeatIn(r.seat) : !VoiceOff() || FriendSeat(r.seat) != FA_NO), quiet = !r.me && VoiceMuted(r.seat);
         const std::string place = r.place.empty() && !r.me ? TX("On the way") : WcCut(TextPlace(r.place), 46);
-        p.line(!open ? WK_ROW : FriendSeat(r.seat) == FA_WANTS ? WK_GO : WK_BUTTON, open ? WB_SEAT0 + r.seat : WB_NONE, r.me ? TF("{1} (you)", {WcCut(r.name, 28)}) : quiet ? TF("{1} (muted)", {WcCut(r.name, 24)}) : WcCut(r.name, 40), place + (open ? "  >" : ""), high);
+        p.line(!open ? WK_ROW : FriendSeat(r.seat) == FA_WANTS ? WK_GO : WK_BUTTON, open ? WB_SEAT0 + r.seat : WB_NONE, WcInColor(r.seat, r.me ? TF("{1} (you)", {WcCut(r.name, 28)}) : quiet ? TF("{1} (muted)", {WcCut(r.name, 24)}) : WcCut(r.name, 40)), place + (open ? "  >" : ""), high);
     }
     p.foot(WK_BUTTON, WB_SET, TX("Settings"), -1), p.foot(WK_RED, WB_LEAVE, host ? TX("Close Lobby") : TX("Leave"), 1);
 }

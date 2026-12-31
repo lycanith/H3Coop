@@ -191,6 +191,34 @@ static void MaprExplore(Il2CppObject* fac, uint64_t levelKey, Vec3 feet) {
 
 static Il2CppObject* MaprTransform(Il2CppObject* comp) { return CallObj0(H.mCompTransform, comp); }
 
+// 173: one colour for each seat, the same in every game
+static const Color kSeatColor[kMaxPlayers] = {{0.48f, 0.7f, 0.92f, 1.f}, {0.93f, 0.69f, 0.45f, 1.f}, {0.55f, 0.82f, 0.56f, 1.f}, {0.89f, 0.6f, 0.79f, 1.f}};  // the host blue, then orange, green, pink
+static bool SeatColorsOn() { return PieceOn("MAPRCOLOR_OFF"); }
+static std::string SeatHex(int number) {
+    const Color& c = kSeatColor[number & (kMaxPlayers - 1)];
+    char t[8];
+    snprintf(t, sizeof(t), "#%02X%02X%02X", (int)(c.r * 255), (int)(c.g * 255), (int)(c.b * 255));
+    return t;
+}
+static void MaprPaint(Il2CppObject* rend, int number) {  // a material of its own: the game's marker material stays as it is
+    static const MethodInfo *mMat = nullptr, *mHas = nullptr;
+    static bool tried = false;
+    if (!tried) tried = true, mMat = FindMethod(FindClass("UnityEngine", "Renderer"), "get_material", 0), mHas = U.Material ? FindMethod(U.Material, "HasProperty", 1, "System.String") : nullptr;
+    Il2CppObject* mat = SeatColorsOn() && mMat && U.mSetColorByName && UAlive(rend) ? SafeInvoke(mMat, rend, nullptr, "a player's colour on the map") : nullptr;
+    if (!UAlive(mat)) return;
+    Color c = kSeatColor[number & (kMaxPlayers - 1)];
+    int took = 0;
+    for (const char* name : {"_BaseColor", "_Color", "_TintColor", "_EmissionColor", "_MainColor"}) {
+        Il2CppString* s = il2cpp_string_new(name);
+        void* h[1] = {s};
+        if (mHas && !BoxedTrue(SafeInvoke(mHas, mat, h, "a player's colour on the map"))) continue;
+        void* a[2] = {s, &c};
+        took += SafeCall(U.mSetColorByName, mat, a, "a player's colour on the map");
+    }
+    static int logs = 0;
+    if (LogMore(logs, 6)) LOG("map: player %d's marker is %s (%d) (173)", number, SeatHex(number).c_str(), took);
+}
+
 // The friend's icon on every map. show: together in this level
 static bool MaprInView(Il2CppObject* map, Il2CppObject* icon) {
     Il2CppObject* t = MaprTransform(map);
@@ -226,6 +254,7 @@ static void MaprIcons(Il2CppObject* fac, bool show, Vec3 feet, double now) {
             Il2CppObject* icon = SafeInvoke(g_mInstantiateIn, nullptr, a, "drawing your friend on the map");
             if (!UAlive(icon)) continue;
             g_mp.icons.push_back({il2cpp_gchandle_new(map, false), il2cpp_gchandle_new(icon, false), g_who});
+            MaprPaint(icon, TheirNumber()), MaprPaint(mine, MyNumber());
             if (!g_mp.iconTold) LOG("map: your friend is drawn on it");
             g_mp.iconTold = true;
         }
@@ -252,7 +281,8 @@ static void MaprIcons(Il2CppObject* fac, bool show, Vec3 feet, double now) {
             Vec3 p = ((Vec3(*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(MP.mToCellF))(lvl, feet, MP.mToCellF);
             ((void (*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(H.mSetLocalPos))(t, p, H.mSetLocalPos);
             Vec3 s = ((Vec3(*)(Il2CppObject*, const MethodInfo*))MethodPtr(H.mGetLocalScale))(MaprTransform(mine), H.mGetLocalScale);
-            s = {s.x * 0.8f, s.y * 0.8f, s.z * 0.8f};  // a little smaller than yours
+            const float big = PieceOn("MAPRBIG_OFF") ? 1.f : 0.8f;
+            s = {s.x * big, s.y * big, s.z * big};
             ((void (*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(U.mSetLocalScale))(t, s, U.mSetLocalScale);
             on = !byView || MaprInView(map, t);
         }
