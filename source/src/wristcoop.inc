@@ -107,10 +107,10 @@ static void WcBoxOff() {
 }
 
 // ==== room for four tabs ====
-static const float kWcWider = 10, kWcShare[4] = {18, 29, 24.5f, 25};  // Kit, Work, Game, Co-op
+static const float kWcWider = 15, kWcShare[4] = {19, 30.5f, 24.5f, 27};  // Kit, Work, Game, Linked
 static struct {
     bool tried = false;
-    const MethodInfo *size = nullptr, *pos = nullptr, *share = nullptr, *setShare = nullptr;
+    const MethodInfo *size = nullptr, *pos = nullptr, *share = nullptr, *setShare = nullptr, *setAsk = nullptr;
     Il2CppObject* elemType = nullptr;
     Pin bar, bell, tab[4];
     Vec2 barWas = {0, 0}, bellWas = {0, 0};
@@ -129,7 +129,7 @@ static void WcRoom(bool on) {
         Il2CppClass *Rect = FindClass("UnityEngine", "RectTransform"), *Elem = FindClass("UnityEngine.UI", "LayoutElement");
         g_wcr.elemType = TypeObj(Elem);
         g_wcr.size = FindMethod(Rect, "get_sizeDelta", 0), g_wcr.pos = FindMethod(Rect, "get_anchoredPosition", 0);
-        g_wcr.share = FindMethod(Elem, "get_flexibleWidth", 0), g_wcr.setShare = FindMethod(Elem, "set_flexibleWidth", 1);
+        g_wcr.share = FindMethod(Elem, "get_flexibleWidth", 0), g_wcr.setShare = FindMethod(Elem, "set_flexibleWidth", 1), g_wcr.setAsk = FindMethod(Elem, "set_preferredWidth", 1);
     }
     if (!g_wcr.elemType || !g_wcr.size || !g_wcr.pos || !g_wcr.share || !g_wcr.setShare) return;
     if (on && !g_wcr.had) {
@@ -152,8 +152,10 @@ static void WcRoom(bool on) {
     if (on) w.x += kWcWider, x.x += kWcWider / 2;
     WcWrite(CM.size, CoopRect(g_wcr.bar), &w), WcWrite(CM.pos, CoopRect(g_wcr.bell), &x);
     for (int i = 0; i < 4; i++) {
-        float f = on ? kWcShare[i] : g_wcr.shareWas[i];
-        if (UAlive(g_wcr.tab[i])) WcWrite(g_wcr.setShare, g_wcr.tab[i], &f);
+        float f = on ? kWcShare[i] : g_wcr.shareWas[i], ask = on ? kWcShare[i] : -1.f;  // [R] -1, nothing: as the game has it
+        if (!UAlive(g_wcr.tab[i])) continue;
+        WcWrite(g_wcr.setShare, g_wcr.tab[i], &f);
+        if (g_wcr.setAsk) WcWrite(g_wcr.setAsk, g_wcr.tab[i], &ask);
     }
 }
 
@@ -195,7 +197,7 @@ static bool WcTab() {  // the tab, after the last one, with a line before it
     Il2CppObject *button = GetComponent(tab, g_wcp.tabType), *text = WcText(tab);
     if (!UAlive(button) || !UAlive(text)) return false;
     *(int*)((char*)button + g_wcp.offTabState) = kWristPage;
-    void* sa[1] = {il2cpp_string_new(TX("Co-op"))};
+    void* sa[1] = {il2cpp_string_new(TX("Linked"))};
     return SafeCall(CM.setText, text, sa, kWcWhat) && WcHang(line, CoopRect(bar)) && WcHang(tab, CoopRect(bar));
 }
 static bool WcBox() {
