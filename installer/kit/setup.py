@@ -410,6 +410,32 @@ def install(new_apk, folder, plan):
         if not keep_stage:
             shutil.rmtree(stage, ignore_errors=True)
 
+PRESENCE = "H3Linked-Presence.exe"
+
+def presence():
+    """What you play, on Discord (presence/presence.cs): one small program that starts with Windows. It's a nicety: whatever goes wrong here, the mod is installed all the same."""
+    here = os.path.join(HERE, "presence", PRESENCE)
+    base = os.environ.get("LOCALAPPDATA")
+    if sys.platform != "win32" or not base or not os.path.isfile(here):
+        return False
+    import winreg
+    there = os.path.join(base, "H3-Linked", PRESENCE)
+    quiet = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+    try:
+        if not (os.path.isfile(there) and filecmp.cmp(here, there, shallow=False)):
+            os.makedirs(os.path.dirname(there), exist_ok=True)
+            subprocess.run([here, "--quit"], timeout=20, **quiet)  # (the one that's running, if any: its file is in use)
+            shutil.copyfile(here, there + ".new")
+            os.replace(there + ".new", there)
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as k:
+            winreg.SetValueEx(k, "H3-Linked Presence", 0, winreg.REG_SZ, f'"{there}"')
+        subprocess.Popen([there], cwd=os.path.dirname(there), creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP, **quiet)  # (it ends at once if it runs already)
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"Discord won't show what you play ({e.__class__.__name__}). The mod itself is fine.")
+        return False
+    print("Discord shows what you play from now on, and how many are in your lobby.")
+    return True
+
 def clean_cfg(path):
     """Takes the mode, host and port lines (and the mod's own comments on them) out of a settings file; the rest stays."""
     with open(path, "rb") as f:
@@ -496,6 +522,7 @@ def main():
     patch_apk.main()
     install(out_apk, folder, plan)
     clean_old()
+    presence()
 
     print()
     print("=" * 60)

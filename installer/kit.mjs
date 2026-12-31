@@ -13,7 +13,7 @@ export function checkMod(dir, version) {
 }
 
 export const KIT_FILES = ["setup.bat", "setup.py", "patch_apk.py", "apk_sign.py", "README.txt"];
-export const KIT_DIRS = ["libs", "signing", "python"];
+export const KIT_DIRS = ["libs", "signing", "python", "presence"];
 const PRIVATE = /\.(apk|hdog|idsig|jks|pk8|pem|pyc)$/i; // never a game file or somebody's own key
 
 export function kitPaths(repo) {
