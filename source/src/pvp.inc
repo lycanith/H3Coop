@@ -1,6 +1,6 @@
 // pvp.inc: players can hurt each other, once both have switched it on in the pause menu
 // It counts everywhere, in runs too (friendly fire)
-enum : uint8_t { kNmPvp = 78, PVK_SET = 0, PVK_SHOT = 1, PVK_BLOW = 2, PVK_TOUCH = 3, PVK_ARMOR = 4 };
+enum : uint8_t { kNmPvp = 78, PVK_SET = 0, PVK_SHOT = 1, PVK_BLOW = 2, PVK_TOUCH = 3, PVK_ARMOR = 4, PVK_PUNCH = 5, PVK_CUT = 6 };
 enum { kPvHead = 3, kPvLeft = 4, kPvRight = 5, kPvParts = 6 };  // 0 to 2: the body, lowest first (as the wounds count)
 static const int kPvMaxHits = 32;
 static const double kPvDue = 8.0;        // s after the friend hurt you in which dying is their doing (a blast, burning)
@@ -99,6 +99,7 @@ struct PvWeapon {
     bool waitStab = false, waitEdge = false;  // the way it came: point first, or along its edge
     Vec3 waitRoot = {}, waitTip = {};    // the blade that touched them, on the weapon, and how wide it is (0: none)
     float waitWide = 0;
+    bool severs = false;                 // it takes limbs off a Sosig (corpse.inc)
     int helped = 0;                      // how often the game was asked to let it in (BladeHelp)
     float cutAll = 0;                    // what all the cuts after this stab were worth
     GoreBlade gore;                      // what it has drawn on them: pvpgore.inc
@@ -113,7 +114,7 @@ static struct {
     size_t box[4] = {}, col = 0, entity = 0, handling = 0, resetting = 0, mask = 0;  // box: torso, head, left, right
     size_t eSize = 0, eInst = 0, eVel = 0, eShell = 0, eAfter = 0, eMass = 0, eMassShell = 0, eMassAfter = 0, ePoint = 0, eNormal = 0, eDist = 0, eCol = 0, eType = 0;
     size_t hsAt = 0, hsNormal = 0, hsVel = 0, hsMass = 0, hsEnergy = 0, hsSet = 0, hsSize = 0;
-    size_t weaponHold = 0, blades = 0, blunts = 0, bladeCols = 0, bluntCols = 0, bluntTimes = 0, holdDef = 0, defDamage = 0;
+    size_t weaponHold = 0, blades = 0, blunts = 0, bladeCols = 0, bluntCols = 0, bluntTimes = 0, holdDef = 0, defDamage = 0, severs = 0;
     Il2CppObject *boxType = nullptr, *meleeType = nullptr;
     FieldInfo* ballistics = nullptr;
     const MethodInfo *mSum = nullptr, *mSource = nullptr, *mOnHit = nullptr, *mMelee = nullptr, *mId = nullptr, *mRadius = nullptr, *mHeight = nullptr, *mGetHeight = nullptr,
@@ -219,7 +220,7 @@ static void PvpResolve() {
     Il2CppClass *MW = FindClass("Footlong", "MeleeWeapon"), *Bl = FindClass("Footlong", "MeleeBlade"), *Bn = FindClass("Footlong", "MeleeBlunt"), *SH = FindClass("Footlong", "SosigHoldable"),
                 *Def = FindClass("Footlong.Content", "ItemSosigHoldableDef"), *IH = FindClass("Footlong", "InteractionHand");
     if (MW) PV.meleeType = TypeObj(MW), PV.weaponHold = FieldOff(MW, "sosigHoldable"), PV.blades = FieldOff(MW, "blades"), PV.blunts = FieldOff(MW, "blunts"), PV.bluntTimes = FieldOff(MW, "bluntDamageMultiplier");
-    if (Bl) PV.bladeCols = FieldOff(Bl, "colliders");
+    if (Bl) PV.bladeCols = FieldOff(Bl, "colliders"), PV.severs = FieldOff(Bl, "canSeverSosig");
     if (Bn) PV.bluntCols = FieldOff(Bn, "colliders");
     if (SH) PV.holdDef = FieldOff(SH, "<Def>k__BackingField"), PV.mSfx = FindMethod(SH, "PlayPlayerHitSFX", 0);
     if (Def) PV.defDamage = FieldOff(Def, "playerMeleeDamage");
@@ -336,6 +337,8 @@ static Vec3 PvV(Rd& r) { Vec3 v; v.x = r.f(), v.y = r.f(), v.z = r.f(); return v
 #include "pvparmor.inc"  // what they wear, and what it does
 
 // ==== bullets, the shooter's side ====
+static void CorpseHit(int part, Vec3 v);  // corpse.inc: what they fall by, if that was it
+static void CorpseCut(int part, Vec3 at, bool severs);
 
 static bool PvpMine(char* event) {  // was it fired by you? a projectile's source is who holds the gun: Player.AIEntity
     alignas(16) char hs[0x100] = {};
@@ -397,6 +400,10 @@ static void PvpTellShot(int part, std::vector<char>& ev) {
     memcpy(&mass, hs + PV.hsMass, 4), memcpy(&energy, hs + PV.hsEnergy, 4), memcpy(&damage, hs + PV.hsSet, 4), memcpy(&way, hs + PV.hsVel, 12);
     float gave = mass, fast = sqrtf(Len2(way)), work = energy;
     PvpGiven(ev.data(), n, &gave, &fast, &work);
+    const Vec3 push = VNorm(way);
+    const float kick = mass * sqrtf(Len2(way));  // kg m/s; a part of a Sosig weighs 10 to 31 kg [R]
+    CorpseHit(part, HrMost({push.x * kick * 0.25f, push.y * kick * 0.25f, push.z * kick * 0.25f}, 4.f));
+    DogHurt(part, way, fminf(0.6f, kick / 12.f));
     if (part == kPvHead) HeadKick(way, fminf(1.2f, mass * sqrtf(Len2(way)) / 4.5f));
     const PvArmor* worn = ArmorAt(part, at);
     if (worn && ArmorStopsShot(hs, n, PvpShotTimes(energy), *worn, &more)) ArmorDent(part, at, way, 0.2f + 0.1f * mass * sqrtf(Len2(way)));
@@ -601,13 +608,18 @@ static void PvpDrag(NetItem& n, Vec3 body, Vec3 way, float dt) {
     if (!UAlive(rb) || !H.mRbGetLin || !H.mRbLinVel) return;
     RbSetVec(H.mRbLinVel, rb, PvpSlowed(RbVec(H.mRbGetLin, rb), body, way, dt));
 }
-static void PvpTellBlow(int part, bool blade, Vec3 at, Vec3 v, float amount) {
+static void PvpSendBlow(int part, bool blade, Vec3 at, Vec3 v, float amount) {
     Wr m;
     m.u8(kNmPvp), m.u8(PVK_BLOW), m.u8((uint8_t)part), m.u8(blade);
     PvV(m, PvpLocal(part, at)), PvV(m, v), m.f(amount);
     To to(g_who);
     MsgSend(m.s);
     PV.blowsSent++;
+}
+static void PvpTellBlow(int part, bool blade, Vec3 at, Vec3 v, float amount) {
+    PvpSendBlow(part, blade, at, v, amount);
+    CorpseHit(part, {v.x * 0.3f, v.y * 0.3f, v.z * 0.3f});
+    DogHurt(part, v, fminf(1.f, amount / 45.f) * (blade ? 0.15f : 1.f));  // led softly, a body would go along with the blade instead of being cut [R]
     const PvArmor* worn = blade ? nullptr : ArmorAt(part, at);
     if (worn && amount < worn->need) ArmorDent(part, at, v, amount / 60.f);
     else if (!blade) GoreBlow(part, at, v, amount);
@@ -634,6 +646,7 @@ static void PvpDraw(PvWeapon& w, const Pose& is, const Pose& was, const Vec3* bo
     if (PvpFair()) amount = fminf(fminf(kPvCutOn, amount * 0.5f), kPvCutAll - w.cutAll);
     if (!(amount > 0)) return;
     PvpTellBlow(w.part, true, at, {side.x / dt, side.y / dt, side.z / dt}, amount);
+    CorpseCut(w.part, at, w.severs);
     w.cuts++, w.cutAll += amount;
     static int logs = 0;
     if (LogMore(logs, 60)) LOG("PvP: you cut on through your friend, part %d, %.1f m/s, worth %.0f (17)", w.part, speed, amount);
@@ -730,6 +743,13 @@ static bool BladeHelp(PvWeapon& w, NetItem& n, Il2CppObject* blade, int part, Ve
 }
 static void BladeLine(PvWeapon& w, const Pose& is, int part, Vec3 at, double now) {  // a wound of it, though the game has none
     if (w.waitWide > 0) GoreCut(w.gore, part, OutOfPose(is, w.waitRoot), OutOfPose(is, w.waitTip), w.waitWide, at, now);
+}
+static bool SeversSosigs(NetItem& n) {
+    const size_t off = PV.severs;
+    void* arr = off && BL.type ? MeleeOf(n.key, BL.type) : nullptr;
+    for (uint32_t i = 0, c = arr ? il2cpp_array_length(arr) : 0; i < c && i < 8; i++)
+        if (Il2CppObject* b = (Il2CppObject*)ArrayAt(arr, i); UAlive(b) && *(bool*)((char*)b + off)) return true;
+    return false;
 }
 static void PvpWeaponFrame(PvWeapon& w, NetItem& n, double now, float dt) {
     Il2CppObject* tr = KeyTransform(n.key);
@@ -941,8 +961,10 @@ static void PvpWeaponFrame(PvWeapon& w, NetItem& n, double now, float dt) {
     }
     if (!blade) amount *= PvpLess(kPvLessBlunt);
     if (PvpArmOnly() && !blade && amount < 1.f) return;  // it's felt, and hurts nobody
+    w.severs = blade && SeversSosigs(n);
     if (byHand) BladeLine(w, is, part, at, now), w.edge = false;  // nothing of it is in them: it doesn't cut on
     PvpTellBlow(part, blade, at, v, amount);
+    if (blade) CorpseCut(part, at, SeversSosigs(n));
     static int logs = 0;
     if (LogMore(logs, 100)) LOG("PvP: you hit your friend with %s, part %d, %.1f m/s, worth %.0f%s%s (17)", NN(n), part, came, amount, cutIn >= 0 ? ", it went in" : byHand ? w.waitStab ? ", a stab" : ", a slash" : "", n.heldLocal ? "" : ", thrown");
     if (UAlive(hold) && PV.mSfx) SafeCall(PV.mSfx, hold, nullptr, "the sound of a blow");
@@ -1135,6 +1157,9 @@ static void HeadGiveFrame(double now);          // headgive.inc
 static void TouchFrame(double now, bool pvp);
 static void PalmPushFrame(double now);  // palmpush.inc
 static void OnTouched(Rd& r);
+static void OnPunched(Rd& r);  // punch.inc
+static void OnCorpseCut(int whose, int joint);  // corpse.inc
+static void PunchFrame();
 static void OnPvpMsg(const std::string& msg) {  // shareditems.inc: ReadMessage
     if (PvpOff()) return;
     Rd r(msg);
@@ -1150,7 +1175,9 @@ static void OnPvpMsg(const std::string& msg) {  // shareditems.inc: ReadMessage
         if (kind == PVK_SHOT) { if (FairOkOf(g_who, FAIR_SHOT, NowSec())) OnPvpShot(r); }  // the host's too: these are players
         else if (kind == PVK_BLOW) { if (FairOkOf(g_who, FAIR_BLOW, NowSec())) OnPvpBlow(r); }
         else if (kind == PVK_TOUCH) OnTouched(r);
+        else if (kind == PVK_PUNCH) { if (FairOkOf(g_who, FAIR_BLOW, NowSec())) OnPunched(r); }
         else if (kind == PVK_ARMOR) OnArmor(r);
+        else if (kind == PVK_CUT) { const int whose = r.u8(), joint = r.u8(); if (!r.bad) OnCorpseCut(whose, joint); }
     }
 }
 
@@ -1187,6 +1214,7 @@ static void PvpFrame(double now) {
     TouchFrame(now, any);
     PalmPushFrame(now);
     HeadGiveFrame(now);
+    PunchFrame();
     EachFriend([&] {
         if (PvpOn()) PvpBlowsFrame(now);
         else PF.weapons.clear();

@@ -101,6 +101,8 @@ static bool MustardAt(Vec3 at, Vec3 n, float strong) {
     return true;
 }
 
+static bool CorpseMake(const Vec3 pos[4], const Quat rot[4]);  // corpse.inc
+static void CorpsesFrame(double now);
 // The friend died in this level. head: where theirs was then, when it's told (their body may stand elsewhere by now)
 static void GhostBurst(const Vec3* head) {
     if (TEST_SWITCH("DEATHBURST_OFF") || !g_burst.ok || (g_burst.at > 0 && NowSec() - g_burst.at < 4.0) || (!g_dog.visible && !head) || !Alive(g_dog.go)) return;
@@ -113,6 +115,11 @@ static void GhostBurst(const Vec3* head) {
         const Vec3 off = {head->x - g_burst.pos[0].x, head->y - g_burst.pos[0].y, head->z - g_burst.pos[0].z};
         if (off.x * off.x + off.y * off.y + off.z * off.z > 0.3f * 0.3f)
             for (Vec3& p : g_burst.pos) p.x += off.x, p.y += off.y, p.z += off.z;
+    }
+    if (CorpseMake(g_burst.pos, g_burst.rot)) {  // 167: they fall first, and burst later
+        g_burst.hide = Pressing(NowSec()) || g_arriveIn ? 0 : 4.0;
+        g_burst.next = 4, g_burst.at = NowSec();
+        return;
     }
     BurstAny();
     g_burst.hide = Pressing(NowSec()) || g_arriveIn ? 0 : 4.0;  // they're coming out of the dispenser already
@@ -210,4 +217,5 @@ static void GhostBurstFrame() {
 static void BurstFrame() {
     DeathWatchFrame(NowSec());
     EachFriend([] { GhostBurstFrame(); });
+    CorpsesFrame(NowSec());
 }

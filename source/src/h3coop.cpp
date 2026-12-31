@@ -3165,7 +3165,9 @@ static bool SlotHere(int slot) {
 #include "touch.inc"  // your hands on your friend: they stop at them, and hold on
 #include "palmpush.inc"  // 133: your open hand presses on what your friend holds
 #include "headgive.inc"  // 133: a friend's head gives a little
+#include "corpse.inc"  // 167: whoever dies falls as a real Sosig, and then bursts
 #include "bubbles.inc"  // 168: what is slung on a back, and the bubbles of rigs and belts
+#include "punch.inc"  // 166: fists
 #include "pausemenu.inc"  // 130: Co-op in the pause menu, where the wrist menu has none
 #include "notice.inc"  // short lines of text in view: who came, left, went elsewhere
 #include "wristcoop.inc"  // 141: Co-op on the wrist menu

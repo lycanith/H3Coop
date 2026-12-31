@@ -211,7 +211,8 @@ static Il2CppObject* LoadContent(Il2CppObject* ref, Il2CppObject** handle) {
     return oc && !strcmp(oc, "GameObject") ? o : CallObj0(H.mCompGameObject, o);
 }
 
-static bool PutOn(Worn& w, int slot, uint32_t hash, Il2CppObject* skeleton, int layer) {
+// ...on any body with a Sosig's skeleton (corpse.inc). bones: lowest first; one that's missing gets no hard pieces
+static bool PutOnBody(Worn& w, int slot, uint32_t hash, Il2CppObject* skeleton, int layer, Il2CppObject* root, Il2CppObject* const bones[4]) {
     char nm[96] = "";
     Il2CppObject* def = FindItemDef(hash, 0);
     if (!def) return false;  // maybe not loaded yet
@@ -239,7 +240,7 @@ static bool PutOn(Worn& w, int slot, uint32_t hash, Il2CppObject* skeleton, int 
         keep(go);
         Il2CppObject* mine = GetComponent(go, AV.skinnerType);
         if (UAlive(mine)) StoreRef(mine, (char*)mine + AV.offSkeleton, skeleton);
-        HangOn(go, g_dog.root, layer);
+        HangOn(go, root, layer);
         SetActive(go, true);
     }
     void* ha = *(void**)((char*)sw + AV.offHard);
@@ -247,13 +248,13 @@ static bool PutOn(Worn& w, int slot, uint32_t hash, Il2CppObject* skeleton, int 
         Il2CppObject* e = (Il2CppObject*)ArrayAt(ha, i);
         Il2CppObject* tmpl = e ? *(Il2CppObject**)((char*)e + AV.offAttach) : nullptr;
         int link = e ? *(int*)((char*)e + AV.offLink) : -1;
-        if (!UAlive(tmpl) || link < 0 || link > 3 || !Alive(g_dog.skelBones[link])) continue;
+        if (!UAlive(tmpl) || link < 0 || link > 3 || !Alive(bones[link])) continue;
         bool yes = true, no = false;
         void* pa[4] = {tmpl, nullptr, &yes, &no};
         Il2CppObject* go = SafeInvoke(AV.mProxy, nullptr, pa, "dressing the ghost");
         if (!UAlive(go)) continue;
         keep(go);
-        HangOn(go, g_dog.skelBones[link], layer);
+        HangOn(go, bones[link], layer);
         Vec3 one = {1, 1, 1};
         ((void (*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(U.mSetLocalScale))(CallObj0(U.mGoGetTransform, go), one,
                                                                                         U.mSetLocalScale);
@@ -268,6 +269,8 @@ static bool PutOn(Worn& w, int slot, uint32_t hash, Il2CppObject* skeleton, int 
     LOG("your friend wears (%s): %s, %d pieces", kWearFields[slot], nm, (int)w.parts.size());
     return true;
 }
+
+static bool PutOn(Worn& w, int slot, uint32_t hash, Il2CppObject* skeleton, int layer) { return PutOnBody(w, slot, hash, skeleton, layer, g_dog.root, g_dog.skelBones); }
 
 // Dresses the ghost in what the friend wears now; at most one piece a frame (it may have to be loaded)
 static void DressGhost() {

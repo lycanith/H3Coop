@@ -596,6 +596,22 @@ static Vec3 SolidUp(Vec3 head, int bone) {  // which way that part points while 
     const float s = sqrtf(head.x * head.x + head.z * head.z), a = fminf(atan2f(s, head.y), 1.3f) * kSolidShare[bone];
     return s > 1e-4f ? Vec3{head.x / s * sinf(a), cosf(a), head.z / s * sinf(a)} : Vec3{0, 1, 0};
 }
+// 0.72 The body is led so stiffly that a blow was gone before anybody saw it
+struct DogHurtT { double at = -1e9; float strong = 0; int part = -1; Vec3 v = {}; };
+static PerFriend<DogHurtT> g_dogHurtOf;
+static void DogHurt(int part, Vec3 v, float strong) {  // strong: 0 to 1
+    static const bool off = TEST_SWITCH("BODYHURT_OFF");
+    if (off || !(strong > 0.02f) || !(VDot(v, v) > 1e-6f)) return;
+    DogHurtT& h = g_dogHurtOf[g_who];
+    const float left = h.strong * expf(-(float)(NowSec() - h.at) / 0.18f);
+    h.at = NowSec(), h.strong = fminf(1.f, fmaxf(strong, left) + 0.3f * fminf(strong, left)), h.part = part > 3 ? 2 : part, h.v = VNorm(v);
+}
+static float DogLimp(float* fresh) {  // how softly it's led now; fresh: the blow itself, once
+    DogHurtT& h = g_dogHurtOf[g_who];
+    const float t = (float)(NowSec() - h.at);
+    *fresh = h.part >= 0 ? h.strong : 0;
+    return t < 1.2f ? fminf(0.94f, (0.75f + 0.25f * h.strong) * expf(-fmaxf(0.f, t - 0.08f) / (0.10f + 0.12f * h.strong))) * fminf(1.f, h.strong * 5.f) : 0;
+}
 // False: a bone got away from the head (the body is put back together)
 static bool HoldBodyUp(Vec3 headPt, Vec3 fwd, float dt) {
     if (dt <= 0 || dt > 0.1f) dt = 0.1f;
@@ -630,6 +646,10 @@ static bool HoldBodyUp(Vec3 headPt, Vec3 fwd, float dt) {
     float fall = (-walk.y - 0.3f) / 0.4f;  // going down fast: it lets go at once, so that it can fold
     if (!fit) calm *= fall < 0 ? 1 : fall > 1 ? 0 : 1 - fall;
     if (lean) calm = fmaxf(calm, g_lean.lead * g_dogCalm);
+    float blow = 0;
+    const float limp = DogLimp(&blow), firm = 1.f - limp;
+    DogHurtT& hurt = g_dogHurtOf[g_who];
+    calm *= firm;
     if (MirrorBody()) drag *= calm > 1 ? 1 : calm;  // low down it swings as freely as in the mirror
     // 54: upside down
     bool flipOff = TEST_SWITCH("FLIP54_OFF");
@@ -674,7 +694,7 @@ static bool HoldBodyUp(Vec3 headPt, Vec3 fwd, float dt) {
         v = VAdd(v, VAdd(hv, v, -1.f), drag);
         w = {w.x * (1.f - drag), w.y * (1.f - drag), w.z * (1.f - drag)};
         if (lean) {
-            const float a = g_lean.a[i], sa = sinf(a), ca = cosf(a), k = g_lean.lead * g_dogCalm;
+            const float a = g_lean.a[i], sa = sinf(a), ca = cosf(a), k = g_lean.lead * g_dogCalm * firm;
             Vec3 to = {layFwd.x * sa, ca, layFwd.z * sa};
             if (piece) {  // nearly standing: the bend of the head runs into it
                 to = VAdd(to, VAdd(SolidUp(ups[3], i), {0, 1, 0}, -1.f), 1.f - g_lean.a[2] / 0.35f);
@@ -776,6 +796,12 @@ static bool HoldBodyUp(Vec3 headPt, Vec3 fwd, float dt) {
                 if (in > -0.3f) HoldBall(r, n, in, inertia, dt, &v, &w);
             }
         }
+        if (blow > 0) {
+            const float near = hurt.part >= 3 ? (i == 2 ? 0.6f : i == 1 ? 0.3f : 0.1f) : hurt.part == i ? 1.f : 0.45f, by = 1.9f * blow * near;
+            v = VAdd(v, {hurt.v.x, hurt.v.y * 0.3f, hurt.v.z}, by);
+            auto any = [] { return (float)rand() / (float)RAND_MAX * 2 - 1; };
+            w = VAdd(w, {any(), 0.3f * any(), any()}, 2.2f * blow);
+        }
         float turn = sqrtf(VDot(w, w));
         if (turn > 12.f) w = {w.x * 12.f / turn, w.y * 12.f / turn, w.z * 12.f / turn};
         ((void (*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(H.mRbLinVel))(rb, v, H.mRbLinVel);
@@ -784,6 +810,7 @@ static bool HoldBodyUp(Vec3 headPt, Vec3 fwd, float dt) {
         if (ups[i].y < g_dog.upright[i]) g_dog.upright[i] = ups[i].y;
         from = p;
     }
+    if (blow > 0) hurt.part = -1;  // once
     if (g_dogFloor == g_dogFloor) TellLow(headPt.y - g_dogFloor, full, ups, dt);
     // caught in itself or under something: laid down again behind them
     PER_FRIEND(float, stuckFor, 0);
