@@ -24,7 +24,7 @@ struct Friend {
 static const double kFrInvite = 300, kFrWant = 90;           // an invitation is good for so long; asking for one again takes so long
 static const size_t kFriendsMost = 32;
 static const int kFrPlain = 96;
-static const double kFrAgain = 45, kFrThere = 100;           // our note is said again that often; without one of theirs for so long they're off
+static const double kFrAgain = 30, kFrThere = 75;           // our note is said again that often; without one of theirs for so long they're off
 static struct {
     bool loaded = false, bad = false;
     std::vector<Friend> all;
@@ -521,7 +521,11 @@ static void FriendsJoining(double now) {
         } else if (now - g_frJoin.at > 60) return FriendJoinEnd(FW_SILENT);
     }
     if (g_frJoin.state == FJ_LEAVE) {
-        if (g_atTitle) return void((g_frJoin.state = FJ_MENU, g_frJoin.at = now));
+        if (g_atTitle) {
+            // JOINLEAVES_OFF
+            if (M_.role != MEET_NOBODY && PieceOn("JOINLEAVES_OFF")) LOG("friends: your own lobby closes, you're going to a friend's (170)"), MeetLeave();
+            return void((g_frJoin.state = FJ_MENU, g_frJoin.at = now));
+        }
         if (FriendsLoading()) return void(now - g_frJoin.at > 60 ? FriendJoinEnd(FW_GONE) : (void)0);
         NoticeSay(TF("On the way to {1}", {g_frJoin.who}), 6);
         if (!FriendsLeave(now)) return FriendJoinEnd(FW_GONE);

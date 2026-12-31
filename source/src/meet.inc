@@ -168,7 +168,7 @@ struct MeetPacket {
     uint16_t len;
     uint8_t seat, d[kNetWire];
 };
-static const uint32_t kMeetQueue = 512;  // the oldest go first
+static const uint32_t kMeetQueue = 2048;  // the oldest go first. a level load of 14 s with two friends is 1,800
 static MeetPacket g_meetQ[kMeetQueue];
 static uint32_t g_meetQHead = 0, g_meetQTail = 0, g_meetQLost = 0;
 static pthread_mutex_t g_meetQLock = PTHREAD_MUTEX_INITIALIZER;
@@ -973,7 +973,7 @@ static void MeetFrame(double now) {
         }
     if (M_.role != MEET_NOBODY && !M_.stopped) {
         for (int k = 1; k < kMaxPlayers; k++) MeetSeatFrame(k, now);
-        bool up = NetSilent(g_link, now) < 10;
+        bool up = NetSilent(g_link, now) < (PieceOn("LOADWAIT_OFF") ? kStoodWait : 10.0);
         if (up) {
             M_.apart = 0;
             M_.everUp = true;
