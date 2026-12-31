@@ -788,7 +788,9 @@ static float FriendShotVolume(float d, float fmodMin, float fmodMax) {
     if (hear) want = fmaxf(want, d <= 60 ? 0.10f : d <= 250 ? 0.10f - 0.02f * (d - 60) / 190 : 0.08f * 250 / d);
     return want > 1 ? 1 : want < 0.03f ? 0.03f : want;
 }
-struct ShotFade { GcHandle h; float d; double until; uint32_t kind; };
+struct ShotFade { GcHandle h; float d; double until; uint32_t kind; float wall; };
+static void ShotWallAsk(Il2CppObject* playing, float much, double now);  // shotwall.inc
+static void ShotWallFrame(double now);
 static std::vector<ShotFade> g_shotFades;
 static void FadesFrame(double now) {  // the sound starts after the delay sound takes to travel: then it's turned down
     for (size_t i = 0; i < g_shotFades.size();) {
@@ -801,6 +803,7 @@ static void FadesFrame(double now) {  // the sound starts after the delay sound 
                 float mn = 0, mx = 0;
                 if (FX.mEvMinMax) ((int (*)(void*, float*, float*, const MethodInfo*))MethodPtr(FX.mEvMinMax))((char*)p + FX.offPsInstance, &mn, &mx, FX.mEvMinMax);
                 float v = FriendShotVolume(f.d, mn, mx);
+                ShotWallAsk(p, f.wall, now);
                 ((int (*)(void*, float, const MethodInfo*))MethodPtr(FX.mEvSetVolume))((char*)p + FX.offPsInstance, v, FX.mEvSetVolume);
                 static std::vector<uint32_t> told;
                 bool seen = false;
@@ -816,6 +819,7 @@ static void FadesFrame(double now) {  // the sound starts after the delay sound 
         }
         i++;
     }
+    ShotWallFrame(now);
 }
 
 struct SoundIn {
@@ -888,15 +892,16 @@ static bool PlaySoundIn(const SoundIn& in, Il2CppObject* tr, Il2CppObject** play
 }
 
 // 0.70 SoundParams.Apply sets the event's own "occlusion" from one line and a curve that says next to nothing at a few metres
-static void ShotBehindWalls(const SoundIn& in, Il2CppObject* playing, Vec3 me) {
-    if (!in.Gun() || !playing || !FX.mPsSetParam || !PieceOn("SHOTWALL_OFF")) return;
+static float ShotBehindWalls(const SoundIn& in, Il2CppObject* playing, Vec3 me) {
+    if (!in.Gun() || !playing || !FX.mPsSetParam || !PieceOn("SHOTWALL_OFF")) return 0;
     const SoundWalls w = WallsBetween(me, in.pos);
     float v = WallDull(w);
-    if (v <= 0) return;
+    if (v <= 0) return 0;
     void* a[2] = {il2cpp_string_new("occlusion"), &v};
     SafeInvoke(FX.mPsSetParam, playing, a, "a shot behind a wall");
     static int logs = 0;
     if (LogMore(logs, 20)) LOG("your friend's shot comes through %d wall(s)%s: dulled by %.2f (28)", w.walls, w.corner ? ", round a corner" : "", v);
+    return v;
 }
 static void PlayFriendSound(Rd& r) {
     uint32_t id = r.u32();
@@ -916,10 +921,10 @@ static void PlayFriendSound(Rd& r) {
     memcpy(&g0, in.guid, 8);
     KeepSound(playing, SND_FRIEND, 20.0, g0, id, "your friend's");
     Vec3 me = g_myHeadPos, pos = in.pos;
-    ShotBehindWalls(in, playing, me);
+    const float wall = ShotBehindWalls(in, playing, me);
     float far = sqrtf((pos.x - me.x) * (pos.x - me.x) + (pos.y - me.y) * (pos.y - me.y) + (pos.z - me.z) * (pos.z - me.z));
     if (gun && playing && FX.mEvSetVolume && g_shotFades.size() < 64)
-        g_shotFades.push_back({il2cpp_gchandle_new(playing, false), far, NowSec() + 6.0, in.guid[0] ^ in.guid[1]});
+        g_shotFades.push_back({il2cpp_gchandle_new(playing, false), far, NowSec() + 6.0, in.guid[0] ^ in.guid[1], wall});
     FXLOG_IF(gun, "your friend's sound%s %s (%s, %.1f m from you%s)", gun ? " (a shot)" : "", playing ? "played" : "gave nothing to play",
           go ? NN(*n) : "by position", far, (in.fl & SF_SKIPDELAY) ? ", sent without delay" : "");
 }

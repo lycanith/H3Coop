@@ -155,6 +155,7 @@ static bool VoiceSounds() {
 static Vec3 VoiceHead() { return {g_smooth[0].px, g_smooth[0].py + GhostLift(), g_smooth[0].pz}; }
 static void VoiceFlat(bool flat) {
     g_mouth.flat = flat;
+    VS.volume(g_mouth.ch, flat && PieceOn("RADIOLOUD_OFF") ? 1.8f : 1.f);
     VS.mode(g_mouth.ch, flat ? 0x8u : 0x10u | 0x00800000u);  // 2D; or 3D, fading as in the open air and gone at the end
 }
 static void VoiceShut() {
@@ -192,7 +193,7 @@ static bool VoiceMouthOpen(bool flat, double now) {
     Vec3 at = VoiceHead(), still = {0, 0, 0};
     // VOICEFADE_OFF
     static const bool as66 = TEST_SWITCH("VOICEFADE_OFF");
-    VoiceFlat(flat), VS.range(ch, !VoiceLoudThere() ? 4 : as66 ? 8 : 5, as66 ? 60 : 45), VS.doppler(ch, 0), VS.priority(ch, 0), VS.volume(ch, 1), VS.place(ch, &at, &still);
+    VoiceFlat(flat), VS.range(ch, !VoiceLoudThere() ? 4 : as66 ? 8 : 5, as66 ? 60 : 45), VS.doppler(ch, 0), VS.priority(ch, 0), VS.place(ch, &at, &still);
     VS.pause(ch, 0);
     if (LogMore(g_mouth.logs, 5)) LOG("voice chat: player %d is heard%s", TheirNumber() + 1, flat ? ", over the radio" : "");
     return true;

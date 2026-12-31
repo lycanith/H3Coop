@@ -110,10 +110,11 @@ struct VoiceOut {
             s[i] = (int16_t)std::max(-32000.f, std::min(32000.f, y));
         }
         const float loud = VoiceRms(s, kVoBlock);
-        quiet = std::max(20.f, std::min(1200.f, loud < quiet ? quiet + (loud - quiet) * 0.2f : quiet * 1.004f));
-        if (loud > std::max(160.f, quiet * 3)) {
+        // While somebody speaks the room is taken to get louder more slowly, and twice as loud as it is enough
+        quiet = std::max(20.f, std::min(600.f, loud < quiet ? quiet + (loud - quiet) * 0.2f : quiet * (hang > 0 ? 1.003f : 1.004f)));
+        if (loud > std::max(110.f, quiet * 2.2f)) {
             hang = 20;
-            gain += (std::max(0.7f, std::min(6.f, 3200 / loud)) - gain) * 0.04f;
+            gain += (std::max(0.7f, std::min(9.f, 3200 / loud)) - gain) * 0.05f;
             return true;
         }
         return hang > 0 && hang-- > 0;  // 400 ms: the pauses between words
