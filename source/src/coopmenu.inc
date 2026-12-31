@@ -11,7 +11,8 @@ static struct {
                      *getSib = nullptr, *setSib = nullptr, *goCtor = nullptr, *dirty = nullptr, *setName = nullptr, *setLive = nullptr;
     bool enterOk = false;  // going on without picking a save (CoopEnter)
     size_t offOptions = 0, offQuitAsk = 0, offWipeAsk = 0, offNew = 0, offRun = 0;
-    const MethodInfo *loadSlot = nullptr, *runThere = nullptr;
+    const MethodInfo *loadSlot = nullptr, *runThere = nullptr, *goOn = nullptr;
+    Il2CppObject* optionsType = nullptr;
 } CM;
 static bool CoopMenuReady() {
     if (CM.tried) return CM.ok;
@@ -62,6 +63,7 @@ static bool CoopMenuReady() {
         CM.loadSlot = FindMethod(K, "LoadSlot", 1);
         if (Slot) CM.offNew = FieldOff(Slot, "_isNewGame");
         CM.runThere = FindMethod(Fac, "IsRunInProgress", 1);
+        if (Il2CppClass* So = FindClass("Footlong", "StartupOptions")) CM.optionsType = TypeObj(So), CM.goOn = FindMethod(So, "Continue", 0);
         if (Saves && Scope) {  // the same as EcoResolve's, which runs first in a level
             EA.fIndex = il2cpp_class_get_field_from_name(Saves, "_currentProfileIndex"), EA.fScopes = il2cpp_class_get_field_from_name(Saves, "_profileScopes");
             EA.offRoot = FieldOff(Scope, "_rootFolder"), EA.offComps = FieldOff(Scope, "_loadedSaveComponents");
@@ -73,11 +75,11 @@ static bool CoopMenuReady() {
 }
 
 // ==== what's on it ====
-enum : uint8_t { CP_CLOSED = 1, CP_CHOOSE = 2, CP_TYPE = 4, CP_STATUS = 8, CP_KIND = 16, CP_LIST = 32, CP_FIND = 64 };  // pages; an element may be on several
+enum : uint8_t { CP_CLOSED = 1, CP_CHOOSE = 2, CP_TYPE = 4, CP_STATUS = 8, CP_KIND = 16, CP_LIST = 32, CP_FIND = 64, CP_PALS = 128 };  // pages; an element may be on several
 enum : uint8_t { CB_MAIN, CB_HOST, CB_JOIN, CB_FRIEND, CB_KEY0, CB_KEYEND = CB_KEY0 + 32, CB_DELETE = CB_KEYEND, CB_GO,
                  CB_TYPED, CB_HINT, CB_SAY, CB_BIG, CB_WHY, CB_STOP, CB_AGAIN,
                  CB_LIST, CB_PRIVATE, CB_PUBLIC, CB_ROW0, CB_ROWEND = CB_ROW0 + 5, CB_HEAD = CB_ROWEND, CB_NONE, CB_PREV, CB_PAGE, CB_NEXT, CB_FIND, CB_FRESH,
-                 CB_MORE0, CB_MOREEND = CB_MORE0 + 6, CB_SWITCH = CB_MOREEND, CB_CODE, CB_MOST, CB_COUNT };
+                 CB_MORE0, CB_MOREEND = CB_MORE0 + 6, CB_SWITCH = CB_MOREEND, CB_CODE, CB_MOST, CB_PALS, CB_COUNT };
 static const int kCoopRows = CB_ROWEND - CB_ROW0;
 static const char kCodeLetters[] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";  // the meeting point's: none that looks like another
 static const char kMoreLetters[] = "ILOU_ ";  // for a name
@@ -99,22 +101,23 @@ static CoopItem CoopKeyOf(char c) {
 }
 static CoopItem CoopItemOf(int i) {
     if (i >= CB_KEY0 && i < CB_KEYEND) return CoopKeyOf(kCodeLetters[i - CB_KEY0]);
-    if (i >= CB_ROW0 && i < CB_ROWEND) return {CP_LIST, true, 0, 22.f - (i - CB_ROW0) * 88.f, 1440, 80, 40, 0, 1, 0, 0, 32, true};
+    if (i >= CB_ROW0 && i < CB_ROWEND) return {CP_LIST | CP_PALS, true, 0, 22.f - (i - CB_ROW0) * 88.f, 1440, 80, 40, 0, 1, 0, 0, 32, true};
     if (i >= CB_MORE0 && i < CB_MOREEND) return CoopKeyOf(kMoreLetters[i - CB_MORE0]);
     switch (i) {
-        case CB_MAIN: return {CP_CLOSED | CP_CHOOSE | CP_TYPE | CP_STATUS | CP_KIND | CP_LIST | CP_FIND, true, 452, 182, 323, 120, 51};  // one word in the middle, nothing under it
+        case CB_MAIN: return {CP_CLOSED | CP_CHOOSE | CP_TYPE | CP_STATUS | CP_KIND | CP_LIST | CP_FIND | CP_PALS, true, 452, 182, 323, 120, 51};  // one word in the middle, nothing under it
         case CB_HOST: return {CP_CHOOSE, true, -414, -190.5f, 398.9f, 585.8f, 68, 130, 120, -60, 260, 29};  // these three: CoopLayOut
         case CB_JOIN: return {CP_CHOOSE, true, 0, -190.5f, 398.9f, 585.8f, 68, 130, 120, -60, 260, 29};
         case CB_FRIEND: return {CP_CHOOSE, true, 414, -190.5f, 398.9f, 585.8f, 48, 130, 130, -60, 260, 29};  // the four titles stand at one height
         case CB_LIST: return {CP_CHOOSE, true, 414, -190.5f, 398.9f, 585.8f, 48, 130, 130, -60, 260, 29};
+        case CB_PALS: return {CP_CHOOSE, true, 414, -190.5f, 398.9f, 585.8f, 68, 130, 120, -60, 260, 29};
         case CB_PRIVATE: return {CP_KIND, true, -215, -118, 398.9f, 440, 68, 120, 120, -65, 260, 29};
         case CB_PUBLIC: return {CP_KIND, true, 215, -118, 398.9f, 440, 68, 120, 120, -65, 260, 29};
         case CB_MOST: return {CP_KIND, true, 0, -418, 828.9f, 120, 51};
-        case CB_HEAD: return {CP_LIST, false, 0, 94, 1100, 52, 42};
-        case CB_NONE: return {CP_LIST, false, 0, -150, 1150, 200, 42};
-        case CB_PREV: return {CP_LIST, true, -640, -432, 160, 90, 50};
-        case CB_PAGE: return {CP_LIST, false, -480, -432, 140, 90, 34};
-        case CB_NEXT: return {CP_LIST, true, -320, -432, 160, 90, 50};
+        case CB_HEAD: return {CP_LIST | CP_PALS, false, 0, 94, 1100, 52, 42};
+        case CB_NONE: return {CP_LIST | CP_PALS, false, 0, -150, 1150, 200, 42};
+        case CB_PREV: return {CP_LIST | CP_PALS, true, -640, -432, 160, 90, 50};
+        case CB_PAGE: return {CP_LIST | CP_PALS, false, -480, -432, 140, 90, 34};
+        case CB_NEXT: return {CP_LIST | CP_PALS, true, -320, -432, 160, 90, 50};
         case CB_FIND: return {CP_LIST, true, 0, -432, 380, 90, 42};
         case CB_FRESH: return {CP_LIST, true, 530, -432, 380, 90, 42};
         case CB_SWITCH: return {CP_STATUS, true, -215, -415, 398.9f, 120, 46};
@@ -143,6 +146,7 @@ static struct {
     uint8_t page = CP_CLOSED;
     bool hid = false, bad = false;
     uint32_t stands = 0;   // which buttons stand side by side at the bottom of that page now, one bit each
+    bool pagesMiddle = false;
     uint32_t choices = 0;  // ...and which on the first one
     uint8_t anim = 0, next = CP_CLOSED;  // CA_: getting small, very small, growing; the page that comes then
     double animAt = 0;
@@ -156,6 +160,8 @@ static struct {
     bool enterBad = false;
     Pin runOf, run;        // your own unfinished run, put aside while a friend's game is joined (CoopRun)
     bool runLooked = false;
+    bool quick = false;    // you came out of a level to join a friend: the screen for standing or seated is passed by itself
+    double quickAt = 0;
 } g_cm;
 
 // The list and what you chose in it
@@ -176,6 +182,16 @@ static bool CoopLobbies() {
     return !off;
 }
 static bool CoopOpen() { return CoopLobbies() && M_.role == MEET_HOST && (LobbyIsPublic() || LobbyWantsPublic()); }  // the host: public, or about to be
+
+// friends.inc, for the page of friends
+static bool FriendsThere();
+static void FriendsLook();
+static bool FriendJoinGo();
+static int FriendsCount();
+static std::string FriendsHead();
+static bool FriendRow(int k, std::string* name, std::string* says);  // the k-th of them. true: pressing does something
+static void FriendRowGo(int k);
+static int g_palsOff = 0;
 
 static Il2CppObject* CoopRect(Il2CppObject* go) { return CallObj0(U.mGoGetTransform, go); }
 static bool CoopPut(Il2CppObject* rect, bool stretch, float x, float y, float w, float h) {
@@ -339,6 +355,17 @@ static void CoopRunBack() {
     g_cm.run = nullptr, g_cm.runOf = nullptr;
     g_cm.runLooked = false;
 }
+// Whoever comes out of a level to a friend has said long ago whether they stand or sit
+static void CoopQuick(Il2CppObject* options, bool there, double now) {
+    if (!g_cm.quick || M_.role != MEET_JOIN || M_.stopped) return void(g_cm.quick = g_cm.quick && M_.role == MEET_JOIN && !M_.stopped);
+    if (!there) return void(g_cm.quickAt = 0);
+    if (!g_cm.quickAt) return void(g_cm.quickAt = now);
+    if (now - g_cm.quickAt < 0.6 || M_.say != MS_CONNECTED) return;
+    g_cm.quick = false, g_cm.quickAt = 0;
+    void* l = CM.optionsType && CM.goOn && !TEST_SWITCH("QUICKGO_OFF") ? GetComponentsDeep(options, CM.optionsType) : nullptr;
+    Il2CppObject* o = l && il2cpp_array_length(l) ? (Il2CppObject*)ArrayAt(l, 0) : nullptr;
+    LOG("co-op menu: standing or seated as before, and on: %s", UAlive(o) && SafeCall(CM.goOn, o, nullptr, "going on to a friend") ? "yes" : "you press it yourself");
+}
 static void CoopRun(double now) {
     if (!CM.enterOk) return;
     Il2CppObject* options = RefAt(g_cm.ctl, CM.offOptions);
@@ -348,8 +375,8 @@ static void CoopRun(double now) {
         g_cm.wentAt = 0, g_cm.enterBad = true;
         LOG("co-op menu: the screen for standing or seated didn't come: you pick a save yourself");
     }
-    if (!there || M_.role != MEET_JOIN || M_.stopped) return CoopRunBack();
-    if (g_cm.runLooked) return;
+    if (!there || M_.role != MEET_JOIN || M_.stopped) return CoopQuick(options, there, now), CoopRunBack();
+    if (g_cm.runLooked) return CoopQuick(options, there, now);
     g_cm.runLooked = true;
     Il2CppObject* run = nullptr;
     void* a[1] = {&run};
@@ -481,30 +508,31 @@ static CoopWords CoopCodeWords() {
         case MS_SERVER: return {TX("The meeting point has a problem."), M_.stopped ? TX("Not now") : TX("Still trying..."), TX("It's not you. Try again a little later."), TX("not now")};
         case MS_AWAY:
             if (M_.banned) return {TX("The host has banned you."), TX("Banned"), TX("You can't join this host any more."), TX("banned")};
-            return {TX("The host has kicked you."), TX("Kicked"), TX("You can't come back into this one."), TX("kicked")};
+            return {TX("The host has kicked you."), TX("Kicked"), PieceOn("KICKBACK_OFF") ? TX("You're back in singleplayer, with your own save.") : TX("You can't come back into this one."), TX("kicked")};
         case MS_NODETOUR: return {TX("Public lobbies aren't possible right now."), TX("Not now"), TX("Codes still work."), TX("not now")};
     }
     return {"", "", "", ""};
 }
 // Buttons side by side: two in the middle, three where the save slots are, four a little narrower
-static float CoopAside(int n, int k) { return n == 2 ? -215.f + 430 * k : n == 3 ? -414.f + 414 * k : n == 4 ? -547.5f + 365 * k : 0; }
+static float CoopAside(int n, int k) { return n == 2 ? -215.f + 430 * k : n == 3 ? -414.f + 414 * k : n == 4 ? -547.5f + 365 * k : n == 5 ? -584.f + 292 * k : 0; }
 static void CoopLayOut() {
-    int on[4], n = 0;
+    int on[5], n = 0;
     on[n++] = CB_HOST, on[n++] = CB_JOIN;
+    if (FriendsThere()) on[n++] = CB_PALS;
     if (CoopLobbies()) on[n++] = CB_LIST;
     if (MeetCanReturn() != MEET_NOBODY) on[n++] = CB_FRIEND;
     uint32_t now = 1;
-    for (int k = 0; k < n; k++) now |= 2u << (on[k] == CB_LIST ? 0 : on[k] == CB_FRIEND ? 1 : 2);
+    for (int k = 0; k < n; k++) now |= 2u << (on[k] == CB_LIST ? 0 : on[k] == CB_FRIEND ? 1 : on[k] == CB_PALS ? 3 : 2);
     if (now == g_cm.choices) return;
     g_cm.choices = now;
     for (int k = 0; k < n; k++) {
         CoopItem it = CoopItemOf(on[k]);
         CoopThing& t = g_cm.t[on[k]];
         if (!UAlive(t.go) || !UAlive(t.title) || !UAlive(t.sub)) continue;
-        const float w = n == 4 ? 345 : it.w;
+        const float w = n == 5 ? 276 : n == 4 ? 345 : it.w;
         CoopPut(CoopRect(t.go), false, CoopAside(n, k), it.y, w, it.h);
-        CoopPut(CallObj0(H.mCompTransform, t.title), false, 0, it.textY, w - 90, it.textH);
-        CoopPut(CallObj0(H.mCompTransform, t.sub), false, 0, it.subY, w - 50, it.subH);
+        CoopPut(CallObj0(H.mCompTransform, t.title), false, 0, it.textY, w - (n == 5 ? 40 : 90), it.textH);
+        CoopPut(CallObj0(H.mCompTransform, t.sub), false, 0, it.subY - (n > 3 ? 14 : 0), w - 50, it.subH);  // narrow: some titles take two lines
     }
 }
 static bool CoopWant(int i, bool friends);
@@ -575,6 +603,14 @@ static void CoopLive(int i, bool on) {  // greyed out as the game does it
     void* a[1] = {&on};
     if (UAlive(b)) SafeCall(CM.setLive, b, a, "greying out a menu button");
 }
+static void CoopPagesAt(bool middle) {  // < Page 1 >: left of Search and Refresh, or in the middle where there's nothing beside them
+    if (g_cm.pagesMiddle == middle) return;
+    g_cm.pagesMiddle = middle;
+    for (int i : {CB_PREV, CB_PAGE, CB_NEXT}) {
+        const CoopItem it = CoopItemOf(i);
+        if (UAlive(g_cm.t[i].go)) CoopPut(CoopRect(g_cm.t[i].go), false, it.x + (middle ? 480 : 0), it.y, it.w, it.h);
+    }
+}
 static void CoopWrite() {
     auto put = [](int i, const std::string& a, const std::string& b = "") {
         CoopThing& t = g_cm.t[i];
@@ -589,12 +625,28 @@ static void CoopWrite() {
         put(CB_JOIN, TX("Join"), TX("Type in a lobby's code.\n\nYou play in the host's save. Yours isn't changed."));
         put(CB_FRIEND, TX("Back to Last Lobby"), MeetCanReturn() == MEET_HOST ? TX("Host it again, with the same code.") : TX("Rejoin without typing the code."));
         put(CB_LIST, TX("Public Lobbies"), TX("Lobbies anybody can join.\n\nThey see your account's name."));
+        put(CB_PALS, TX("Friends"), TX("Ask for an invite, or join who invites you.\n\nNo code needed."));
         CoopLayOut();
+    } else if (g_cm.page == CP_PALS) {
+        FriendsLook();
+        CoopPagesAt(true);
+        if (g_palsOff >= FriendsCount()) g_palsOff = 0;
+        put(CB_HEAD, FriendsHead());
+        for (int k = 0; k < kCoopRows && k + g_palsOff < FriendsCount(); k++) {
+            std::string a, b;
+            const bool live = FriendRow(k + g_palsOff, &a, &b);
+            put(CB_ROW0 + k, a, b);
+            CoopLive(CB_ROW0 + k, live);
+        }
+        put(CB_NONE, TX("No friends yet. Play with somebody, press their name on your wrist, under Linked, then Add Friend."));
+        put(CB_PREV, "<"), put(CB_NEXT, ">");
+        put(CB_PAGE, TF("Page {1}", {std::to_string(g_palsOff / kCoopRows + 1)}));
     } else if (g_cm.page == CP_KIND) {
         put(CB_PRIVATE, TX("Private"), TX("Only players with your code can join."));
         put(CB_PUBLIC, TX("Public"), TX("Anybody can join. The list shows your account's name.\n\nYou can change this on your wrist."));
         put(CB_MOST, TF("Max Players: {1}", {std::to_string(MostMine())}));
     } else if (g_cm.page == CP_LIST) {
+        CoopPagesAt(false);
         put(CB_HEAD, g_lm.find.empty() ? TX("Public Lobbies") : TF("Public Lobbies with \"{1}\"", {g_lm.find}));
         for (int k = 0; k < kCoopRows; k++)
             if (const LobbyRow* r = CoopRowAt(k)) {
@@ -711,6 +763,8 @@ static void CoopPressed(int i) {
         if (g_lm.find.size() < 20) g_lm.find += key;
         return;
     }
+    if (g_cm.page == CP_PALS && i >= CB_ROW0 && i < CB_ROWEND) return FriendRowGo(i - CB_ROW0 + g_palsOff);
+    if (g_cm.page == CP_PALS && (i == CB_PREV || i == CB_NEXT)) return void(g_palsOff = std::max(0, g_palsOff + (i == CB_NEXT ? kCoopRows : -kCoopRows)));
     if (i >= CB_ROW0 && i < CB_ROWEND) {
         const LobbyRow* r = CoopRowAt(i - CB_ROW0);
         if (!r || !CoopFits(*r)) return;
@@ -731,12 +785,13 @@ static void CoopPressed(int i) {
     switch (i) {
         case CB_MAIN:
             if (g_cm.page == CP_CLOSED) CoopPage(M_.role ? CP_STATUS : CP_CHOOSE);
-            else CoopPage(g_cm.page == CP_FIND ? CP_LIST : g_cm.page & (CP_TYPE | CP_KIND | CP_LIST) ? CP_CHOOSE : CP_CLOSED);
+            else CoopPage(g_cm.page == CP_FIND ? CP_LIST : g_cm.page & (CP_TYPE | CP_KIND | CP_LIST | CP_PALS) ? CP_CHOOSE : CP_CLOSED);
             break;
         case CB_HOST: g_lm.open = false, CoopLobbies() ? CoopPage(CP_KIND) : CoopHost(); break;
         case CB_PRIVATE: g_lm.open = false, CoopHost(); break;
         case CB_PUBLIC: g_lm.open = true, CoopHost(); break;
         case CB_MOST: MostNext(); break;
+        case CB_PALS: g_palsOff = 0, CoopPage(CP_PALS); break;
         case CB_LIST: g_lm.find.clear(), CoopList(); break;
         case CB_PREV: CoopTurn(-1); break;
         case CB_NEXT: CoopTurn(1); break;
@@ -784,11 +839,22 @@ static bool CoopWant(int i, bool friends) {
     if (!(CoopItemOf(i).pages & g_cm.page)) return false;
     if (i == CB_FRIEND) return friends;
     if (i == CB_LIST) return CoopLobbies();
+    if (i == CB_PALS) return FriendsThere();
+    if (g_cm.page == CP_PALS) {
+        const int n = FriendsCount();
+        if (i >= CB_ROW0 && i < CB_ROWEND) return i - CB_ROW0 + g_palsOff < n;
+        if (i == CB_NONE) return !n;
+        if (i == CB_PREV) return g_palsOff > 0;
+        if (i == CB_NEXT) return g_palsOff + kCoopRows < n;
+        if (i == CB_PAGE) return n > kCoopRows;
+        return true;
+    }
     if (i == CB_MOST) return MostThere();
     if (i >= CB_ROW0 && i < CB_ROWEND) return CoopRowAt(i - CB_ROW0) != nullptr;
     if (i == CB_NONE) return !CoopRowAt(0);
     if (i == CB_PREV) return CoopMore(-1);
     if (i == CB_NEXT) return CoopMore(1);
+    if (i == CB_PAGE) return CoopMore(-1) || CoopMore(1);
     if (i == CB_SWITCH) return CoopLobbies() && M_.role == MEET_HOST && !M_.stopped;
     if (i == CB_CODE) return CoopOpen() && !M_.stopped;
     if (i == CB_AGAIN && g_out.why) return false;
@@ -807,7 +873,7 @@ static void CoopMenuGone() {
     g_cm.made = 0;
     g_cm.page = CP_CLOSED;
     g_cm.hid = g_lm.showCode = g_lm.waits = false;
-    g_cm.stands = g_cm.choices = 0;
+    g_cm.stands = g_cm.choices = 0, g_cm.pagesMiddle = false;
 }
 static void CoopMenuFrame(bool menu, double now) {
     if (!menu || g_cm.bad) {
@@ -863,6 +929,7 @@ static void CoopMenuFrame(bool menu, double now) {
     if (g_cm.anim == CA_SMALLER) CoopAnim(now, false);
     if (g_cm.anim == CA_SMALLER) return;  // it leaves as it was: nothing on it changes any more
     if (g_out.why && g_cm.page != CP_STATUS) CoopPage(CP_STATUS);  // you were kicked: said here until you press OK
+    if (g_cm.made == CB_COUNT && !g_cm.anim && FriendJoinGo()) CoopPage(CP_STATUS);  // 170: on your way to a friend
     CoopRun(now);
     if (g_cm.page != CP_STATUS || !CoopOpen()) g_lm.showCode = false;  // never still there when you come back to it
     CoopListFrame(now);

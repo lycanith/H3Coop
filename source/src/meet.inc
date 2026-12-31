@@ -310,8 +310,8 @@ struct Meet {
     MeetSeat s[kMaxPlayers];
 };
 static Meet M_;
-enum { MQ_HOST = 1, MQ_JOIN, MQ_SYNC, MQ_LEAVE, MQ_SEAT, MQ_PUBLIC, MQ_LOBBIES };  // from MQ_SEAT on: lobby.inc's
-static const char* const kMeetPaths[] = {"", "host", "join", "sync", "leave", "leave", "public", "lobbies"};
+enum { MQ_HOST = 1, MQ_JOIN, MQ_SYNC, MQ_LEAVE, MQ_SEAT, MQ_PUBLIC, MQ_LOBBIES, MQ_FRIENDS };  // from MQ_SEAT on: lobby.inc's
+static const char* const kMeetPaths[] = {"", "host", "join", "sync", "leave", "leave", "public", "lobbies", "friends"};
 static std::string g_meetMe, g_meetGroup, g_meetLeaveCode, g_meetLeaveToken;
 static bool g_meetGroupBad = false;
 static uint32_t g_meetSerial = 0, g_meetAskSerial = 0;  // an answer that comes after you chose something else
@@ -320,6 +320,8 @@ static std::string g_meetAskCode;
 static bool MeetSeatsTaken();
 static bool LobbyQuestion(double now, int* what, std::string* body);  // lobby.inc: something of its own to ask?
 static void LobbyAnswered(int what, int how, const std::string& text, double now);
+static bool FriendsQuestion(double now, std::string* body);  // friends.inc: notes to and from friends
+static void FriendsAnswered(int how, const std::string& text, double now);
 // Which room: its code, or its own name (64 letters) for who came from the list
 static const std::string& MeetRoom() { return M_.room.empty() ? M_.code : M_.room; }
 static std::string MeetWhere(const std::string& room) { return (room.size() == 64 ? "\"room\":" : "\"code\":") + MeetQuote(room); }
@@ -532,7 +534,7 @@ static void MeetFriendOff(double now) {  // g_who's game said goodbye
     if (M_.role == MEET_JOIN) g_hostBye = now;
     if (M_.role == MEET_JOIN) MeetSays(MS_GONE);  // a host sees the seat go free, and their code again
 }
-static void CoopRole(int mode);  // h3coop.cpp: who hosts, from now on; only in the main menu
+static void CoopRole(int mode);  // h3coop.cpp: who hosts, from now on
 // The player chose in the menu. code: what they typed (joining). back: the game they were in before
 static void MeetGo(uint8_t role, const std::string& code, bool back) {
     std::string oldCode = g_meetOld.code, oldToken = g_meetOld.token, oldList = g_meetOld.lobby;
@@ -835,6 +837,12 @@ static void MeetAsk(double now) {
         if (MeetAskStart(kMeetPaths[what], b)) M_.busy = true;
         else LobbyAnswered(what, -1, "", now);
         return;
+    } else if (FriendsQuestion(now, &b)) {
+        g_meetAskWhat = MQ_FRIENDS;
+        g_meetAskSerial = g_meetSerial;
+        if (MeetAskStart(kMeetPaths[MQ_FRIENDS], b)) M_.busy = true;
+        else FriendsAnswered(-1, "", now);
+        return;
     } else {
         if (M_.role == MEET_NOBODY || M_.stopped || now < M_.nextAsk) return;
         char num[64];
@@ -947,7 +955,8 @@ static void MeetFrame(double now) {
         if (how) {
             M_.busy = false;
             if (g_meetAskWhat >= MQ_SEAT) {
-                LobbyAnswered(g_meetAskWhat, how, text, now);
+                if (g_meetAskWhat == MQ_FRIENDS) FriendsAnswered(how, text, now);
+                else LobbyAnswered(g_meetAskWhat, how, text, now);
                 g_meetAskWhat = 0;
             }
             J a;  // you pressed Stop while it was being asked: the seat it gave us is given back, or nobody else gets in

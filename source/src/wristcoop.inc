@@ -1,10 +1,10 @@
 // WRISTCOOP_OFF: none; then Co-op is in the pause menu (pausemenu.inc) and the list of players on the page Kit (wristlobby.inc)
 // The tab is a copy of the game's tab "Game" with a page number of its own (kWristPage)
 static const int kWristPage = 40;  // the game's own are 0 to 3
-enum : uint8_t { WP_MAIN, WP_PLAYER, WP_SET, WP_BANNED, WP_WHITE, WP_LEAVE };
+enum : uint8_t { WP_MAIN, WP_PLAYER, WP_SET, WP_BANNED, WP_LEAVE, WP_FRIENDS, WP_PAL };
 enum : uint8_t { WK_TEXT, WK_ROW, WK_BUTTON, WK_GO, WK_RED };  // a row looks like a button without a frame, and can't be pressed
-enum { WB_NONE, WB_GO, WB_CODE, WB_SET, WB_LEAVE, WB_YES, WB_BACK, WB_NAMES, WB_PVP, WB_PUBLIC, WB_STORE, WB_WHITE, WB_BANNED, WB_PWHITE, WB_KICK, WB_BAN,
-       WB_MORE, WB_MIC, WB_MUTE, WB_BELT, WB_VOICES, WB_MOST, WB_SEAT0 = 100, WB_ITEM0 = 200 };
+enum { WB_NONE, WB_GO, WB_CODE, WB_SET, WB_LEAVE, WB_YES, WB_BACK, WB_NAMES, WB_PVP, WB_PUBLIC, WB_STORE, WB_BANNED, WB_KICK, WB_BAN,
+       WB_MORE, WB_MIC, WB_MUTE, WB_BELT, WB_VOICES, WB_MOST, WB_HOST, WB_WANT, WB_FRIENDS, WB_ADD, WB_JOIN, WB_STAY, WB_UNFRIEND, WB_INVITE, WB_SEAT0 = 100, WB_ITEM0 = 200, WB_PAL0 = 400 };
 struct WcLine {
     uint8_t kind = WK_TEXT;
     int id = WB_NONE;
@@ -32,6 +32,8 @@ static struct {
     int seat = 0;             // WP_PLAYER: whose
     std::string who;
     size_t from = 0;          // the lists: the first one shown
+    size_t page_ = 1;         // ...and how many of the friends stand on one page
+    std::string pal;          // WP_PAL: which friend (their id)
     int sure = 0;             // pressed once: WB_KICK or WB_BAN...
     double sureTill = 0;      // ...and until when the second press counts
     double pagedAt = 0, openAt = 0, look = 0, sceneAt = 0;
@@ -294,7 +296,57 @@ static std::string WcState() {  // how the connection stands, in a few words; co
     }
     return CoopWordsNow().say;
 }
+// ==== friends (170, friends.inc) ====
+static void WcPals(WcPage& p, bool foot) {                    // the list of them, down to the page's end
+    const std::vector<int> v = FriendsSorted();
+    const int on = FriendsOnline();
+    p.head(v.empty() ? TX("Friends") : TF("Friends ({1} online)", {std::to_string(on)}));
+    if (v.empty()) return p.small(TX("Nobody yet. Play with somebody, press their name here, then Add Friend"), 9);
+    const float low = foot ? -35 : -45;
+    const size_t room = (size_t)std::max(1.f, floorf((p.y - low + 1) / 10)), all = v.size();
+    const bool more = all > room;
+    const size_t n = more && !foot ? room - 1 : room;         // then the last line is More's
+    if (g_wcp.from >= all) g_wcp.from = 0;
+    for (size_t i = g_wcp.from; i < all && i < g_wcp.from + n; i++) {
+        const Friend& f = g_fr.all[v[i]];
+        p.line(FriendInvites(f) || FriendWants(f) ? WK_GO : WK_BUTTON, WB_PAL0 + v[i], WcCut(f.name, 40), WcCut(FriendSays(f), std::max(44.f, 74 - 1.95f * f.name.size())) + "  >");
+    }
+    g_wcp.page_ = n;
+    if (more) p.foot(WK_BUTTON, WB_MORE, TX("More"), foot ? 1 : 0);
+}
+static void WcAlone(WcPage& p) {                              // you play alone
+    p.line(WK_GO, WB_HOST, TX("Create Lobby"));
+    if (g_wcp.noteTill > NowSec()) p.small(g_wcp.note);
+    WcPals(p, false);
+}
+static void WcFriends(WcPage& p) {                            // in a lobby
+    WcPals(p, true);
+    p.foot(WK_BUTTON, WB_BACK, TX("Back"), g_fr.all.size() > g_wcp.page_ ? -1 : 0);
+}
+static bool WcEnds() { return M_.role != MEET_NOBODY || g_fr.place.compare(0, 8, "Facility") == 0 || g_fr.place == "Between two levels"; }  // going to them ends something here
+static void WcPal(WcPage& p, double now) {
+    const int i = FriendOf(g_wcp.pal);
+    if (i < 0) return p.foot(WK_BUTTON, WB_BACK, TX("Back"));
+    const Friend& f = g_fr.all[i];
+    const int sure = now < g_wcp.sureTill ? g_wcp.sure : 0;
+    p.head(f.name), p.small(FriendSays(f));
+    if (g_frJoin.state && g_frJoin.id == f.id) {
+        p.line(WK_ROW, WB_NONE, g_frJoin.state == FJ_ASK ? f.is.flags & FF_HOST ? TX("Joining...") : TF("Opening {1}'s game for you...", {WcCut(f.name, 40)}) : TX("Going to the main menu..."));
+        if (g_frJoin.state == FJ_ASK) p.line(WK_BUTTON, WB_STAY, TX("Stop"));
+        return p.foot(WK_BUTTON, WB_BACK, TX("Back"));
+    }
+    if (FriendCan(f)) {
+        p.line(WK_GO, WB_JOIN, sure == WB_JOIN ? TX("Press again to join") : TX("Join"), "", 9, 0.5f);
+        p.small(M_.role == MEET_HOST ? TX("Your lobby closes, and you go to them") : M_.role == MEET_JOIN ? TX("You leave this lobby, and go to them") : WcEnds() ? TX("Your run ends, and you go to them") : TX("You go to them by the main menu"));
+    } else if (const std::string why = FriendWhyNot(f); !why.empty()) FriendOn(f) && !FriendHere(f) ? p.small(why, 9) : (void)0;  // off, or here: said already
+    else if (FriendWaits(f)) p.line(WK_ROW, WB_NONE, TX("Asked for an invite"), TF("again in {1} s", {std::to_string(FriendWaits(f))}));
+    else if (!FriendWants(f)) p.line(WK_BUTTON, WB_WANT, TX("Ask for an Invite"));
+    if (f.invite) p.line(WK_ROW, WB_NONE, TX("Invited"));
+    else if (FriendAskable(f)) p.line(FriendWants(f) ? WK_GO : WK_BUTTON, WB_INVITE, FriendWants(f) ? TX("Send Invite") : M_.role == MEET_NOBODY ? TX("Invite to My Game") : TX("Invite to This Lobby"));
+    p.foot(WK_BUTTON, WB_BACK, TX("Back"), -1), p.foot(WK_RED, WB_UNFRIEND, sure == WB_UNFRIEND ? TX("Press again to remove") : TX("Remove Friend"), 1);
+}
 static void WcMain(WcPage& p) {
+    if (M_.role == MEET_NOBODY) return WcAlone(p);
     switch (RunBackState()) {
         case RB_READY:
             if (RunBackAsked()) p.line(WK_ROW, WB_NONE, TX("Going in..."));
@@ -306,36 +358,40 @@ static void WcMain(WcPage& p) {
     const bool host = M_.role == MEET_HOST, code = !M_.stopped && M_.code.size() == 6 && (host ? !M_.token.empty() : !g_lm.byList);
     if (code) p.line(WK_BUTTON, WB_CODE, CodeShown() ? TF("Code: {1}", {CoopCode(M_.code)}) : TX("Code: hidden"), CodeShown() ? TX("Hide") : TX("Show"));
     else if (!host && g_lm.byList && !M_.stopped) p.line(WK_ROW, WB_NONE, TX("Public Lobby"));
-    if (!VoiceOff()) p.line(WK_BUTTON, WB_MIC, TX("Microphone"), VoiceSays());
+    if (!VoiceOff() && FriendsThere()) p.half(WB_MIC, TX("Mic"), VoiceSays(), -1), p.half(WB_FRIENDS, TX("Friends"), std::to_string(FriendsOnline()) + "  >", 1), p.v.back().kind = FriendsInvited() ? WK_GO : WK_BUTTON;
+    else if (!VoiceOff()) p.line(WK_BUTTON, WB_MIC, TX("Microphone"), VoiceSays());
+    else if (FriendsThere()) p.line(WK_BUTTON, WB_FRIENDS, TX("Friends"), std::to_string(FriendsOnline()) + "  >");
     const std::string how = g_wcp.noteTill > NowSec() ? g_wcp.note : WcState();
     if (!how.empty()) p.small(how);
     const std::vector<WristRow> rows = WristRows();
     p.head(TF("Players {1}/{2}", {std::to_string(rows.size()), std::to_string(std::max(LobbyMost(), (int)rows.size()))}));
     const float high = std::min(9.f, (p.y + 35) / std::max<size_t>(rows.size(), 1) - 1);
     for (auto& r : rows) {
-        const bool open = !r.me && (host ? WcSeatIn(r.seat) : !VoiceOff()), quiet = !r.me && VoiceMuted(r.seat);
+        const bool open = !r.me && (host ? WcSeatIn(r.seat) : !VoiceOff() || FriendSeat(r.seat) != FA_NO), quiet = !r.me && VoiceMuted(r.seat);
         const std::string place = r.place.empty() && !r.me ? TX("On the way") : WcCut(TextPlace(r.place), 46);
-        p.line(open ? WK_BUTTON : WK_ROW, open ? WB_SEAT0 + r.seat : WB_NONE, r.me ? TF("{1} (you)", {WcCut(r.name, 28)}) : quiet ? TF("{1} (muted)", {WcCut(r.name, 24)}) : WcCut(r.name, 40), place + (open ? "  >" : ""), high);
+        p.line(!open ? WK_ROW : FriendSeat(r.seat) == FA_WANTS ? WK_GO : WK_BUTTON, open ? WB_SEAT0 + r.seat : WB_NONE, r.me ? TF("{1} (you)", {WcCut(r.name, 28)}) : quiet ? TF("{1} (muted)", {WcCut(r.name, 24)}) : WcCut(r.name, 40), place + (open ? "  >" : ""), high);
     }
     p.foot(WK_BUTTON, WB_SET, TX("Settings"), -1), p.foot(WK_RED, WB_LEAVE, host ? TX("Close Lobby") : TX("Leave"), 1);
 }
 static void WcPlayer(WcPage& p, double now) {
     p.head(g_wcp.who), p.small(g_wh.theirs[g_wcp.seat].empty() ? TX("On the way") : TextPlace(g_wh.theirs[g_wcp.seat]));
     if (!VoiceOff()) p.line(WK_BUTTON, WB_MUTE, VoiceMuted(g_wcp.seat) ? TX("Unmute") : TX("Mute"));
-    if (!WcHost()) return p.foot(WK_BUTTON, WB_BACK, TX("Back"));
-    if (HostSetThere()) {
-        const bool white = HostWhite(g_wcp.seat);
-        if (!HostEveryone()) p.line(WK_BUTTON, WB_PWHITE, TX("Whitelist"), WcOn(white), 9, 0.5f), p.small(white ? TX("May use your resources") : TX("May not use your resources"));
+    switch (FriendSeat(g_wcp.seat)) {
+        case FA_NONE: p.line(WK_BUTTON, WB_ADD, TX("Add Friend")); break;
+        case FA_WANTS: p.line(WK_GO, WB_ADD, TX("Accept Friend Request")); break;
+        case FA_ASKED: p.line(WK_ROW, WB_NONE, TX("Friend request sent")); break;
+        case FA_FRIEND: p.line(WK_ROW, WB_NONE, TX("Your friend")); break;
     }
+    if (!WcHost()) return p.foot(WK_BUTTON, WB_BACK, TX("Back"));
     const int sure = now < g_wcp.sureTill ? g_wcp.sure : 0;
-    p.line(WK_RED, WB_KICK, sure == WB_KICK ? TX("Press again to kick") : TX("Kick"), "", 9, 0.5f), p.small(TX("Can't come back into this lobby"));
+    p.line(WK_RED, WB_KICK, sure == WB_KICK ? TX("Press again to kick") : TX("Kick"), "", 9, 0.5f), p.small(PieceOn("KICKBACK_OFF") ? TX("They can join again") : TX("Can't come back into this lobby"));
     p.line(WK_RED, WB_BAN, sure == WB_BAN ? TX("Press again to ban") : TX("Ban"), "", 9, 0.5f), p.small(TX("Can't join any lobby of yours"));
     p.foot(WK_BUTTON, WB_BACK, TX("Back"));
 }
 static void WcSettings(WcPage& p) {
     const bool host = WcHost();
     const bool voices = VoiceLoudThere();
-    if (!NameTagsOff() && voices) p.half(WB_NAMES, TX("Names and Health"), WcOn(NamesShown()), -1), p.half(WB_VOICES, TX("Voices of Others"), VoiceLoudSays(), 1);
+    if (!NameTagsOff() && voices) p.half(WB_NAMES, TX("Names and Health"), WcOn(NamesShown()), -1), p.half(WB_VOICES, TX("Voices"), VoiceLoudSays(), 1);
     else if (!NameTagsOff()) p.line(WK_BUTTON, WB_NAMES, TX("Names and Health"), WcOn(NamesShown()));
     else if (voices) p.line(WK_BUTTON, WB_VOICES, TX("Voices of Others"), VoiceLoudSays());
     const bool pvp = PvpThere() && !M_.stopped, most = host && MostThere();
@@ -348,27 +404,23 @@ static void WcSettings(WcPage& p) {
         if (most) p.half(WB_MOST, TX("Max Players"), std::to_string(MostMine()), 1);
         else if (pvpHere) p.y -= 10;
         if (CoopLobbies()) p.line(WK_BUTTON, WB_PUBLIC, TX("Lobby"), LobbyIsPublic() ? TX("Public") : LobbyWantsPublic() ? TX("Going public...") : TX("Private"));
-        const bool white = HostSetThere() && !HostEveryone(), banned = !LobbyBanned().empty();
-        if (HostSetThere()) p.line(WK_BUTTON, WB_STORE, TX("Who Can Use My Resources"), HostEveryone() ? TX("Everyone") : TX("Whitelist"));
+        const bool banned = !LobbyBanned().empty();
+        if (HostSetThere()) p.line(WK_BUTTON, WB_STORE, TX("Who Can Use My Resources"), HostEveryone() ? TX("Everyone") : TX("Friends"));
         if (BeltThere()) p.line(WK_BUTTON, WB_BELT, TX("Share Belts and Vests"), WcOn(BeltMay()));
-        if (white) g_whitelist.load(), p.half(WB_WHITE, TX("Whitelist"), std::to_string(g_whitelist.all.size()) + "  >", -1);
-        if (white && banned) p.half(WB_BANNED, TX("Banned"), std::to_string(LobbyBanned().size()) + "  >", 1);
-        else if (white) p.y -= 10;  // a left half leaves the line open
-        else if (banned) p.line(WK_BUTTON, WB_BANNED, TX("Banned Players"), std::to_string(LobbyBanned().size()) + "  >");
+        if (banned) p.line(WK_BUTTON, WB_BANNED, TX("Banned Players"), std::to_string(LobbyBanned().size()) + "  >");
         if (g_pp.tried && !CoopOpen()) p.small(CoopLobbyWhy(g_lobbySay));
     } else if (M_.say == MS_CONNECTED) p.small(HostLetsStorage() ? TX("You can use the host's resources") : TX("The host isn't sharing resources")), p.small(BeltMay() ? TX("You can take things from each other's belts and vests") : TX("Belts and vests are off limits to others"));
     p.foot(WK_BUTTON, WB_BACK, TX("Back"));
 }
-static void WcList(WcPage& p, bool banned) {
+static void WcList(WcPage& p) {
     std::vector<std::string> names;
-    if (banned) for (auto& b : LobbyBanned()) names.push_back(b.name);
-    else for (auto& b : g_whitelist.all) names.push_back(b.name);
-    p.head(banned ? TX("Banned Players") : TX("Can Use Your Resources"));
-    if (names.empty()) p.small(banned ? TX("Nobody") : TX("Nobody yet. Press a player's name to add them"), 9);
+    for (auto& b : LobbyBanned()) names.push_back(b.name);
+    p.head(TX("Banned Players"));
+    if (names.empty()) p.small(TX("Nobody"), 9);
     if (g_wcp.from >= names.size()) g_wcp.from = 0;
     for (size_t i = g_wcp.from; i < names.size() && i < g_wcp.from + kWcPerPage; i++) {
         const size_t k = names.size() - 1 - i;  // the newest first
-        p.line(WK_BUTTON, WB_ITEM0 + (int)k, names[k].empty() ? TX("Somebody") : WcCut(names[k], 60), banned ? TX("Unban") : TX("Remove"));
+        p.line(WK_BUTTON, WB_ITEM0 + (int)k, names[k].empty() ? TX("Somebody") : WcCut(names[k], 60), TX("Unban"));
     }
     const bool more = names.size() > (size_t)kWcPerPage;
     if (more) p.foot(WK_BUTTON, WB_MORE, TX("More"), 1);
@@ -387,7 +439,9 @@ static std::vector<WcLine> WcLines(double now) {
     switch (g_wcp.page) {
         case WP_PLAYER: WcPlayer(p, now); break;
         case WP_SET: WcSettings(p); break;
-        case WP_BANNED: case WP_WHITE: WcList(p, g_wcp.page == WP_BANNED); break;
+        case WP_BANNED: WcList(p); break;
+        case WP_FRIENDS: WcFriends(p); break;
+        case WP_PAL: WcPal(p, now); break;
         case WP_LEAVE: WcLeave(p); break;
         default: WcMain(p);
     }
@@ -476,10 +530,14 @@ static void WcTo(uint8_t page, double now, size_t from = 0) {
     g_wcp.anim = WA_OUT, g_wcp.animAt = now;  // it leaves as it was: what's new is written once it's shut
 }
 static void WcPressed(int id, double now) {
+    if (id >= WB_PAL0) {
+        if ((size_t)(id - WB_PAL0) >= g_fr.all.size()) return;
+        g_wcp.pal = g_fr.all[id - WB_PAL0].id;
+        return WcTo(WP_PAL, now);
+    }
     if (id >= WB_ITEM0) {
         const size_t i = id - WB_ITEM0;
         if (g_wcp.page == WP_BANNED) LobbyUnban(i);
-        else if (g_wcp.page == WP_WHITE && i < g_whitelist.all.size()) g_whitelist.remove(i);
         return;
     }
     if (id >= WB_SEAT0) {
@@ -504,17 +562,37 @@ static void WcPressed(int id, double now) {
             else if (g_pp.stuck) NoticeSay(TX("You've left. Go to the main menu yourself: Return To Hub, then Return To Title."), 8);
             WcTo(WP_MAIN, now);
             break;
-        case WB_BACK: WcTo(g_wcp.page == WP_BANNED || g_wcp.page == WP_WHITE ? WP_SET : WP_MAIN, now); break;
+        case WB_BACK: WcTo(g_wcp.page == WP_BANNED ? WP_SET : g_wcp.page == WP_PAL && M_.role != MEET_NOBODY ? WP_FRIENDS : WP_MAIN, now); break;
         case WB_NAMES: NamesShow(!NamesShown()); break;
         case WB_PVP: PvpSet(!PV.mine); break;
         case WB_PUBLIC: PausePublic(!CoopOpen()); break;
         case WB_STORE: HostSetStorage(!HostEveryone()); break;
         case WB_MOST: MostNext(); break;
         case WB_BELT: BeltSet(!BeltMay()); break;
-        case WB_WHITE: WcTo(WP_WHITE, now); break;
+        case WB_HOST:                                        // right here, in the middle of your own game
+            if (FriendsLoading() || g_frJoin.state) break;
+            g_lm.byList = g_lm.open = g_lm.showCode = false;
+            LOG("co-op on your wrist: you host from here on");
+            MeetGo(MEET_HOST, "", false);
+            WcTo(WP_MAIN, now);
+            break;
+        case WB_WANT: FriendWant(FriendOf(g_wcp.pal)); break;
+        case WB_FRIENDS: WcTo(WP_FRIENDS, now); break;
+        case WB_ADD: FriendAdd(g_wcp.seat); break;
+        case WB_INVITE: FriendInvite(FriendOf(g_wcp.pal)); break;
+        case WB_STAY: g_frJoin = {}, g_fr.next = 0; break;
+        case WB_JOIN: case WB_UNFRIEND:
+            if ((id == WB_UNFRIEND || WcEnds()) && (g_wcp.sure != id || now >= g_wcp.sureTill)) {
+                g_wcp.sure = id, g_wcp.sureTill = now + 4;
+                break;
+            }
+            g_wcp.sure = 0;
+            if (id == WB_JOIN) return FriendJoin(g_wcp.pal);
+            FriendRemove(FriendOf(g_wcp.pal));
+            WcTo(M_.role != MEET_NOBODY ? WP_FRIENDS : WP_MAIN, now);
+            break;
         case WB_BANNED: WcTo(WP_BANNED, now); break;
-        case WB_MORE: WcTo(g_wcp.page, now, g_wcp.from + kWcPerPage); break;  // past the end: from the beginning, WcList
-        case WB_PWHITE: HostSetWhite(g_wcp.seat, !HostWhite(g_wcp.seat)); break;
+        case WB_MORE: WcTo(g_wcp.page, now, g_wcp.from + (g_wcp.page == WP_BANNED ? (size_t)kWcPerPage : std::max<size_t>(1, g_wcp.page_))); break;  // past the end: from the beginning, WcList
         case WB_KICK: case WB_BAN:
             if (g_wcp.sure != id || now >= g_wcp.sureTill) {
                 g_wcp.sure = id, g_wcp.sureTill = now + 4;
@@ -542,7 +620,7 @@ static void WristCoopFrame(uint32_t scene, double now) {  // after WristCodeFram
     if (WristCoopOff() || g_wcp.bad) return;
     if (g_wcp.menu && (!UAlive(g_wcp.menu) || !UAlive(g_wcp.canvas) || (Il2CppObject*)g_wcp.menu != (Il2CppObject*)g_wrc.menu)) WcForget();
     const int all = 2 + kWcButtons + kWcTexts;
-    if (M_.role == MEET_NOBODY) {  // co-op is over: the menu as the game made it
+    if (M_.role == MEET_NOBODY && !FriendsThere()) {  // co-op is over: the menu as the game made it
         if (g_wcp.on || g_wcp.anim || g_wcp.left) WcBoxOff();
         g_wcp.on = false, g_wcp.anim = WA_NONE;
         if (g_wcp.tabOn && UAlive(g_wcp.handler) && WcPageNow() == kWristPage) {
@@ -608,6 +686,10 @@ static void WristCoopFrame(uint32_t scene, double now) {  // after WristCodeFram
         g_wcp.stuck = k < 1;
     }
     if (g_wcp.page == WP_PLAYER && (!WcSeatThere(g_wcp.seat) || PauseName(g_wcp.seat) != g_wcp.who)) WcTo(WP_MAIN, now);  // they left, or somebody else sits there
+    const bool alone = M_.role == MEET_NOBODY;               // 170: the pages of a lobby that's gone, or the other way round
+    if (alone ? g_wcp.page != WP_MAIN && g_wcp.page != WP_PAL : false) WcTo(WP_MAIN, now);
+    if (g_wcp.page == WP_PAL && FriendOf(g_wcp.pal) < 0) WcTo(alone ? WP_MAIN : WP_FRIENDS, now);
+    if (g_wcp.page == WP_FRIENDS || g_wcp.page == WP_PAL || alone) FriendsLook();
     bool did = false;
     for (int i = 0; i < kWcButtons; i++) {
         WcPiece& p = g_wcp.p[i];
@@ -616,7 +698,7 @@ static void WristCoopFrame(uint32_t scene, double now) {  // after WristCodeFram
         if (did || !p.on || p.is.kind == WK_ROW || now - g_wcp.pagedAt < 0.3) continue;  // what comes under the finger with a new page isn't pressed
         did = true;
         WcPressed(p.is.id, now);
-        if (M_.role == MEET_NOBODY) return;
+        if (M_.role == MEET_NOBODY && !FriendsThere()) return;
     }
     if (g_wcp.anim == WA_WAIT || g_wcp.anim == WA_OUT) return;
     if (did || now - g_wcp.look >= 0.25) g_wcp.look = now, WcShow(now);

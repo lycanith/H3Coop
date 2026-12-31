@@ -67,5 +67,7 @@ static std::string TextPlace(const std::string& p) {
     if (p == "Between two levels") return TX("Between two levels");
     if (p == "In the menu") return TX("In the menu");
     if (!p.compare(0, 11, "Facility - ")) return TF("Facility - {1}", {p.substr(11)});
+    if (!p.compare(0, 10, "Sandbox - ")) return TF("Sandbox - {1}", {p.substr(10)});
+    if (!p.compare(0, 12, "Challenge - ")) return TF("Challenge - {1}", {p.substr(12)});
     return p;
 }

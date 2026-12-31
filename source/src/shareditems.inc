@@ -3344,8 +3344,10 @@ static void OnWhereMsg(const std::string& msg);  // wristlobby.inc
 static void OnPvpMsg(const std::string& msg);  // pvp.inc
 static void OnGiftMsg(const std::string& msg);  // gifts.inc
 static void OnBuildMsg(const std::string& msg);  // lobby.inc
+static void OnFriendMsg(const std::string& msg);  // friends.inc
 static void ReadMessage(const std::string& msg) {
     if (!msg.empty() && (uint8_t)msg[0] == 70) return OnNameMsg(msg);  // 128: what the other player is called
+    if (!msg.empty() && (uint8_t)msg[0] == 64) return OnFriendMsg(msg);  // 170: becoming friends
     if (!msg.empty() && (uint8_t)msg[0] == 63) return OnBubbles(msg);  // 168: the bubbles of what they wear
     if (!msg.empty() && (uint8_t)msg[0] == 62) return OnGripBits(msg);  // which grips of their gun can be taken now
     if (!msg.empty() && ((uint8_t)msg[0] == 58 || (uint8_t)msg[0] == 59)) return OnPuppetMsg(msg);  // the friend's hand as a real one, puppet.inc

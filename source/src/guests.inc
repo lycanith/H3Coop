@@ -1,5 +1,6 @@
 // guests.inc: who comes into your lobby
 // The id: 16 random bytes, made once, in h3coop-id.txt beside the log
+static void FriendBanned(int seat);  // friends.inc
 static bool BanOff() {
     static const bool off = TEST_SWITCH("BAN_OFF");
     return off;
@@ -99,7 +100,6 @@ struct KnownList {
     }
 };
 static KnownList g_banned("h3coop-banned.txt", "players you banned");
-static KnownList g_whitelist("h3coop-whitelist.txt", "players who may use your things");
 
 // ==== the joiner: saying who you are ====
 static const char kGuestIs[4] = {'H', '3', 61, '1'}, kGuestSaid[4] = {'H', '3', 62, '1'};
@@ -259,7 +259,7 @@ static void LobbyBan(int seat) {
     const std::string id = BanOff() ? "" : M_.s[seat].id;
     if (id.size() == 16) {
         g_banned.add((const uint8_t*)id.data(), PlayerName(seat));
-        g_whitelist.removeId((const uint8_t*)id.data());
+        FriendBanned(seat);  // no friend any more either: 170
     }
     NoticeAway(seat, true);
     LobbyAway(seat, id.empty() ? GS_AWAY : GS_BANNED, NowSec());

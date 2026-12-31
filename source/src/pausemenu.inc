@@ -183,7 +183,7 @@ static void PauseWrite(double now) {
         put(PB_NOTE, PauseNote(now));
     } else if (g_pp.page == PP_ASK && g_pp.askSeat) {
         put(PB_SAY, TF("Kick {1}?", {g_pp.askWho}));
-        put(PB_WHY, TX("They can't come back into this lobby."));
+        put(PB_WHY, PieceOn("KICKBACK_OFF") ? TX("They can join again. To keep them out, ban them.") : TX("They can't come back into this lobby."));
         put(PB_LEAVE, TX("Yes, kick"));
     } else if (g_pp.page == PP_ASK) {
         put(PB_SAY, host ? TX("Close your lobby?") : TX("Leave this lobby?"));

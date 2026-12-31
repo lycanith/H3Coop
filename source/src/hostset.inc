@@ -3,7 +3,7 @@
 enum : uint8_t { kNmHostSet = 72 };
 static struct {
     int choice = -1;            // host: what they chose themselves for this lobby (-1: nothing)
-    bool everyone = true;       // host: no whitelist needed
+    bool everyone = true;       // host: they needn't be friends
     std::string lobby;          // ...and which lobby that was
     uint32_t from = 0;          // guest: which game of the host's said so
     bool theirs = true;         // ...and what
@@ -26,18 +26,7 @@ static int HostGuest() {  // host: g_who's seat, if it's taken
         if (r.state && r.player == g_who) return r.player;
     return 0;
 }
-static bool HostWhite(int seat) {
-    static const bool off = TEST_SWITCH("WHITELIST_OFF");
-    const uint8_t* id = off || seat <= 0 ? nullptr : LobbyLastingId(seat);
-    return id && g_whitelist.has(id);
-}
-static void HostSetWhite(int seat, bool on) {
-    const uint8_t* id = g_cfg.mode == Config::HOST ? LobbyLastingId(seat) : nullptr;
-    if (!id) return;
-    if (on) g_whitelist.add(id, PlayerName(seat));
-    else g_whitelist.removeId(id);
-    LOG("134: player %d is %s your whitelist", seat + 1, on ? "on" : "off");
-}
+static bool FriendIs(int seat);  // friends.inc
 static bool HostSetThere() { return !HostSetOff() && g_cfg.shareEconomy; }
 static bool HostEveryone() { return HostSetOff() || g_hostSet.everyone; }
 static bool HostLetsStorage() {                              // both games: may guests use the host's storage, money and resources?
@@ -51,7 +40,7 @@ static bool GuestMayStore() { return HostLetsStorage() || NowSec() - HG.offAt < 
 static void HostSetStorage(bool on) {                        // the host, at any time
     if (g_cfg.mode != Config::HOST) return;
     g_hostSet.choice = on;
-    LOG("134: you chose: %s may use your resources", on ? "everyone" : "only the whitelist");
+    LOG("134: you chose: %s may use your resources", on ? "everyone" : "only your friends");
 }
 static void HostSetOne(double now);
 static void BeltFrame();  // belts.inc: may things be taken from each other's belts and vests?
@@ -78,7 +67,7 @@ static void HostSetOne(double now) {
     const int guest = HostGuest();
     if (!guest) HG.cameAt = 0;
     else if (!HG.cameAt) HG.cameAt = now;
-    HG.on = g_hostSet.everyone || HostWhite(guest);
+    HG.on = g_hostSet.everyone || (guest && FriendIs(guest));
     if (HG.on != HG.was) {
         HG.was = HG.on;
         HG.offAt = !HG.on && HG.told == 1 && PeerLive() ? now : -1e9;
@@ -86,7 +75,7 @@ static void HostSetOne(double now) {
     }
     if (!PeerLive() || !E.peerSession) return;
     if (HG.session == E.peerSession && HG.epoch == M.epoch && HG.told == (int)HG.on) return;
-    if (!HG.on && guest && !LobbyLastingId(guest) && now - HG.cameAt < 3) return;  // who they are comes in a moment
+    if (!HG.on && guest && now - HG.cameAt < 3) return;  // whether they're a friend comes in a moment
     HG.session = E.peerSession, HG.epoch = M.epoch, HG.told = HG.on;
     To to(g_who);
     Wr w;

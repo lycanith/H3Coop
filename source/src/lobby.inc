@@ -48,7 +48,7 @@ static struct {
     size_t offUser = 0, offDisplay = 0, offOculus = 0;
     FieldInfo* fScene = nullptr;                             // Footlong.SceneSettings._current (static)
     FieldInfo* fLoaded = nullptr;                            // Footlong.FLSceneManager._currentScene (static), a SceneDef
-    size_t offSceneDef = 0, offSceneName = 0, offLevelName = 0;
+    size_t offSceneDef = 0, offSceneName = 0, offLevelName = 0, offMode = 0;
     const MethodInfo *mLevel = nullptr, *mLevelDef = nullptr;
 } LB;
 static struct {
@@ -75,7 +75,7 @@ static void LobbyResolve() {
     Il2CppClass *Scene = FindClass("Footlong", "SceneSettings"), *Def = FindClass("Footlong.Content", "SceneDef"), *Run = FindClass("Footlong", "FacilityRun"), *Lv = FindClass("Footlong", "FacilityLevel");
     LB.fScene = LobbyStatic(Scene, "_current"), LB.fLoaded = LobbyStatic(FindClass("Footlong", "FLSceneManager"), "_currentScene");
     if (Scene) LB.offSceneDef = FieldOff(Scene, "<SceneDef>k__BackingField");
-    if (Def) LB.offSceneName = FieldOff(Def, "_name");
+    if (Def) LB.offSceneName = FieldOff(Def, "_name"), LB.offMode = FieldOff(Def, "_gameMode");
     if (Run && Lv) LB.mLevel = FindMethod(Run, "GetCurrentLevel", 0), LB.mLevelDef = FindMethod(NestedIn("Footlong", "FacilityRun", "Level"), "GetLevel", 0), LB.offLevelName = FieldOff(Lv, "displayName");
     LOG("players' names: %s; where a lobby plays: %s, a level's name %s", LB.ok ? "available" : "missing (Player 1, Player 2)", LB.offSceneDef && LB.offSceneName ? "available" : "missing",
         LB.mLevel && LB.mLevelDef && LB.offLevelName ? "available" : "missing");
@@ -243,6 +243,16 @@ static std::string LobbyPlace(bool going = false) {  // going: where you're on y
         if (!l.empty()) return "Facility - " + l;
     }
     return LobbyClean(n, 32);
+}
+
+// The same with what kind of place it is, for friends: "Sandbox - Hangar"
+static std::string LobbyKindPlace() {
+    const std::string p = LobbyPlace();
+    Il2CppObject* s = nullptr;
+    if (LB.fLoaded && LB.offMode && il2cpp_field_static_get_value) il2cpp_field_static_get_value(LB.fLoaded, &s);
+    if (p.empty() || p == "In the menu" || !p.compare(0, 8, "Facility") || !UAlive(s)) return p;
+    const std::string mode = RefText((char*)s + LB.offMode);
+    return LobbyClean((mode.find("Sandbox") != mode.npos ? "Sandbox - " : mode.find("Challenge") != mode.npos ? "Challenge - " : "") + p, 32);
 }
 
 // ==== 149: how many may play, two to four: the host's choice, kept in h3coop.cfg ====

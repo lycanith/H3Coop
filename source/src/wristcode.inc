@@ -161,8 +161,10 @@ static void WristShow(double now) {
     if (g_wrc.checked == 2) WristSet(WRC.setText, il2cpp_string_new(say.c_str()));  // somebody else's writing: ours again
     g_wrc.since = now;
 }
+static bool FriendsThere();  // friends.inc
 static void WristCodeFrame(bool menu, uint32_t scene, double now) {
-    if (g_wrc.bad || (M_.role == MEET_NOBODY && !g_wrc.taken)) return;  // you play alone: nothing is even looked for
+    const bool alone = M_.role == MEET_NOBODY, always = FriendsThere();  // 170: Linked is on the wrist while you play alone too
+    if (g_wrc.bad || (alone && !always && !g_wrc.taken)) return;
     if (!WristCodeReady()) return;
     if (g_wrc.menu && (!UAlive(g_wrc.menu) || !UAlive(g_wrc.label))) {
         g_wrc.menu = nullptr, g_wrc.label = nullptr;
@@ -172,7 +174,7 @@ static void WristCodeFrame(bool menu, uint32_t scene, double now) {
     }
     if (!g_wrc.menu) {
         if (scene != g_wrc.scene) g_wrc.scene = scene, g_wrc.pause = 1, g_wrc.search = now + 1;  // not in the frame a level appears
-        if (menu || M_.role == MEET_NOBODY || now < g_wrc.search) return;
+        if (menu || (alone && !always) || now < g_wrc.search) return;
         g_wrc.pause = fmin(60, g_wrc.pause * 2);  // a search costs milliseconds: less and less often where there is none
         g_wrc.search = now + g_wrc.pause;
         for (Il2CppObject* m : AllOf(WRC.type)) {
@@ -183,11 +185,12 @@ static void WristCodeFrame(bool menu, uint32_t scene, double now) {
         }
         if (!g_wrc.menu) return;
     }
-    if (M_.role == MEET_NOBODY) return WristPutBack();
+    if (alone && !always) return WristPutBack();
     bool open = *(bool*)((char*)(Il2CppObject*)g_wrc.menu + WRC.offOpen), opened = open && !g_wrc.open;
     g_wrc.open = open;
     static int hand = -1, handLogs = 0;  // only that palm gets the game's own word about pushing things: 120
     if (const int is = WRC.offHand ? *(int*)((char*)(Il2CppObject*)g_wrc.menu + WRC.offHand) : hand; is != hand && LogMore(handLogs, 10)) hand = is, LOG("your wrist menu is on your %s hand (120)", is ? "right" : "left");
+    if (alone) return g_wrc.taken ? WristPutBack() : (void)0;  // the game's own version text
     if (opened) g_wrc.since = now;
     if (!open || (!opened && now - g_wrc.look < 0.3)) return;
     g_wrc.look = now;

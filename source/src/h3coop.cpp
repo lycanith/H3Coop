@@ -39,7 +39,7 @@ static bool g_settingsLocked = false;
 #endif
 #define H3COOP_KIND "testing version: h3coop.cfg counts"
 #endif
-#define H3COOP_VERSION "0.72.0"
+#define H3COOP_VERSION "0.73.0"
 #define TAG "H3Coop"
 
 // ==== logging ====
@@ -2002,7 +2002,7 @@ struct StatePacket {
     uint32_t at;         // when this was so, by the sender's clock (0.1 ms; 0: not said)
 };
 #pragma pack(pop)
-static const uint8_t kProtocol = 84;  // StatePacket.version: both sides need the same
+static const uint8_t kProtocol = 85;  // StatePacket.version: both sides need the same
 // The most one packet may carry: 1200 bytes on the wire, less the encryption's 32 (net.inc)
 static const size_t kNetMaxPlain = 1168;
 static_assert(sizeof(StatePacket) <= kNetMaxPlain, "too big to send");
@@ -3149,7 +3149,7 @@ static bool SlotHere(int slot) {
 #include "sosigacts.inc"  // S2: fear, searching, reloading, talking
 #include "meet.inc"  // 20: finding each other by code, without Tailscale
 #include "lobby.inc"  // 129, 128: public lobbies, who's who
-#include "guests.inc"  // who comes in: a lasting id, the banned ones, the whitelist
+#include "guests.inc"  // who comes in: a lasting id, and the banned ones
 #include "hostset.inc"  // 134: what the host lets others do
 #include "belts.inc"  // 134: taking things from each other's belts and vests
 #include "names.inc"  // 128: names above heads
@@ -3170,10 +3170,12 @@ static bool SlotHere(int slot) {
 #include "punch.inc"  // 166: fists
 #include "pausemenu.inc"  // 130: Co-op in the pause menu, where the wrist menu has none
 #include "notice.inc"  // short lines of text in view: who came, left, went elsewhere
+#include "friends.inc"  // 170: friends, and joining them
 #include "wristcoop.inc"  // 141: Co-op on the wrist menu
 #include "headradio.inc"  // 157: the radio at the right side of your head, by the trigger
 #include "voicewrist.inc"  // 157: the microphone and the radio on the wrist menu, the sign above names
 #include "healthbar.inc"  // 158: a friend's health, beside their head
+#include "warm.inc"  // 170: looked up in the main menu, so that a lobby can begin in the middle of a game
 #include "hooks.inc"
 
 // A feature that couldn't find its part of the game turns itself off
@@ -3269,12 +3271,13 @@ static void CoopRole(int mode) {
     g_armWords.clear();
     g_mn.haveHost = false, memset(g_mn.haveTheirs, 0, sizeof(g_mn.haveTheirs));
     g_cfg.mode = (Config::Mode)mode;
+    g_roleStage = mode == Config::HOST && !g_atTitle && !TEST_SWITCH("STAGED_OFF") ? -1 : 99;
     g_meetNet = true;
     g_netReady = true;
     NetInit(true);
     g_heardIn = g_inLobby = 0;
     EachFriend([] { ForgetFriend(); });
-    LOG("co-op: %s from now on (chosen in the main menu)", mode == Config::HOST ? "you host" : mode == Config::JOIN ? "you join" : "off");
+    LOG("co-op: %s from now on ", mode == Config::HOST ? "you host" : mode == Config::JOIN ? "you join" : "off");
     if (mode != Config::OFF && g_sock < 0) OpenSocket();
 }
 
@@ -3701,6 +3704,8 @@ static void OnFrame(Il2CppObject* player) {
     PlayerWoundFrame(now);
     PvpFrame(now);
     PauseMenuFrame(player, menu, now);  // before the main menu's: a role left in a level ends first
+    FriendsFrame(now);
+    LobbyCountSays();
     CoopMenuFrame(menu, now);
     WristCodeFrame(menu, scene, now);
     WhereFrame(now);
@@ -3709,6 +3714,7 @@ static void OnFrame(Il2CppObject* player) {
     VoiceWristFrame(now);
     NoticeFrame(player, scene, menu, now);
     if (g_cfg.mode == Config::OFF) {
+        if (menu) WarmFrame(now);
         if (menu) EachFriend([] { ShowGhost(false), ShowHotdog(false); });
         return;
     }
@@ -3769,14 +3775,16 @@ static void OnFrame(Il2CppObject* player) {
         EachFriend([&] { UpdateGhost(scene, dt); });
     }
     { Timed t(T_WORLD); MenusFrame(scene, player); }  // menus.inc: after Receive, before SyncFrame
+    if (g_roleStage < 99) g_roleStage++;
     SyncFrame(scene, player);
-    { Timed t(T_ITEMS); BubblesFrame(now); }  // bubbles.inc: 168
-    {
+    if (Staged(8)) { Timed t(T_ITEMS); BubblesFrame(now); }  // bubbles.inc: 168
+    if (Staged(9)) {
         Timed t(T_ITEMS);
         ActionsFrame(now);  // actions.inc: 68, 101
         PartnerFrame(now);  // partner.inc: 120
         MagFrame(now);      // partmag.inc: 120
         ClipPushFrame(now);  // clips.inc: 120
+        if (!Staged(10)) return NetFlush();  // the rest of the frame too: only for these few
         AttachFrame(now);   // partattach.inc: 120
         BoltFrame(now);     // partbolt.inc: 120
         KnobFrame(now), InsidesFrame(now);  // insides.inc: 120
@@ -3786,16 +3794,16 @@ static void OnFrame(Il2CppObject* player) {
         PuppetFrame(now);   // puppet.inc: 120
         GameGripFrame(now);  // gamegrip.inc: 120, 121
     }
-    {
+    if (Staged(11)) {
         Timed t(T_WORLD);
         RelaysFrame(scene);  // 44: relays.inc
     }
-    {
+    if (Staged(12)) {
         Timed t(T_WORLD);
         TIMED_D("level: chip slots");
         ChiprFrame(scene);  // 93: chipr.inc
     }
-    { Timed t(T_WORLD); MaprFrame(scene); }  // mapr.inc
+    if (Staged(13)) { Timed t(T_WORLD); MaprFrame(scene); }  // mapr.inc
     { Timed t(T_ITEMS); ScanrFrame(NowSec()); }  // scanr.inc
     NetFlush();  // 102: what this frame sent, together
     double all = NowSec() - now;
