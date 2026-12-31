@@ -45,6 +45,12 @@ static bool GripPartOn(Il2CppObject* gp) {
 static bool FriendHandNear(Vec3 at, float r) {
     return AnyFriend([&] { return g_haveRemote && (Dist2(PosOf(g_remote.left), at) < r * r || Dist2(PosOf(g_remote.right), at) < r * r); });
 }
+// 0.74 [R]: the game's hand remembers the grip it was on after it let go
+static Il2CppObject* GripOnNow(Il2CppObject* ih) {
+    if (!UAlive(ih) || !NA.offGrabPoint) return nullptr;
+    if (IT.offHoldInteractable && PieceOn("GRIPLETGO_OFF") && !UAlive(RefAt(ih, IT.offHoldInteractable))) return nullptr;
+    return RefAt(ih, NA.offGrabPoint);
+}
 static void GripBitsSay(double now) {
     static double next = 0;
     if (now < next) return;
@@ -54,7 +60,7 @@ static void GripBitsSay(double now) {
         if (!n.mine || !n.heldLocal || n.lookalike || !UAlive(n.key) || !FriendHandNear(GetPos(KeyTransform(n.key)), 1.2f)) continue;
         std::string b;
         Il2CppObject* on[2] = {};
-        for (int h = 0; h < 2; h++) if (Il2CppObject* ih = g_netPlayer && NA.offGrabPoint ? HandOf(g_netPlayer, h) : nullptr; UAlive(ih)) on[h] = RefAt(ih, NA.offGrabPoint);
+        for (int h = 0; h < 2; h++) if (g_netPlayer) on[h] = GripOnNow(HandOf(g_netPlayer, h));
         for (Il2CppObject* gp : GripsIn(n.key)) {
             uint8_t v = gp && (gp == on[0] || gp == on[1]) ? GB_THEIRS : 0;
             if (UAlive(gp) && BoxedBool(SafeInvoke(GU.mOn, gp, nullptr, "looking at a grip")) && BoxedBool(SafeInvoke(GU.mMods, gp, nullptr, "looking at a grip")) && GripPartOn(gp)) v |= GB_USE;
