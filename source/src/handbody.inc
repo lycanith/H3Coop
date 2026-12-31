@@ -279,8 +279,17 @@ static void HandPassFrame(HandPass& m, uint32_t id, Il2CppObject* a, Il2CppObjec
 // In the game the gun, the magazine and the hand on it are one body and let each other through
 static uint32_t MagHandGun(int hand);  // magpalm.inc
 static uint32_t ReachesGun(int hand, double now);  // gamegrip.inc
+static uint32_t g_liesOn[2] = {};  // slots.inc: laid on this hand of yours, which holds it up
 static void MyHandPasses(double now) {
     for (int h = 0; h < 2; h++) {
+        if (g_liesOn[h]) {
+            const NetItem* n = NetById(g_liesOn[h]);
+            if (n && n->mine && !n->heldLocal && n->kind == NK_WORLD) {
+                if (g_handPass[h].id) HandPassEnd(g_handPass[h]);
+                continue;
+            }
+            g_liesOn[h] = 0;
+        }
         const uint32_t in = HandPassOn() && UAlive(g_netPlayer) ? MagHandGun(h) : 0, pup = in || !HandPassOn() || !UAlive(g_netPlayer) ? in : PupPassGun(h), id = pup || !HandPassOn() || !UAlive(g_netPlayer) ? pup : ReachesGun(h, now);
         if (!id && !g_handPass[h].id) continue;
         Il2CppObject *ih = UAlive(g_netPlayer) ? HandOf(g_netPlayer, h) : nullptr, *hc = UAlive(ih) && NU.offHandCol ? RefAt(ih, NU.offHandCol) : nullptr;

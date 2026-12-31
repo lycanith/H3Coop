@@ -3,7 +3,7 @@
 enum : uint8_t { kNmSlot = 66, kNmLeaks = 67 };
 struct SlotWant { int who; uint8_t slot, pocket; uint32_t hash, id; double till; };
 static std::vector<SlotWant> g_slotWants;
-static struct { bool tried = false, ok = false; const MethodInfo *mStore = nullptr, *mCan = nullptr; uint32_t had[2] = {}; bool near[2] = {}; } SO;
+static struct { bool tried = false, ok = false; const MethodInfo *mStore = nullptr, *mCan = nullptr, *mMiddle = nullptr; uint32_t had[2] = {}; bool near[2] = {}; } SO;
 static bool SlotOpenTo() {  // g_who and you: may you reach into each other's pockets?
     return PieceOn("SLOTSHARE_OFF") && g_cfg.mode != Config::OFF && (HostLetsStorage() || FriendIs(TheirNumber()));
 }
@@ -35,118 +35,107 @@ static bool SlotFor(NetItem& n, int h, SlotWant* w) {
     });
     return found;
 }
-// ==== set on a friend's open hand ====
-static struct { uint32_t id = 0; double till = 0; } g_handGift;
-// How far the drawn hand's palm looks up: 1 straight up, 0 sideways, -1 down
-static float PalmUp(int h) {
-    auto* b = g_dog.bones[h];
-    if (!b || g_dog.boneCount[h] < 23) return -1;
-    Il2CppObject *w = (Il2CppObject*)ArrayAt(b, 1), *i = (Il2CppObject*)ArrayAt(b, 7), *l = (Il2CppObject*)ArrayAt(b, 22);
-    if (!UAlive(w) || !UAlive(i) || !UAlive(l)) return -1;
-    const Vec3 o = GetPos(w), f = Minus(GetPos(i), o), g = Minus(GetPos(l), o);
-    const Vec3 c = HrCross(f, g);
-    const float len = VLen(c);
-    return len < 1e-5f ? -1 : (h ? -c.y : c.y) / len;
+// ==== laid on a friend's hand ====
+static struct { uint32_t id = 0; double till = 0; } g_handGift, g_letGo[4];
+static bool TheirPalm(int h, Pose* box) {  // of g_who's hand, where it's drawn here
+    if (HB.noHands || !g_dog.visible || !UAlive(g_handBody[h].rb)) return false;
+    *box = PoseMul(g_smooth[1 + h], HB.rel[h]);
+    box->py += GhostLift();
+    return SanePose(box);
 }
-static void HandGiftTry(NetItem& n, int from, double now) {
-    if (!PieceOn("HANDGIFT_OFF")) return;
-    const Vec3 at = GetPos(KeyTransform(n.key));
-    const Pose mine = ReadHandPose(g_netPlayer, from, from ? U.mPlayerRight : U.mPlayerLeft);
+static bool PalmHalf(Vec3* half) {  // yours is as big as theirs
+    Pose mine;
+    return PalmBox(0, &mine, half) || PalmBox(1, &mine, half);
+}
+static float PalmGap(const Pose& box, const Vec3& half, Vec3 e) {  // m between a place and that box; below 0: it's in it
+    const Pose in = PoseRel(box, {e.x, e.y, e.z, 0, 0, 0, 1});
+    const Vec3 d = {fmaxf(fabsf(in.px) - half.x, 0), fmaxf(fabsf(in.py) - half.y, 0), fmaxf(fabsf(in.pz) - half.z, 0)};
+    return VLen(d) > 0 ? VLen(d) : -fminf(half.x - fabsf(in.px), fminf(half.y - fabsf(in.py), half.z - fabsf(in.pz)));
+}
+static float OffPalm(const Pose& box, const Vec3& half, Il2CppObject* rb, Vec3 middle) { return PalmGap(box, half, EdgeOf(rb, middle, {box.px, box.py, box.pz})); }  // of a thing: its point nearest to it
+static bool HandGiftTry(NetItem& n, double now) {
+    Vec3 half;
+    Il2CppObject* rb = VrbBody(n.key);
+    if (!PieceOn("HANDGIFT_OFF") || !UAlive(rb) || !NU.mEdge || !SO.mMiddle || !PalmHalf(&half)) return false;
+    const Vec3 at = GetPos(KeyTransform(n.key)), mid = RbVec(SO.mMiddle, rb), v = RbVec(H.mRbGetLin, rb);
     bool done = false;
     EachFriend([&] {
-        if (done || !PeerLive() || !FriendHere() || !g_dog.visible) return;
+        if (done || !PeerLive() || !FriendHere()) return;
         for (int h = 0; h < 2 && !done; h++) {
-            Il2CppObject* tr = h ? g_dog.right : g_dog.left;
-            bool full = false;
-            for (auto& o : g_net) full |= !o.mine && o.who == g_who && o.kind == (h ? NK_RIGHT : NK_LEFT);
-            if (full || !Alive(tr)) continue;
-            const Pose hand = ReadPose(tr);
-            const Vec3 p = {hand.px, hand.py, hand.pz}, e = NU.mEdge && UAlive(VrbBody(n.key)) ? EdgeOf(VrbBody(n.key), at, p) : at;
-            if (Dist2(e, p) > 0.17f * 0.17f || mine.py < p.y + 0.02f || PalmUp(h) < 0.6f) continue;  // their wrist: the palm is a hand's breadth on
+            Pose box;
+            if (HandBusy(h) || !TheirPalm(h, &box) || Dist2(mid, {box.px, box.py, box.pz}) > 1.f || mid.y < box.py) continue;
+            const float off = OffPalm(box, half, rb, at);
+            if (off > 0.02f) continue;
+            Pose is = GoPose(KeyGo(n.key));
+            if (off < 0) is.py += fminf(-off, 0.025f);  // out of the hand it came into since the last picture
             Wr m;
-            const Pose rel = PoseRel(hand, GoPose(KeyGo(n.key)));
+            const Pose rel = PoseRel(box, is);
             m.u8(kNmSlot), m.u8(2), m.u8((uint8_t)h), m.u32(n.id);
-            for (float f : {rel.px, rel.py, rel.pz, rel.qx, rel.qy, rel.qz, rel.qw}) m.f(f);
+            for (float f : {rel.px, rel.py, rel.pz, rel.qx, rel.qy, rel.qz, rel.qw, v.x, v.y, v.z}) m.f(f);
             To to(g_who);
             MsgSend(m.s);
             SetVrbKinematic(n.key, true), g_handGift = {n.id, now + 0.35};  // it waits there for them
             done = true;
             static int logs = 0;
-            if (LogMore(logs, 20)) NLOG("you set %s on your friend's %s hand: it's theirs to hold up now (its palm looks up by %.2f) (120)", NN(n), h ? "right" : "left", PalmUp(h));
+            if (LogMore(logs, 20)) NLOG("you laid %s on your friend's %s hand (%.0f mm from it, %.1f m/s): it's theirs to hold up now (120)", NN(n), h ? "right" : "left", off * 1000, VLen(v));
         }
     });
+    return done;
 }
-// [R] The game's own hand holds nothing up: what's laid on it slid off in half a second, by the game's own physics
-struct HandCarry { uint32_t id = 0; Pose rel = {}; Vec3 up = {0, 1, 0}, was = {}, v = {}; double at = 0; };
-static HandCarry g_carry[2];
-static void CarryEnd(int h) {
-    HandCarry c = g_carry[h];
-    g_carry[h] = {};
-    NetItem* n = NetById(c.id);
-    if (!n || !n->mine || !UAlive(n->key)) return;
-    SetVrbKinematic(n->key, false);
-    if (Il2CppObject* rb = n->heldLocal ? nullptr : VrbBody(n->key); UAlive(rb)) RbSetVec(H.mRbLinVel, rb, HrMost(c.v, 6.f));
-}
-static void HandCarryLate(int h) {  // latehand.inc: your hand stands where this picture shows it
-    HandCarry& c = g_carry[h];
-    if (!c.id) return;
-    NetItem* n = NetById(c.id);
-    Il2CppObject *ih = HandOf(g_netPlayer, h), *in, *by;
-    if (!n || !n->mine || n->heldLocal || !UAlive(n->key) || !UAlive(ih) || UAlive(g_held[h].vrb) || TouchClosed(ih) || HostOf(*n) || StoredIn(n->key, &in, &by)) return CarryEnd(h);
-    const Pose hand = ReadHandPose(g_netPlayer, h, h ? U.mPlayerRight : U.mPlayerLeft);
-    if (QRot({hand.qx, hand.qy, hand.qz, hand.qw}, c.up).y < 0.64f) return CarryEnd(h);
-    const double now = NowSec();
-    const Vec3 p = {hand.px, hand.py, hand.pz};
-    if (const float dt = (float)(now - c.at); c.at > 0 && dt > 0.002f && dt < 0.2f) c.v = LerpV(c.v, {(p.x - c.was.x) / dt, (p.y - c.was.y) / dt, (p.z - c.was.z) / dt}, 0.4f);
-    c.was = p, c.at = now;
-    const Pose at = PoseMul(hand, c.rel);
-    SetVrbKinematic(n->key, true);
-    SetPosRot(KeyTransform(n->key), {at.px, at.py, at.pz}, {at.qx, at.qy, at.qz, at.qw});
-    n->dirty = true;
-}
-// A friend's thing, right at that friend's own empty hand: it lies there
+// A friend's thing, lying on that friend's own hand
 static bool OnTheirPalm(const NetItem& n) {
     if (n.mine || n.kind != NK_WORLD || !UAlive(n.key) || !NU.mEdge || !PieceOn("HANDGIFT_OFF")) return false;
     Il2CppObject* rb = VrbBody(n.key);
-    if (!UAlive(rb)) return false;
+    Vec3 half;
+    if (!UAlive(rb) || !PalmHalf(&half)) return false;
     bool on = false;
+    const Vec3 at = GetPos(KeyTransform(n.key));
     EachFriend([&] {
-        if (on || g_who != n.who || !g_dog.visible) return;
+        if (on || g_who != n.who) return;
         for (int h = 0; h < 2; h++) {
-            Il2CppObject* tr = h ? g_dog.right : g_dog.left;
-            if (!Alive(tr) || PalmUp(h) < 0.4f) continue;
-            const Vec3 p = GetPos(tr);
-            on |= Dist2(EdgeOf(rb, GetPos(KeyTransform(n.key)), p), p) < 0.1f * 0.1f;
+            Pose box;
+            if (!HandBusy(h) && TheirPalm(h, &box) && Dist2(at, {box.px, box.py, box.pz}) < 1.f) on |= OffPalm(box, half, rb, at) < 0.03f;
         }
     });
     return on;
+}
+// How fast your hand goes
+static struct { Vec3 at = {}, v = {}; double t = 0; } g_handGoes[2];
+static void HandsGo(double now) {
+    for (int h = 0; h < 2; h++) {
+        auto& g = g_handGoes[h];
+        const Pose p = ReadHandPose(g_netPlayer, h, h ? U.mPlayerRight : U.mPlayerLeft);
+        const Vec3 at = {p.px, p.py, p.pz};
+        const float dt = (float)(now - g.t);
+        if (dt < 0.004f) continue;
+        const Vec3 d = Minus(at, g.at);
+        g.v = dt > 0.1f || Len2(d) > 0.25f ? Vec3{} : LerpV(g.v, {d.x / dt, d.y / dt, d.z / dt}, 0.3f);
+        g.at = at, g.t = now;
+    }
 }
 static void OnHandGift(Rd& r) {
     const int h = r.u8() & 1;
     const uint32_t id = r.u32();
     Pose rel;
-    for (float* f : {&rel.px, &rel.py, &rel.pz, &rel.qx, &rel.qy, &rel.qz, &rel.qw}) *f = r.f();
+    Vec3 v;
+    for (float* f : {&rel.px, &rel.py, &rel.pz, &rel.qx, &rel.qy, &rel.qz, &rel.qw, &v.x, &v.y, &v.z}) *f = r.f();
     NetItem* n = NetById(id);
-    if (r.bad || !SanePose(&rel) || !PieceOn("HANDGIFT_OFF") || !n || n->mine || n->lookalike || !UAlive(n->key) || !UAlive(g_netPlayer) || UAlive(g_held[h].vrb)) return;
-    Il2CppObject* ih = HandOf(g_netPlayer, h);
-    if (!UAlive(ih) || TouchClosed(ih)) return;
-    const Pose hand = ReadHandPose(g_netPlayer, h, h ? U.mPlayerRight : U.mPlayerLeft);
-    Pose at = PoseMul(hand, rel);
-    if (g_carry[h].id) return;
+    if (r.bad || !SanePose(&rel) || !SaneF(v.x) || !SaneF(v.y) || !SaneF(v.z) || !PieceOn("HANDGIFT_OFF") || !n || n->mine || n->lookalike || !UAlive(n->key) || !UAlive(g_netPlayer) || UAlive(g_held[h].vrb)) return;
+    Il2CppObject *ih = HandOf(g_netPlayer, h), *hc = UAlive(ih) ? RefAt(ih, NU.offHandCol) : nullptr, *palm = UAlive(hc) ? RefAt(hc, HB.offPalm) : nullptr;
+    if (!UAlive(palm)) return;
+    Il2CppObject* pt = CallObj0(H.mCompTransform, palm);
+    const Vec3 mid = RbVec(HB.mCenter, palm), sc = RbVec(HB.mScale, pt);
+    const Pose at = PoseMul(PoseMul(ReadPose(pt), {mid.x * sc.x, mid.y * sc.y, mid.z * sc.z, 0, 0, 0, 1}), rel);
     MakeMine(id);
     if (n = NetById(id); !n || !n->mine) return;
     if (CompoundOf(n->key)) UnfreezeGroup(KeyVrb(n->key));
+    SetVrbKinematic(n->key, false);
+    HandPassEnd(g_handPass[h]), g_liesOn[h] = id;  // your hand went through it while theirs had it, and until it was out of there: [R] that's why it fell
     SetPosRot(KeyTransform(n->key), {at.px, at.py, at.pz}, {at.qx, at.qy, at.qz, at.qw});
-    if (Il2CppObject* rb = VrbBody(n->key); UAlive(rb) && NU.mEdge) {  // let go of a little above the palm: down onto it
-        const Vec3 e = EdgeOf(rb, {at.px, at.py, at.pz}, {hand.px, hand.py, hand.pz});
-        if (const float gap = e.y - hand.py - 0.025f; gap > 0 && gap < 0.2f) at.py -= gap;
-    }
-    HandCarry c;
-    c.id = id, c.rel = PoseRel(hand, at), c.up = QRot(QInv({hand.qx, hand.qy, hand.qz, hand.qw}), {0, 1, 0}), c.was = {hand.px, hand.py, hand.pz};
-    g_carry[h] = c;
+    if (Il2CppObject* rb = VrbBody(n->key); UAlive(rb)) RbSetVec(H.mRbLinVel, rb, VAdd(HrMost(g_handGoes[h].v, 4.f), HrMost(v, 6.f), 1.f)), RbSetVec(H.mRbAngVel, rb, {0, 0, 0});
     n->dirty = true;
     static int logs = 0;
-    if (LogMore(logs, 20)) NLOG("your friend set %s on your %s hand: yours now, it lies there until you tip or close it (120)", NN(*n), h ? "right" : "left");
+    if (LogMore(logs, 20)) NLOG("your friend laid %s on your %s hand: yours now, your hand holds it up (120)", NN(*n), h ? "right" : "left");
 }
 static void OnSlotMsg(const std::string& msg) {
     Rd r(msg);
@@ -198,10 +187,12 @@ static void SlotsFrame(double now) {
         if (!BU.tried) return;
         SO.tried = true;
         if (Il2CppClass* P = FindClass("Footlong", "Pocket")) SO.mStore = FindMethod(P, "Store", 4), SO.mCan = FindMethod(P, "CanStore", 2);
+        if (H.Rigidbody) SO.mMiddle = FindMethod(H.Rigidbody, "get_worldCenterOfMass", 0);
         SO.ok = SO.mStore && SO.mCan && BU.ok && AV.offStorable && AV.offWornInst && NA.pocketType;
         LOG("things into each other's pockets: %s (134)", SO.ok ? "available" : "missing");
     }
     if (!SO.ok || !UAlive(g_netPlayer)) return;
+    HandsGo(now);
     for (size_t i = g_slotWants.size(); i-- > 0;) {
         const SlotWant w = g_slotWants[i];
         Who who(w.who);
@@ -214,6 +205,11 @@ static void SlotsFrame(double now) {
     if (g_handGift.id && now > g_handGift.till) {  // they didn't take it: it falls
         if (NetItem* n = NetById(g_handGift.id); n && n->mine && !n->heldLocal && UAlive(n->key)) SetVrbKinematic(n->key, false);
         g_handGift = {};
+    }
+    for (auto& l : g_letGo) {
+        NetItem* n = l.id && now < l.till ? NetById(l.id) : nullptr;
+        Il2CppObject *in, *by;
+        if (!n || !n->mine || n->heldLocal || !UAlive(n->key) || HostOf(*n) || StoredIn(n->key, &in, &by) || HandGiftTry(*n, now)) l = {};
     }
     if (!PieceOn("SLOTPUT_OFF")) return;
     for (int h = 0; h < 2; h++) {
@@ -232,7 +228,10 @@ static void SlotsFrame(double now) {
         Il2CppObject *in, *by;
         SlotWant w;
         if (!n || !n->mine || n->heldLocal || !UAlive(n->key) || HostOf(*n) || StoredIn(n->key, &in, &by)) continue;
-        if (!SlotsAny() || !SlotFor(*n, h, &w)) { HandGiftTry(*n, h, now); continue; }
+        if (!SlotsAny() || !SlotFor(*n, h, &w)) {
+            for (auto& l : g_letGo) if (l.till < now || l.id == id) { l = {id, now + 2}; break; }
+            continue;
+        }
         Wr m;
         m.u8(kNmSlot), m.u8(1), m.u8(w.slot), m.u32(w.hash), m.u8(w.pocket), m.u32(id);
         To to(w.who);
