@@ -44,6 +44,8 @@ static MaprUpdateFn orig_MaprUpdate = nullptr;
 static Il2CppObject* MaprLevelOf(Il2CppObject* fac);
 static Vec3 MaprFeet();
 
+static float g_maprZoom[kMaxPlayers] = {};  // each friend's, on the Mapr they hold; 0: never heard
+static void MaprTellZoom(float z);
 static void MaprSetOn(Il2CppObject* self, bool on) {
     void* a[1] = {&on};
     SafeCall(MS.mSetOn, self, a, "switching the friend's Mapr");
@@ -70,7 +72,9 @@ static void hk_MaprUpdate(Il2CppObject* self, const MethodInfo* mi) {
     if (!s->theirs || here || s->bad) {
         if (s->shown && !here) MaprSetOn(self, false);  // taken by you: the game has just switched it on itself
         s->shown = false;
-        return orig_MaprUpdate(self, mi);
+        orig_MaprUpdate(self, mi);
+        if (Il2CppObject* map = here && !s->theirs ? RefAt(self, MS.offMap) : nullptr; UAlive(map)) MaprTellZoom(*(float*)((char*)map + MS.offZoom));
+        return;
     }
     Il2CppObject* map = RefAt(self, MS.offMap);
     if (!UAlive(map)) return;
@@ -81,6 +85,7 @@ static void hk_MaprUpdate(Il2CppObject* self, const MethodInfo* mi) {
         if (LogMore(said, 10)) LOG("map: your friend holds their Mapr: its map shows here too");
     }
     *(bool*)((char*)self + MS.offLoaded) = true;  // its sound for a loaded map is the friend's game's to play
+    if (g_maprZoom[g_who] > 0 && PieceOn("MAPRZOOM_OFF")) *(float*)((char*)map + MS.offZoom) = g_maprZoom[g_who];  // UpdateMapInteraction keeps it within the map's own bounds
     bool no = false;
     int zoom = 0;
     void* a[2] = {&no, &zoom};
@@ -193,6 +198,7 @@ static Il2CppObject* MaprTransform(Il2CppObject* comp) { return CallObj0(H.mComp
 
 // 173: one colour for each seat, the same in every game
 static const Color kSeatColor[kMaxPlayers] = {{0.48f, 0.7f, 0.92f, 1.f}, {0.93f, 0.69f, 0.45f, 1.f}, {0.55f, 0.82f, 0.56f, 1.f}, {0.89f, 0.6f, 0.79f, 1.f}};  // the host blue, then orange, green, pink
+static const Color kSeatBold[kMaxPlayers] = {{0.28f, 0.6f, 1.f, 1.f}, {1.f, 0.58f, 0.16f, 1.f}, {0.36f, 0.9f, 0.36f, 1.f}, {1.f, 0.42f, 0.8f, 1.f}};
 static bool SeatColorsOn() { return PieceOn("MAPRCOLOR_OFF"); }
 static std::string SeatHex(int number) {
     const Color& c = kSeatColor[number & (kMaxPlayers - 1)];
@@ -206,7 +212,7 @@ static void MaprPaint(Il2CppObject* rend, int number) {  // a material of its ow
     if (!tried) tried = true, mMat = FindMethod(FindClass("UnityEngine", "Renderer"), "get_material", 0), mHas = U.Material ? FindMethod(U.Material, "HasProperty", 1, "System.String") : nullptr;
     Il2CppObject* mat = SeatColorsOn() && mMat && U.mSetColorByName && UAlive(rend) ? SafeInvoke(mMat, rend, nullptr, "a player's colour on the map") : nullptr;
     if (!UAlive(mat)) return;
-    Color c = kSeatColor[number & (kMaxPlayers - 1)];
+    Color c = kSeatBold[number & (kMaxPlayers - 1)];
     int took = 0;
     for (const char* name : {"_BaseColor", "_Color", "_TintColor", "_EmissionColor", "_MainColor"}) {
         Il2CppString* s = il2cpp_string_new(name);
@@ -354,10 +360,25 @@ static void MaprSendCells(int32_t seed, uint32_t stage) {
     if (LogMore(g_mc.sends, 6)) LOG("map: told your friend the %d parts of this level you have explored", (int)g_mc.mine.size());
 }
 
+static void MaprTellZoom(float z) {  // kind 1: how far you've zoomed, while you hold yours
+    static float was = 0;
+    static double at = -10;
+    const double now = NowSec();
+    if (!SaneF(z) || !(z > 0) || !PieceOn("MAPRZOOM_OFF") || now - at < (fabsf(z - was) > 0.01f * z ? 0.08 : 3.0)) return;
+    was = z, at = now;
+    Wr w;
+    w.u8(kNmMapr), w.u8(1), w.u8((uint8_t)MyNumber()), w.f(z), w.f(0);
+    EachFriend([&] { if (PeerLive()) { To to(g_who); MsgSend(w.s); } });
+}
 // NM 43 from the friend (its first byte already read)
 static void OnMaprMsg(Rd& r) {
     uint8_t kind = r.u8();
     r.u8();
+    if (kind == 1) {
+        const float z = r.f();
+        if (!r.bad && SaneF(z) && z > 0 && z < 1000.f) g_maprZoom[g_who] = z;
+        return;
+    }
     int32_t seed = (int32_t)r.u32();
     uint32_t stage = r.u32();
     uint16_t n = r.u16();

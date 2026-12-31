@@ -261,6 +261,15 @@ static bool WcSeatThere(int k) {  // somebody else's, whoever hosts
 static std::string WcCut(const std::string& s, float wide) {  // the letters are 4 high, 0.46 of that wide on average
     return CoopPlain(s, (size_t)std::max(4.f, wide / 1.95f));
 }
+// : too long for its room it's written smaller first, and only then cut
+static std::string WcFit(const std::string& s, float wide) {
+    const float room = wide / 1.95f, n = (float)CoopPlain(s, 80).size();
+    if (n <= room || !PieceOn("LISTFIT_OFF")) return WcCut(s, wide);
+    const float size = fmaxf(2.8f, 4.f * room / n);
+    char t[24];
+    snprintf(t, sizeof(t), "<size=%.2f>", size);
+    return t + CoopPlain(s, (size_t)(room * 4.f / size)) + "</size>";
+}
 struct WcPage {
     std::vector<WcLine> v;
     float y = 45;  // the next line's upper edge
@@ -371,7 +380,7 @@ static void WcMain(WcPage& p) {
     const float high = std::min(9.f, (p.y + 35) / std::max<size_t>(rows.size(), 1) - 1);
     for (auto& r : rows) {
         const bool open = !r.me && (host ? WcSeatIn(r.seat) : !VoiceOff() || FriendSeat(r.seat) != FA_NO), quiet = !r.me && VoiceMuted(r.seat);
-        const std::string place = r.place.empty() && !r.me ? TX("On the way") : WcCut(TextPlace(r.place), 46);
+        const std::string place = r.place.empty() && !r.me ? TX("On the way") : WcFit(TextPlace(r.place), std::max(46.f, 78.f - 1.95f * (float)std::min<size_t>(r.name.size() + (r.me ? 6 : quiet ? 8 : 0), 20)));
         p.line(!open ? WK_ROW : FriendSeat(r.seat) == FA_WANTS ? WK_GO : WK_BUTTON, open ? WB_SEAT0 + r.seat : WB_NONE, WcInColor(r.seat, r.me ? TF("{1} (you)", {WcCut(r.name, 28)}) : quiet ? TF("{1} (muted)", {WcCut(r.name, 24)}) : WcCut(r.name, 40)), place + (open ? "  >" : ""), high);
     }
     p.foot(WK_BUTTON, WB_SET, TX("Settings"), -1), p.foot(WK_RED, WB_LEAVE, host ? TX("Close Lobby") : TX("Leave"), 1);
