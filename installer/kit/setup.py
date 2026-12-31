@@ -6,6 +6,7 @@ H3VR2 and puts it in Venture's game folder. The original is kept in clean\\.
 import filecmp
 import glob
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -13,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.request
 import zipfile
 from contextlib import suppress
 
@@ -410,6 +412,129 @@ def install(new_apk, folder, plan):
         if not keep_stage:
             shutil.rmtree(stage, ignore_errors=True)
 
+# ==== the newest mod ====
+# An installer from last month would put last month's mod in
+SITE = os.environ.get("H3LINKED_SITE") or "https://h3linked.pages.dev/mod/"
+UPDATE_KEY = bytes.fromhex("5f156b363905e078559c864ef07f286f926220373f389634a3765eab1f7ac501")  # (source/src/update_key.h: it only checks)
+_P = 2**255 - 19
+_L = 2**252 + 27742317777372353535851937790883648493
+_D = -121665 * pow(121666, _P - 2, _P) % _P
+
+def _point(b):
+    """A point of the curve from its 32 bytes, or None."""
+    y = int.from_bytes(b, "little") & (1 << 255) - 1
+    if y >= _P:
+        return None
+    x2 = (y * y - 1) * pow(_D * y * y + 1, _P - 2, _P) % _P
+    x = pow(x2, (_P + 3) // 8, _P)
+    if (x * x - x2) % _P:
+        x = x * pow(2, (_P - 1) // 4, _P) % _P
+    if (x * x - x2) % _P:
+        return None
+    if x & 1 != b[31] >> 7:
+        x = _P - x
+    return x, y, 1, x * y % _P
+
+def _add(a, b):
+    p, q = (a[1] - a[0]) * (b[1] - b[0]) % _P, (a[1] + a[0]) * (b[1] + b[0]) % _P
+    r, s = 2 * a[3] * b[3] * _D % _P, 2 * a[2] * b[2] % _P
+    e, f, g, h = q - p, s - r, s + r, q + p
+    return e * f % _P, g * h % _P, f * g % _P, e * h % _P
+
+def _times(n, a):
+    out = (0, 1, 1, 0)
+    while n:
+        if n & 1:
+            out = _add(out, a)
+        a, n = _add(a, a), n >> 1
+    return out
+
+def signed_by_us(sig, message, key=UPDATE_KEY):
+    """Monocypher's crypto_eddsa_check: Ed25519 with BLAKE2b."""
+    a, r, s = _point(key), _point(sig[:32]), int.from_bytes(sig[32:], "little")
+    if len(sig) != 64 or a is None or r is None or s >= _L:
+        return False
+    h = int.from_bytes(hashlib.blake2b(sig[:32] + key + message).digest(), "little") % _L
+    base = _point((4 * pow(5, _P - 2, _P) % _P).to_bytes(32, "little"))
+    x, y = _times(s, base), _add(r, _times(h, a))
+    return (x[0] * y[2] - y[0] * x[2]) % _P == 0 and (x[1] * y[2] - y[1] * x[2]) % _P == 0
+
+def numbers(version):
+    m = re.fullmatch(r"(\d{1,4})\.(\d{1,4})\.(\d{1,4})", version)
+    return tuple(map(int, m.groups())) if m else None
+
+def opened(update):
+    """The library in an update.so and its version, or None: not whole, or not signed by us."""
+    lib, tail = update[:-96], update[-96:]
+    if len(lib) < 200 * 1024 or not lib.startswith(b"\x7fELF") or tail[16:24] != b"H3LUPDT1":
+        return None
+    version = tail[:16].rstrip(b"\0").decode("ascii", "replace")
+    said = hashlib.blake2b(b"H3-Linked update 1" + tail[:16] + hashlib.blake2b(lib).digest()).digest()
+    return (lib, version) if numbers(version) and signed_by_us(tail[32:], said) else None
+
+def fetch(name, most):
+    """Windows' own curl (there since 2018) knows Windows' certificates; this Python's own check fails on some PCs ("certificate has expired")."""
+    curl = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "curl.exe")
+    if os.path.isfile(curl):
+        r = subprocess.run([curl, "-fsSL", "--connect-timeout", "8", "--max-time", "120", "--max-filesize", str(most), "-A", "H3-Linked setup", SITE + name], capture_output=True, stdin=subprocess.DEVNULL,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if r.returncode:
+            raise ValueError("curl " + str(r.returncode))
+        data = r.stdout
+    else:
+        with urllib.request.urlopen(urllib.request.Request(SITE + name, headers={"User-Agent": "H3-Linked setup"}), timeout=15) as r:
+            data = r.read(most + 1)
+    if len(data) > most:
+        raise ValueError("too big")
+    return data
+
+def newest_mod():
+    """The newest public mod into libs\\, if this kit has an older one. True: it did."""
+    path = os.path.join(HERE, "libs", "libh3coop.so")
+    try:
+        with open(path, "rb") as f:
+            have = f.read()
+        mine_is = re.search(rb"H3Coop/(\d+\.\d+\.\d+)", have)
+        if b"public version: only" not in have or not mine_is:
+            return False  # (the players' own testing version stays what it is)
+        there = json.loads(fetch("update.json", 4096))
+        if numbers(there["version"]) <= numbers(mine_is.group(1).decode()):
+            return False
+        print(f"Getting H3-Linked {there['version']}...")
+        got = opened(fetch("update.so?v=" + there["version"], 24 << 20))
+        if not got or got[1] != there["version"]:
+            print("The newest version didn't arrive whole. The one in this installer goes in; it updates itself later.")
+            return False
+        with open(path + ".new", "wb") as f:
+            f.write(got[0])
+        os.replace(path + ".new", path)
+        return True
+    except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+        return False  # (no internet: the mod updates itself later)
+
+# ==== after an update of the game (presence/after.cs) ====
+def note_build(folder, build):
+    """Where the mod went in, for the small program that notices when Venture has a newer H3VR2."""
+    base = os.environ.get("LOCALAPPDATA")
+    if not base:
+        return
+    try:
+        os.makedirs(os.path.join(base, "H3-Linked"), exist_ok=True)
+        path = os.path.join(base, "H3-Linked", "game.txt")
+        with open(path + ".new", "w", encoding="utf-8", newline="\n") as f:
+            f.write(f"kit={HERE}\ngames={os.path.dirname(os.path.abspath(folder))}\nbuild={build}\n")
+        os.replace(path + ".new", path)
+    except OSError:
+        pass  # (then nobody asks after the next update)
+
+def look():
+    """setup.py --look: the newest whole H3VR2 from the store, and whether the mod is in it."""
+    found = [b for b in find_builds() if b[3] and b[4]]
+    if not found:
+        return 1
+    print(f"@build {found[-1][0]} {int(is_patched(os.path.join(found[-1][1], PKG + '.apk')))}")
+    return 0
+
 PRESENCE = "H3Linked-Presence.exe"
 
 def presence():
@@ -513,6 +638,7 @@ def main():
         print("\nThis copy of the game already has a mod in it, and the original isn't here.")
         print("Reinstall H3VR2 from the Meta store in Venture, then run setup again.")
         return 1
+    newest_mod()
     build_dir = os.path.join(HERE, "install")
     os.makedirs(build_dir, exist_ok=True)
     out_apk = os.path.join(build_dir, "h3coop-mine.apk")
@@ -521,6 +647,7 @@ def main():
     sys.argv = ["patch_apk.py"] + args
     patch_apk.main()
     install(out_apk, folder, plan)
+    note_build(folder, vc)
     clean_old()
     presence()
 
@@ -538,7 +665,7 @@ def main():
 
 if __name__ == "__main__":
     try:
-        rc = main()
+        rc = look() if sys.argv[1:] == ["--look"] else main()
     except SystemExit as e:
         rc = e.code if isinstance(e.code, int) else 1
         if e.code not in (0, None) and not isinstance(e.code, int):
@@ -546,6 +673,6 @@ if __name__ == "__main__":
     except Exception as e:
         print("\nSomething went wrong:", e)
         rc = 1
-    if not WINDOW:
+    if not WINDOW and sys.argv[1:] != ["--look"]:
         input("\nPress Enter to close...")
     sys.exit(rc or 0)
