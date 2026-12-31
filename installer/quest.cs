@@ -254,6 +254,18 @@ namespace H3Coop
             return s;
         }
 
+        // The game isn't there for "pm path". That only looks into the headset's main account, so: what is there instead, for a game that was put on by hand
+        string Missing()
+        {
+            if (Regex.IsMatch(dev.Run("dumpsys package " + Apk.Pkg + " | grep -E '^ *User [0-9]+:.* installed=true'").Out, @"User \d+:"))
+                return "H3VR2 is on this headset, but only in another account. H3-Linked needs it in the main one, the account the headset was set up with. Switch to that account, install H3VR2 there, start it once, then try again.";
+            if (dev.Run("ls " + Q(Obb)).Out.Contains(".hdog")) return "H3VR2's data is on this headset, but the game itself isn't installed. Install the game too, start it once, then try again.";
+            List<string> near = new List<string>();
+            foreach (Match m in Regex.Matches(dev.Run("pm list packages | grep -iE 'h3vr|rustltd|footlong'").Out, @"^package:([\w.]+)", RegexOptions.Multiline)) if (m.Groups[1].Value != Apk.Pkg) near.Add(m.Groups[1].Value);
+            if (near.Count > 0) return "This headset has " + string.Join(" and ", near) + ", which isn't the H3VR2 that H3-Linked goes into (" + Apk.Pkg + "). Install that one, start it once, then try again.";
+            return "H3VR2 isn't on this headset. Install it first, start it once, then try again. If you do have it, send us a picture of this on our Discord.";
+        }
+
         string NewFile(string name, string ext)
         {
             string dir = Keep;
@@ -442,7 +454,7 @@ namespace H3Coop
         {
             State s = Look();
             if (s.Leftover) throw new Stop("An earlier try stopped halfway. Your save is safe on the headset. Press Put back first.");
-            if (!s.Installed) throw new Stop("H3VR2 isn't on this headset. Install it, start it once, then try again.");
+            if (!s.Installed) throw new Stop(Missing());
             if (s.Apks.Count > 1) throw new Stop("The game is on this headset in several pieces, which this can't handle yet. Please tell us. Nothing was changed.");
             if (!mod.Builds.Contains(s.Build) && !ui.Ask("This headset has game version " + s.Build + ", but H3-Linked " + mod.Version + " was made for " + string.Join(" or ", mod.Builds) + ". Everybody needs the same version, or you can't play together.\n\nGo on anyway?"))
                 throw new Stop(Unchanged);
