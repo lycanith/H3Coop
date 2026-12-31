@@ -258,7 +258,7 @@ static void ChipButtonsFrame() {
         g_chipBtns.erase(g_chipBtns.begin() + i);
     }
     for (auto& n : g_net) {
-        if (n.mine || n.lookalike || !UAlive(n.key)) continue;
+        if (n.mine || n.lookalike || !UAlive(n.key) || (Crowded() && PlainRound(n.key))) continue;
         bool known = false;
         for (auto& b : g_chipBtns) known |= b.id == n.id;
         if (known) continue;

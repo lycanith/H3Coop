@@ -84,6 +84,7 @@ struct NetItem {
         float theirs = 0; double theirsAt = -1e9, heldTill = -1e9; };  // your hand turns it: what they say of it, 120
     std::vector<Thread> threads;  // 81: what's screwed onto it
     int threadBodies = -1;  // which bodies that list was made from: ThreadsSeen
+    double gapSince = 0;                     // follower: its rounds should be drawn and aren't, since
     int lastBodies = -1, lastAttached = -1;  // how many bodies are stuck to it; how many aren't magazines we share
     uint32_t lastJsonHash = 0;   // last snapshot sent; follower: the one the copy was made from
     std::vector<GcHandle> stuckNow;  // bodies stuck to it last frame (to notice one falling off)
@@ -108,6 +109,7 @@ struct NetItem {
     Pose rel = {};               // the same, smoothed
     Pose cur = {};               // where our copy is in the world
     uint32_t placedFrame = 0;
+    bool idles = false;            // follower: one of many, lies still: not looked at in this picture (Crowded)
     double lastPoseRecv = 0, lastWant = -1e9;
     std::string pending;         // newer snapshot not applied yet
     std::vector<std::pair<uint32_t, uint32_t>> pendingKids;  // items of their own inside it: id, name
@@ -302,7 +304,23 @@ static void* CoupledMags(Il2CppObject* key) {  // Magazine[], in the same order 
     Il2CppObject* go = NA.magazineType && NA.coupledType ? KeyGo(key) : nullptr;
     return UAlive(go) && UAlive(GetComponent(go, NA.coupledType)) ? GetComponentsDeep(go, NA.magazineType) : nullptr;
 }
+// 0.74[R] 738 shared things, 621 of them loose rounds
+static bool PieceOn(const char* off);
+static bool CrowdOn() { return PieceOn("CROWD_OFF"); }
+static bool Crowded() { return g_net.size() > 150 && CrowdOn(); }
+static const uint32_t kCrowdTurn = 6;
+static bool IsRoundGo(Il2CppObject* go);  // actions.inc
+static bool PlainRound(Il2CppObject* key) {  // known by the object and the engine's own one behind it: another thing at the same place in memory is asked anew
+    static struct { Il2CppObject* key; void* native; bool is; } known[2048];
+    if (!key || !U.cachedPtrOffset) return false;
+    void* native = *(void**)((char*)key + U.cachedPtrOffset);
+    if (!native) return false;
+    auto& k = known[((uint64_t)(uintptr_t)key * 0x9E3779B97F4A7C15ull) >> 53];
+    if (k.key != key || k.native != native) k = {key, native, IsRoundGo(KeyGo(key))};
+    return k.is;
+}
 static Il2CppObject* MagOf(Il2CppObject* key) {  // its Magazine script, when it is one (of a pair: the one in a gun, else the first)
+    if (Crowded() && PlainRound(key)) return nullptr;
     Il2CppObject* go = NA.magazineType ? KeyGo(key) : nullptr;
     Il2CppObject* m = UAlive(go) ? GetComponent(go, NA.magazineType) : nullptr;
     if (UAlive(m)) return m;
@@ -2197,9 +2215,12 @@ static void MoveMirror(NetItem& n, double now, float dt) {
     bool live = false;  // they're sending them: what they don't show isn't there
     for (auto& m : n.mirror) live |= now - m.at < (RateOn() ? kPartsHold : 0.6);
     live = live && !n.stored;
+    const char* gap = nullptr;
+    int drawn = 0;
     for (auto& m : n.mirror) {
         Il2CppObject* disp = m.disp ? il2cpp_gchandle_get_target(m.disp) : nullptr;
         Il2CppObject* go = disp ? DisplayGo0(disp) : nullptr;
+        if (live && m.on && m.onMag && !mag) gap = "its magazine can't be told";
         if (!live || !m.on || !m.def || RoundLed(n, (size_t)(&m - n.mirror.data())) || LoadHandHides(n, (size_t)(&m - n.mirror.data())) || (m.onMag && !mag) || now - m.at > (RateOn() ? kPartsHold : 0.6)) {
             if (go && m.shown) SetActive(go, false);
             m.shown = m.curInit = false;
@@ -2207,7 +2228,7 @@ static void MoveMirror(NetItem& n, double now, float dt) {
         }
         if (!disp || m.shownDef != m.def || m.shownFired != m.fired) {
             Il2CppObject* rd = MakeRound(m.def, m.fired);
-            if (!rd) continue;
+            if (!rd) { gap = "that kind of round isn't known here yet"; continue; }
             void* a2[1] = {rd};
             if (!disp) {
                 disp = il2cpp_object_new(NA.RoundDisplay);
@@ -2222,17 +2243,28 @@ static void MoveMirror(NetItem& n, double now, float dt) {
             go = DisplayGo0(disp);
             m.shown = go && GoActive(go);
         }
-        if (!go) continue;
+        if (!go) { gap = "it couldn't be drawn"; continue; }
         if (!m.shown) SetActive(go, true);
-        m.shown = true;
+        m.shown = true, drawn++;
         m.cur = m.curInit ? Lerp(m.cur, m.rel, a) : m.rel;
         m.curInit = true;
         Pose w = PoseMul(m.onMag ? inMag : base, m.cur);
         SetPosRot(CallObj0(U.mGoGetTransform, go), {w.px, w.py, w.pz}, {w.qx, w.qy, w.qz, w.qw});
     }
+    // Then nobody drew any
+    if (live && !drawn && !gap) for (auto& l : n.rounds) if (!l.empty()) gap = "none was told";
+    if (!gap || !live) n.gapSince = 0;
+    else if (!n.gapSince) n.gapSince = now;
+    const bool own = gap && now - n.gapSince > 0.3 && PieceOn("ROUNDGAP_OFF");
+    if (own) {
+        for (auto& m : n.mirror) if (Il2CppObject *disp = m.shown && m.disp ? il2cpp_gchandle_get_target(m.disp) : nullptr, *go = disp ? DisplayGo0(disp) : nullptr; go) SetActive(go, false), m.shown = m.curInit = false;
+        static int logs = 0;
+        if (n.ownHidden && LogMore(logs, 30)) NLOG("the rounds in your friend's %s wouldn't have been seen (%s): its own are shown", NN(n), gap);
+    }
     // the copy's own (not moving with the friend's slide): off meanwhile
-    if (live || n.ownHidden) HideOwnDisplays(n, live);
-    n.ownHidden = live;
+    const bool off = live && !own;
+    if (off || n.ownHidden) HideOwnDisplays(n, off);
+    n.ownHidden = off;
 }
 
 static void MirrorLate() {  // at the end of a picture: the gun or its magazine was put somewhere else since (latehand.inc)
@@ -3338,6 +3370,7 @@ static void OnPlaceMsg(const std::string& msg);  // vendo.inc
 static void OnPuppetMsg(const std::string& msg);  // puppet.inc
 static void OnGripBits(const std::string& msg);   // gamegrip.inc
 static void OnBubbles(const std::string& msg);    // bubbles.inc
+static void OnCorpseMsg(const std::string& msg);  // corpse.inc
 static void OnHostSetMsg(const std::string& msg);  // hostset.inc
 static void OnNameMsg(const std::string& msg);  // lobby.inc
 static void OnWhereMsg(const std::string& msg);  // wristlobby.inc
@@ -3348,6 +3381,7 @@ static void OnFriendMsg(const std::string& msg);  // friends.inc
 static void ReadMessage(const std::string& msg) {
     if (!msg.empty() && (uint8_t)msg[0] == 70) return OnNameMsg(msg);  // 128: what the other player is called
     if (!msg.empty() && (uint8_t)msg[0] == 64) return OnFriendMsg(msg);  // 170: becoming friends
+    if (!msg.empty() && (uint8_t)msg[0] == 65) return OnCorpseMsg(msg);  // 167: the body of who died
     if (!msg.empty() && (uint8_t)msg[0] == 63) return OnBubbles(msg);  // 168: the bubbles of what they wear
     if (!msg.empty() && (uint8_t)msg[0] == 62) return OnGripBits(msg);  // which grips of their gun can be taken now
     if (!msg.empty() && ((uint8_t)msg[0] == 58 || (uint8_t)msg[0] == 59)) return OnPuppetMsg(msg);  // the friend's hand as a real one, puppet.inc
@@ -4647,7 +4681,7 @@ static void BunchRounds() {
 }
 static const double kSpread = 0.001;  // s: once a frame has spent this on making or writing down items, the next frame goes on
 static void OwnItems(double now) {
-    BunchRounds();
+    { TIMED_D("items: yours, bunches"); BunchRounds(); }
     for (size_t i = 0; i < g_net.size();) {
         NetItem& n = g_net[i];
         if (!n.mine || UAlive(n.key)) {
@@ -4664,8 +4698,8 @@ static void OwnItems(double now) {
     std::vector<std::pair<Il2CppObject*, uint32_t>> off;
     std::vector<Il2CppObject*> withNew;
     for (auto& n : g_net) {
-        if (!n.mine || KeyVrb(n.key) != n.key) continue;
-        if (!n.heldLocal && (g_netFrameNo + n.id) % 4) continue;  // what just lies there: now and then
+        if (!n.mine || (!n.heldLocal && (g_netFrameNo + n.id) % 4)) continue;  // what just lies there: now and then
+        if (KeyVrb(n.key) != n.key) continue;
         Il2CppObject* stuck[16];
         int ns = StuckBodies(n.key, stuck, 16);
         for (GcHandle h : n.stuckNow) {
@@ -4706,8 +4740,11 @@ static void OwnItems(double now) {
     AnnounceNew(ids);
     FoldAttachments(now);
     double saving = 0;  // s: writing one down takes the game 1 to 3 ms
+    const bool crowd = Crowded();
     for (auto& n : g_net) {
         if (!n.mine) continue;
+        if (crowd && (g_netFrameNo + n.id) % kCrowdTurn && !n.heldLocal && !n.dirty && !n.partsAway && n.nadeKind < 0 && n.lastKind == NK_WORLD && now - n.lastMoved > 1 && now - n.partsBackAt > 1.5 && now - n.fed > 1.5 &&
+            g_held[0].vrb != n.key && g_held[1].vrb != n.key) continue;
         Il2CppObject* root = KeyVrb(n.key);
         bool settling = false;  // something may only be off it for a moment: it's told when that's clear
         for (auto& w : g_offLater) settling |= w.from == n.id && IsAttachment(il2cpp_gchandle_get_target(w.h));
@@ -5226,10 +5263,16 @@ static void FriendBladesFrame(double now) {
 
 static std::unordered_map<uint32_t, double> g_usedHere;  // the friend's items in a recycler here, and when last seen (world.inc)
 
+static bool RestsTheirs(const NetItem& n, double now) {  // lies where it lay, and nothing new was heard of it
+    return n.kind == NK_WORLD && n.curKind == NK_WORLD && n.init && !n.stored && !n.lookalike && !n.nudge.free && !n.noGrab && !n.ride && n.nadeKind < 0 && n.pending.empty() && !n.roundsDirty && n.mirror.empty() && n.chambers.empty() &&
+           !(n.unplaced > 0) && now - n.nudgeStill > 1 && now - n.madeAt > 3 && now - n.eatenAt > 3 && UAlive(n.key);
+}
 static void FriendItems(double now, float dt) {
+    if (Crowded()) for (auto& n : g_net) n.idles = !n.mine && (g_netFrameNo + n.id) % kCrowdTurn && RestsTheirs(n, now);
+    else for (auto& n : g_net) n.idles = false;
     double making = 0;  // s, this frame
     for (auto& n : g_net) {
-        if (n.mine) continue;
+        if (n.mine || n.idles) continue;
         Who who(n.who);
         // a new snapshot: at once when an attachment came on or off, else when it's out of their hands
         static const bool chipWaits = !TEST_SWITCH("CHIPKEEP_OFF");
@@ -5247,14 +5290,14 @@ static void FriendItems(double now, float dt) {
         }
     }
     for (auto& n : g_net)
-        if (!n.mine) {
+        if (!n.mine && !n.idles) {
             Who who(n.who);
             FollowNade(n), PlaceCopy(n, dt, 0);
         }
-    NudgeKids();
-    SettleFrame(NowSec());
+    { TIMED_D("items: theirs, what's in them"); NudgeKids(); }
+    { TIMED_D("items: theirs, settling"); SettleFrame(NowSec()); }
     for (auto& n : g_net) {  // what's in their hands or on them can't be grabbed (only changed when that changes)
-        if (n.mine || n.lookalike) continue;
+        if (n.mine || n.lookalike || n.idles) continue;
         Who who(n.who);
         bool off = UAlive(n.key) && ((KeptByPeer(n) && !BeltOpen(n)) || VendoKeeps(n));
         // a scope joined to it a moment after it was made: there's a group now that can be grabbed
@@ -5262,7 +5305,7 @@ static void FriendItems(double now, float dt) {
         if (regrouped || PartnerStale(n) || off != n.noGrab || (off && n.noGrabKey != n.key) || (!off && UAlive(n.key) && n.reachKey != n.key)) SetGrabbable(n, !off, true);
     }
     for (auto& n : g_net) {
-        if (n.mine || n.lookalike || !UAlive(n.key)) continue;
+        if (n.mine || n.idles || n.lookalike || !UAlive(n.key)) continue;
         Who who(n.who);
         // while they press rounds out, ours are only models that follow theirs
         if (n.roundsDirty && (!n.ownHidden || now - n.roundsAt > 0.5 || now - n.roundsFirst > 3.0)) ApplyRounds(n);
@@ -5274,7 +5317,7 @@ static void FriendItems(double now, float dt) {
         }
         MoveMirror(n, now, dt);
     }
-    LeadsFrame(now, dt);
+    { TIMED_D("items: theirs, led"); LeadsFrame(now, dt); }
 }
 
 // Something lying around by itself: not in a pocket or a gun, not an enemy's, not shared yet
@@ -5599,17 +5642,17 @@ static void NetFrame(Il2CppObject* player, uint32_t scene, float dt) {
     if (!Staged(3)) return;  // 170: only in the first frames with somebody
     LooseLootFrame(scene, now);
     { TIMED_D("items: what you wear"); if (player) ShareWorn(player, now); }
-    TakeJoined();
+    { TIMED_D("items: joined"); TakeJoined(); }
     { TIMED_D("items: loading"); LoadingFrame(now); }
-    NoteGiven(now);
+    { TIMED_D("items: given"); NoteGiven(now); }
     for (auto& n : g_net)  // a grab nobody has answered: it or the answer was lost when a game connected anew
         if (Unanswered(n) && now - n.claimSaid > 1.0) n.claimSaid = now, SendSmall(NM_CLAIM, n.id, n.epoch);
     { TIMED_D("items: yours"); OwnItems(now); }
     if (!Staged(4)) return;
     LeftoversFrame(now);
     { TIMED_D("items: carrying"); CarryFrame(now); }
-    SendNetPoses();
-    NudgeFrame(now);
+    { TIMED_D("items: places sent"); SendNetPoses(); }
+    { TIMED_D("items: pushing"); NudgeFrame(now); }
     { TIMED_D("items: held"); HeldFrame(now, dt); }
     if (!Staged(5)) return;
     { TIMED_D("items: hands"); HandBodyFrame(now); }
