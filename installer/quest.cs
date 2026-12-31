@@ -223,6 +223,16 @@ namespace H3Coop
         void Must(string cmd, string what) { Answer a = dev.Run(cmd); if (a.Code != 0) throw new Stop(what + " didn't work: " + (a.Out.Trim().Length > 0 ? a.Out.Trim() : "no answer")); }
         long SizeOf(string p) { long n; return long.TryParse(dev.Run("stat -c %s " + Q(p)).Out.Trim(), out n) ? n : -1; }
 
+        bool IsDir(string p) { return dev.Run("[ -d " + Q(p) + " ]").Code == 0; }
+        // How big it is; of a folder: every file in it, with its size
+        string Whole(string p, bool folder)
+        {
+            if (!folder) return SizeOf(p).ToString();
+            Answer a = dev.Run("cd " + Q(p) + " && find . -type f -exec stat -c '%s %n' {} + | sort");
+            if (a.Code != 0) throw new Stop("Looking into a folder didn't work: " + a.Out.Trim());
+            return a.Out.Trim();
+        }
+
         public State Look()
         {
             State s = new State();
@@ -345,12 +355,17 @@ namespace H3Coop
                     string name = l.Trim();
                     if (name.Length == 0) continue;
                     string from = BackObb + "/" + name, to = Obb + "/" + name, part = Obb + "/h3coop-part.tmp";
-                    long size = SizeOf(from);
-                    if (Exists(to)) { kept |= SizeOf(to) != size; continue; }   // copied before, or the store brought it again
-                    Must("cp " + Q(from) + " " + Q(part), "Putting the game data back");
-                    if (SizeOf(part) != size) throw new Stop("The game data wasn't copied whole. Nothing was lost. Press Put back again.");
+                    if (name == "h3coop-part.tmp") continue;   // half a copy of ours, from a try before
+                    // (some headsets have folders in there too, and cp skips those)
+                    bool folder = IsDir(from);
+                    string size = Whole(from, folder);
+                    if (Exists(to)) { kept |= IsDir(to) != folder || Whole(to, folder) != size; continue; }   // copied before, or the store brought it again
+                    Must("rm -rf " + Q(part), "Clearing half a copy");
+                    Must("cp " + (folder ? "-r " : "") + Q(from) + " " + Q(part), "Putting the game data back");
+                    if (Whole(part, folder) != size) throw new Stop("The game data wasn't copied whole. Nothing was lost. Press Put back again.");
                     Must("mv " + Q(part) + " " + Q(to), "Putting the game data back");
                 }
+                dev.Run("rm -rf " + Q(Obb + "/h3coop-part.tmp"));
                 if (kept) ui.Say("The game data is there again (from the store), so that copy is used. The old one stays in " + BackObb + ". You can delete it.", Kind.Warn);
                 else Must("rm -rf " + Q(BackObb), "Clearing the old game data");
             }
