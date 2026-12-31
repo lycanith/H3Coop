@@ -6,7 +6,7 @@ static struct {
     uint32_t from = 0;      // guest: which game of the host's said so
     bool theirs = false;    // ...and what
     bool looked = false, open = false;  // open: a lobby is there
-    const MethodInfo* mLocked = nullptr;
+    const MethodInfo *mLocked = nullptr, *mStrapped = nullptr;
 } g_belt;
 struct BeltTold { uint32_t session = 0, epoch = 0; int told = 0; };  // nothing said is "off"
 static PerFriend<BeltTold> g_beltToldOf;
@@ -56,6 +56,7 @@ static bool BeltPocket(Il2CppObject* storage, bool fresh) {  // may others take 
         g_belt.looked = true;
         Il2CppClass* P = FindClass("Footlong", "Pocket");
         g_belt.mLocked = P ? FindMethod(P, "get_SpawnLocked", 0) : nullptr;
+        g_belt.mStrapped = P ? FindMethod(P, "get_Harnessed", 0) : nullptr;
         if (!g_belt.mLocked) LOG("134: a pocket's spawnlock can't be read: nothing on you can be taken");
     }
     if (!g_belt.mLocked) return false;
@@ -66,8 +67,10 @@ static bool BeltPocket(Il2CppObject* storage, bool fresh) {  // may others take 
     if (!fresh && k.storage == storage && now - k.at < 0.5) return k.open;
     const char* c = il2cpp_class_get_name(il2cpp_object_get_class(storage));
     Il2CppObject* locked = c && !strcmp(c, "Pocket") ? SafeInvoke(g_belt.mLocked, storage, nullptr, "is a pocket spawnlocked") : nullptr;
+    // A gun has no spawnlock: Pocket.Update straps it to its pocket with the very same button
+    const bool strapped = locked && g_belt.mStrapped && PieceOn("BELTSTRAP_OFF") && UAlive(SafeInvoke(g_belt.mStrapped, storage, nullptr, "is a pocket's thing strapped down"));
     k.storage = storage, k.at = now;
-    return k.open = locked && !BoxedTrue(locked) && OnThePlayer(storage);  // no answer: locked
+    return k.open = locked && !BoxedTrue(locked) && !strapped && OnThePlayer(storage);  // no answer: locked
 }
 static bool BeltGiven(NetItem& n) {  // somebody (g_who) reaches for it
     if (!BeltMay() || !n.mine || n.heldLocal || !UAlive(n.key) || HostOf(n) || NadeGoingOff(n) || VendoKeepsMine(n)) return false;
