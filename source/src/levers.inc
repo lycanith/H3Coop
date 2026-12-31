@@ -180,7 +180,7 @@ static void LeverHands(Pose* shown, float dt) {
             *pos = l.shown;
             SafeInvoke(LV.mShow, o, nullptr, "moving a lever");
         }
-        l.glue = on ? fminf(1.f, l.glue + dt / 0.08f) : fmaxf(0.f, l.glue - dt / 0.1f);
+        l.glue = on ? fminf(1.f, l.glue + dt / (PieceOn("HANDNEARCLOCK_OFF") ? 0.04f : 0.08f)) : fmaxf(0.f, l.glue - dt / 0.1f);
         if (on) l.side = l.hand;  // kept while it lets go
         int side = l.side;
         if (l.glue <= 0 || side < 1 || side > 2) continue;

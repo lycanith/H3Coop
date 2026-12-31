@@ -340,7 +340,7 @@ static void LidHands(Pose* shown, float dt) {
         if (!on && l.glue <= 0) continue;
         Il2CppObject* tr = LidPart(l, l.part);
         if (!tr) { l.glue = 0; continue; }
-        l.glue = on ? fminf(1.f, l.glue + dt / 0.08f) : fmaxf(0.f, l.glue - dt / 0.1f);
+        l.glue = on ? fminf(1.f, l.glue + dt / (PieceOn("HANDNEARCLOCK_OFF") ? 0.04f : 0.08f)) : fmaxf(0.f, l.glue - dt / 0.1f);
         if (on) l.side = l.hand;
         if (l.glue <= 0 || l.side < 1 || l.side > 2) continue;
         Pose at = PoseMul(ReadPose(tr), l.rel), &s = shown[l.side];

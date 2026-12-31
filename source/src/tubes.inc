@@ -392,6 +392,7 @@ static void FriendGrinds(bool together) {  // per friend
         apartAt = fmax(apartAt, 0.0);
     }
     bool arriving = together && nowT - togetherSince < 3.0 && !TEST_SWITCH("ARRIVE_OFF");
+    g_grindArrives[g_who] = arriving;
     // They come out of it again without having been elsewhere (put back into the game after dying)
     PER_FRIEND(bool, wasPressed, false);
     PER_FRIEND(double, pressedAt, -1e9);

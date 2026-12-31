@@ -386,6 +386,8 @@ static void ApplyThing(WorldThing& t, uint8_t to) {
 
 // A door changed in this game
 static bool g_doorsTogether = false;  // 25: the friend's head only counts in the same scene
+static bool EndGateDoor(Il2CppObject* door);  // leaks.inc
+static void LeaksFrame(double now, uint32_t level, bool together);
 static bool DoorChangeIsNews(WorldThing& t, Il2CppObject* o, uint8_t was, uint8_t f, double now) {
     if (now - t.flipsSince > 3.0) t.flipsSince = now, t.flips = 0;
     if (++t.flips >= 4 && !t.flapLogged) {
@@ -402,6 +404,7 @@ static bool DoorChangeIsNews(WorldThing& t, Il2CppObject* o, uint8_t was, uint8_
         });
     }
     if (!(shut && (fresh || near))) return true;
+    if (EndGateDoor(o)) return true;  // 176: the gate at the end shuts on whoever is in it
     if (SecHoldsDoor(o)) return true;  // a Sec Weenie shut and locked it: that's news, not to be undone
     static int logs = 0;
     if (LogMore(logs, 10)) LOG(near ? "your game shut the door your friend opened at (%.1f, %.1f, %.1f) while they are in it; it stays open (25)"
@@ -812,6 +815,7 @@ static void WorldFrame(uint32_t scene) {
     { TIMED_D("level: what blows up"); PropsFrame(now, g_w.level, together); }
     { TIMED_D("level: tippy"); TippyFrame(now, g_w.level, together); }
     { TIMED_D("level: ATM"); AtmFrame(now, g_w.level, together); }
+    { TIMED_D("level: nanites"); LeaksFrame(now, g_w.level, together); }
     { TIMED_D("level: alarm buttons"); AlarmBtnFrame(now, g_w.level, together); }
     { TIMED_D("level: weather"); WeatherFrame(now, together); }
     { TIMED_D("level: recyclers"); WatchRecyclers(now); }

@@ -294,3 +294,53 @@ static void KnobFrame(double now) {  // after the holds: let go of
         FreeHandle(k.gp), FreeHandle(k.bolt), k = {};
     }
 }
+// ==== the recoil spring while they work the gun themselves ====
+// Their word tells where parts are and how they're turned, never a scale
+struct TheirSpring { uint32_t id = 0; GcHandle h = 0, b = 0, s = 0; Vec3 full = {1, 1, 1}; double look = 0; bool off = false; };
+static TheirSpring g_theirSprings[6];
+static void SpringFree(TheirSpring& t) {
+    if (Il2CppObject* s = t.off && t.s ? il2cpp_gchandle_get_target(t.s) : nullptr; UAlive(s)) ((void (*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(U.mSetLocalScale))(s, t.full, U.mSetLocalScale);
+    FreeHandle(t.h), FreeHandle(t.b), FreeHandle(t.s);
+    t = {};
+}
+static void TheirSprings(double now) {
+    if (!INS.hSpring || !INS.hPulled || !H.mGetLocalScale || !U.mSetLocalScale || !InsidesOn() || !PieceOn("INSIDESPRING_OFF")) return;
+    for (auto& t : g_theirSprings) {
+        if (!t.id) continue;
+        NetItem* n = NetById(t.id);
+        Il2CppObject *h = il2cpp_gchandle_get_target(t.h), *b = il2cpp_gchandle_get_target(t.b), *s = il2cpp_gchandle_get_target(t.s);
+        if (!n || !GunInTheirHand(*n) || !UAlive(h) || !b || !UAlive(s) || Dist2(GetPos(KeyTransform(n->key)), g_myHeadPos) > 4.f * 4.f) { SpringFree(t); continue; }
+        bool mine = false;
+        for (auto& i : g_insides) mine |= il2cpp_gchandle_get_target(i.bolt) == b;
+        if (mine) { t.off = false; continue; }
+        const RackView v = ViewOf(h, b);
+        float pull = 0;
+        if (!v.tr || !AnimPos(v.anim, v.dir, FloatAt(b, RK.bLen), LocalPos(v.tr), &pull)) continue;
+        const float most = FloatAt(h, RK.hMax), k = most > 0 ? Unit01(pull * FloatAt(b, RK.bLen) * 1000 / most) : 0;
+        if (k < 0.01f && !t.off) continue;
+        const Vec3 p = *(Vec3*)((char*)h + INS.hPulled);
+        ((void (*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(U.mSetLocalScale))(s, {t.full.x * (1 + (p.x - 1) * k), t.full.y * (1 + (p.y - 1) * k), t.full.z * (1 + (p.z - 1) * k)}, U.mSetLocalScale);
+        t.off = k >= 0.01f;
+    }
+    static double next = 0;
+    if (now < next) return;
+    next = now + 0.3;
+    for (auto& n : g_net) {  // one gun is looked through at a time
+        if (!GunInTheirHand(n) || Dist2(GetPos(KeyTransform(n.key)), g_myHeadPos) > 3.f * 3.f) continue;
+        static std::unordered_map<uint32_t, double> none;  // it has no such spring
+        TheirSpring* free = nullptr;
+        bool had = none.count(n.id) && now < none[n.id];
+        for (auto& t : g_theirSprings) had |= t.id == n.id, free = !t.id ? &t : free;
+        if (had || !free) continue;
+        void* arr = HandlesOf(n);
+        for (int i = 0; arr && i < 4; i++) {
+            Il2CppObject *h = HandleAt(arr, i), *b = h ? BoltOfHandle(h) : nullptr, *s = b ? RefAt(h, INS.hSpring) : nullptr;
+            if (!UAlive(s)) continue;
+            free->id = n.id, free->h = il2cpp_gchandle_new(h, false), free->b = il2cpp_gchandle_new(b, false), free->s = il2cpp_gchandle_new(s, false);
+            free->full = ((Vec3(*)(Il2CppObject*, const MethodInfo*))MethodPtr(H.mGetLocalScale))(s, H.mGetLocalScale);
+            break;
+        }
+        if (!free->id) { if (none.size() > 200) none.clear(); none[n.id] = now + 20; }
+        break;
+    }
+}
