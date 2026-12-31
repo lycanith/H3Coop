@@ -39,7 +39,7 @@ static bool g_settingsLocked = false;
 #endif
 #define H3COOP_KIND "testing version: h3coop.cfg counts"
 #endif
-#define H3COOP_VERSION "0.73.1"
+#define H3COOP_VERSION "0.73.2"
 #define TAG "H3Coop"
 
 // ==== logging ====
@@ -2007,7 +2007,7 @@ struct StatePacket {
     uint32_t at;         // when this was so, by the sender's clock (0.1 ms; 0: not said)
 };
 #pragma pack(pop)
-static const uint8_t kProtocol = 86;  // StatePacket.version: both sides need the same
+static const uint8_t kProtocol = 87;  // StatePacket.version: both sides need the same
 // The most one packet may carry: 1200 bytes on the wire, less the encryption's 32 (net.inc)
 static const size_t kNetMaxPlain = 1168;
 static_assert(sizeof(StatePacket) <= kNetMaxPlain, "too big to send");
@@ -2989,7 +2989,10 @@ static void UpdateGhost(uint32_t myScene, float dt) {
     bool fresh = g_haveRemote && NowSec() - g_lastRecv < 3.0;
     bool sameScene = fresh && g_remote.sceneHash == myScene;
     if (!sameScene) g_arriveIn = false, g_pressAt = -1, g_gnaw = Gnaw();
-    if (!sameScene || AtScoreboard() || BurstHides() || FriendDownHere() || FriendDoneGrinding(NowSec()) || FriendInDispenser(NowSec())) {  // nobody stands in front of the scoreboard
+    // their first two frames here: whether they come out of the dispenser is seen after this, in WorldFrame
+    PER_FRIEND(int, seen, 0);
+    seen = sameScene ? std::min(seen + 1, 9) : 0;
+    if (!sameScene || seen < 3 || AtScoreboard() || BurstHides() || FriendDownHere() || FriendDoneGrinding(NowSec()) || FriendInDispenser(NowSec())) {  // nobody stands in front of the scoreboard
         FriendHidden(sameScene && !AtScoreboard());
         if (!sameScene) PrebuildHotdog(myScene, NowSec());
         ShowGhost(false);
@@ -3796,7 +3799,7 @@ static void OnFrame(Il2CppObject* player) {
     }
     {
         Timed t(T_GHOST);
-        EachFriend([&] { UpdateGhost(scene, dt); });
+        if (Staged(7)) EachFriend([&] { UpdateGhost(scene, dt); });  // once WorldFrame, 6, has seen them arrive
     }
     { Timed t(T_WORLD); MenusFrame(scene, player); }  // menus.inc: after Receive, before SyncFrame
     SyncFrame(scene, player);

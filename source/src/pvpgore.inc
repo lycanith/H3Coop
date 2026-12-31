@@ -102,7 +102,7 @@ static bool GoreMeant(uint8_t kind) {
     // a blade: every piece drawn up to now, their game tells one mark for many of them
     for (size_t i = first; i < PG.guess.size();) {
         if (PG.guess[i].kind != kind) { i++; continue; }
-        if (PG.theirs.size() >= kGoreMax) PG.theirs.erase(PG.theirs.begin());
+        if (PG.theirs.size() >= (PieceOn("GOREKEEP_OFF") ? 4 * kGoreMax : kGoreMax)) PG.theirs.erase(PG.theirs.begin());
         PG.theirs.push_back(PG.guess[i]);
         PG.guess.erase(PG.guess.begin() + (long)i);
         if (kind != PWK_BLADE) break;
@@ -115,8 +115,16 @@ static void GoreFrame(double now) {  // g_who's: what nobody confirmed goes
     if (now - PG.cutMeant < kGoreWait && PG.guess.front().kind == PWK_BLADE) return void(GoreMeant(PWK_BLADE));  // the last bits of a cut that counted
     size_t n = 0;
     while (n < PG.guess.size() && now - PG.guess[n].at >= kGoreWait) n++;
+    // And only the last 64 were known
+    if (PieceOn("GOREKEEP_OFF") && PG.theirs.size() >= 6) {
+        PG.theirs.insert(PG.theirs.end(), PG.guess.begin(), PG.guess.begin() + (long)n);
+        if (PG.theirs.size() > 4 * kGoreMax) PG.theirs.erase(PG.theirs.begin(), PG.theirs.end() - (long)(4 * kGoreMax));
+        PG.guess.erase(PG.guess.begin(), PG.guess.begin() + (long)n);
+        return;
+    }
     PG.guess.erase(PG.guess.begin(), PG.guess.begin() + (long)n);
     if (!PG.skin.rend) return;
+    PG.anew = true;
     PwHealBody(PG.skin, 0, 0, true, false);
     PG.draw = PG.theirs;
     PG.draw.insert(PG.draw.end(), PG.guess.begin(), PG.guess.end());

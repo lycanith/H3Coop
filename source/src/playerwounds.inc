@@ -51,6 +51,7 @@ struct PwFriend {  // a friend's, on their ghost
     std::vector<PlayerWound> theirs, draw;  // all of them; what isn't on the ghost yet
     std::vector<PlayerWound> guess;         // drawn here as you did it, their game hasn't said so yet (pvpgore.inc)
     double cutMeant = -1e9;
+    bool anew = false;  // the picture is painted again: all of it in one frame
     PwSkinnedBody skin;
     GcHandle dog = 0;
     double clothAt = 0;  // when to look at the clothes once more
@@ -588,7 +589,7 @@ static void PwTheirs(double now, float dt) {
         PG.skin.rend = il2cpp_gchandle_new(rend, false);
         PG.worn = 0;
         PG.guess.clear();
-        PG.draw = PG.theirs;
+        PG.draw = PG.theirs, PG.anew = true;
         for (auto& w : PG.draw) w.fresh = false;
     }
     GoreFrame(now);
@@ -596,7 +597,7 @@ static void PwTheirs(double now, float dt) {
     PwClothes(rend);
     if (!*((uint8_t*)rend + PW.offOn)) return;  // switched off in this player's settings, or not started up yet
     size_t n = 0;
-    for (; n < PG.draw.size() && n < 4; n++) {  // each is a drawing on a small picture, 64 by 64
+    for (; n < PG.draw.size() && (n < 4 || (PG.anew && PieceOn("GOREKEEP_OFF"))); n++) {  // each is a drawing on a small picture, 64 by 64
         const PlayerWound& w = PG.draw[n];
         Il2CppObject *a = g_dog.skelBones[w.part], *b = g_dog.skelBones[w.partB];
         if (!Alive(a) || !Alive(b)) continue;
@@ -608,6 +609,7 @@ static void PwTheirs(double now, float dt) {
         if (w.fresh) PwSplash(a, at, w, now);
     }
     PG.draw.erase(PG.draw.begin(), PG.draw.begin() + (long)n);
+    PG.anew = false;
 }
 
 static void PlayerWoundFrame(double now) {
