@@ -82,6 +82,8 @@ struct ActItem {
     Pose barrelWas = {}, seat[4] = {};      // follower: theirs a moment ago; where a round sits on it (RoundsWithBarrel)...
     bool seated[4] = {};                    // ...known?
     double barrelSince = -1e9;              // ...how long theirs has stood still
+    struct Then { double t; Pose at; bool shut; } then[8] = {};  // follower: theirs, by their clock (BarrelThen)
+    int thens = 0;
     // the lever of one of your guns, worked by the friend's hand; of theirs, by yours
     PartSaid theirHand;            // which hand of theirs is on it, last heard when
     Vec3 pull = {};                // ...where it pulls the lever's end to, as the gun sees it
@@ -203,7 +205,31 @@ static bool SamePlace(const Pose& p, const Pose& q) {
     float x = p.px - q.px, y = p.py - q.py, z = p.pz - q.pz;
     return x * x + y * y + z * z < 1e-6f && fabsf(p.qx * q.qx + p.qy * q.qy + p.qz * q.qz + p.qw * q.qw) > 0.99999f;
 }
-static void ShowBarrel(ActItem& a, Il2CppObject* gun, Il2CppObject* h, double now, float dt) {
+// Now it goes by the hands' clock, as slides and bolts do (PartThen)
+static bool PieceOn(const char* off);  // partner.inc
+static bool BarrelClock(const NetItem& n) { return PieceOn("BREAKCLOCK_OFF") && g_track.pace >= 0 && g_track.n && (n.kind == NK_LEFT || n.kind == NK_RIGHT); }
+static void BarrelWas(ActItem& a, double t, const Pose& at, bool shut) {
+    auto put = [&](double when, const Pose& p, bool is) {
+        if (a.thens == 8) memmove(a.then, a.then + 1, sizeof(a.then[0]) * (size_t)--a.thens);
+        a.then[a.thens++] = {when, p, is};
+    };
+    if (a.thens && fabs(t - a.then[a.thens - 1].t) > 60) a.thens = 0;
+    if (a.thens) {
+        const auto l = a.then[a.thens - 1];
+        if (t <= l.t) return;
+        if (t - l.t > 0.12) put(t - 0.034, l.at, l.shut);  // nothing is said while nothing moves
+    }
+    put(t, at, shut);
+}
+static bool BarrelThen(const ActItem& a, double t, Pose* at) {  // true: it's shut by then
+    int i = a.thens - 1;
+    while (i > 0 && a.then[i].t > t) i--;
+    *at = a.then[i].at;
+    if (i + 1 >= a.thens || t <= a.then[i].t) return a.then[i].shut;
+    *at = Lerp(*at, a.then[i + 1].at, (float)((t - a.then[i].t) / (a.then[i + 1].t - a.then[i].t)));
+    return false;
+}
+static void ShowBarrel(ActItem& a, const NetItem& n, Il2CppObject* gun, Il2CppObject* h, double now, float dt) {
     if (AC.offEject) *(bool*)((char*)h + AC.offEject) = false;
     bool locked = BoxedBool(SafeInvoke(AC.mLocked, h, nullptr, "reading a break action"));
     if (!locked) {  // a copy made from an open one is open
@@ -216,17 +242,20 @@ static void ShowBarrel(ActItem& a, Il2CppObject* gun, Il2CppObject* h, double no
     Il2CppObject* b = BarrelTr(h);
     if (!Alive(b)) return;
     Pose g = GunPose(gun);
+    Who who(n.who);
+    Pose there = a.barrel;
+    const bool clock = a.thens && now >= a.pushUntil && BarrelClock(n), shut = clock ? BarrelThen(a, g_track.play, &there) : a.want.locked;
     if (!a.shown) {
         a.cur = PoseRel(g, ReadPose(b));
         // shut, but it hangs open here: a copy made while theirs was open, or the parts packets moved it
-        if (a.want.locked && (!a.haveRest || SamePlace(a.cur, a.rest))) return;
+        if (shut && (!a.haveRest || SamePlace(a.cur, a.rest))) return;
         if (!a.haveRest) a.rest = a.cur;
         a.shown = true;
         static int logs = 0;
         if (LogMore(logs, 20)) LOG("your friend's break action is open: its barrel is shown so here (68)");
     }
-    a.cur = Lerp(a.cur, a.want.locked ? a.rest : now < a.pushUntil ? a.pushTo : a.barrel, 1.0f - expf(-dt * 40.f));
-    if (a.want.locked) {
+    a.cur = Lerp(a.cur, shut ? a.rest : now < a.pushUntil ? a.pushTo : there, 1.0f - expf(-dt * (clock ? 200.f : 40.f)));
+    if (shut) {
         if (SamePlace(a.cur, a.rest)) a.cur = a.rest, a.shown = false;
     }
     Pose w = PoseMul(g, a.cur);
@@ -360,7 +389,7 @@ static void SetLever(Il2CppObject* f, const ActState& s) {
 }
 static void ApplyAct(ActItem& a, NetItem& n, Il2CppObject* gun, double now, float dt) {
     if (Il2CppObject* h = HingeOf(gun)) {
-        if (a.want.hinge) ShowBarrel(a, gun, h, now, dt), RoundsWithBarrel(a, n, gun, now);
+        if (a.want.hinge) ShowBarrel(a, n, gun, h, now, dt), RoundsWithBarrel(a, n, gun, now);
         return;
     }
     if (now - a.workedAt < 0.3) return;  // your hand moves it: what they said is older
@@ -869,6 +898,7 @@ static void OnActPacket(const char* buf, size_t n) {
         Pose barrel = e.barrel;  // it's packed: a copy lies where it should
         if ((e.flags & AE_HINGE) && SanePose(&barrel)) {
             a->barrel = barrel;
+            BarrelWas(*a, g_track.play + g_track.delay, barrel, e.flags & AE_LOCKED);
             if (e.flags & AE_LOCKED) a->rest = barrel, a->haveRest = true;
         }
         a->gotAt = now;
