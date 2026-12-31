@@ -1,6 +1,6 @@
 # How it works
 
-H3VR2 has no multiplayer. So everyone runs the whole game, and H3Coop, a C++ library loaded into it, keeps those games the same.
+H3VR2 has no multiplayer. So everyone runs the whole game, and H3-Linked, a C++ library loaded into it, keeps those games the same.
 
 ```mermaid
 flowchart LR

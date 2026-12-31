@@ -1,6 +1,6 @@
-# H3Coop
+# H3-Linked
 
-![H3Coop: co-op for H3VR2, up to four players](docs/banner.svg)
+![H3-Linked: co-op for H3VR2, up to four players](docs/banner.svg)
 
 Co-op for H3VR2, up to four players. The Hub, the campaign, the ranges, all of it.
 
@@ -24,14 +24,14 @@ For PC through Venture, and Quest 3 and 3S (barely tested there so far).
 
 Grab it from the **[latest release](../../releases/latest)**:
 
-- **PC:** `H3Coop-PC-Setup.exe`
-- **Quest:** `H3Coop-Quest-Setup.exe`, on a Windows PC with the headset plugged in. Or [from your browser](https://h3coop.pages.dev/#quest).
+- **PC:** `H3Linked-PC-Setup.exe`
+- **Quest:** `H3Linked-Quest-Setup.exe`, on a Windows PC with the headset plugged in. Or [from your browser](https://h3linked.pages.dev/#quest).
 
 Everyone needs the same version of the mod and the game. More in [Installation](docs/Installation.md).
 
 ## Play
 
-Press **Co-op** in the main menu before you pick a save. One of you hosts and shares the code. The rest is on your wrist menu.
+Press **Linked** in the main menu before you pick a save. One of you hosts and shares the code. The rest is on your wrist menu.
 
 [Playing together](docs/Playing.md) · [Troubleshooting](docs/Troubleshooting.md) · [Discord](https://discord.gg/qJJGTPsbZX)
 

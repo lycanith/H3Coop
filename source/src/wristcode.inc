@@ -81,7 +81,7 @@ static std::string WristWords() {
         return TF("Lobby Code: {1} ({2}/{3})", {CoopCode(M_.code), here, most});
     std::string state = CoopWordsNow().brief;
     if (state.rfind("code ", 0) == 0) state = TX("no code yet");  // that one's room is gone, or isn't there yet
-    return state.empty() ? TX("Co-op") : TF("Co-op: {1}", {state});
+    return state.empty() ? TX("Linked") : TF("Linked: {1}", {state});
 }
 static bool WristTake() {  // the text on the wrist becomes ours
     if (!UAlive(g_wrc.spare)) {

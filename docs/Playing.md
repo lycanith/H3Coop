@@ -2,7 +2,7 @@
 
 ## Lobbies
 
-Press **Co-op** in the main menu, before you pick a save.
+Press **Linked** in the main menu, before you pick a save.
 
 - **Host** gives you a code to share. Then load your save.
 - **Join** takes that code. Then load any save: you'll be playing in the host's.
@@ -31,7 +31,7 @@ Your microphone is off until you turn it on, left of the tabs on your wrist menu
 
 To talk to the whole lobby, wherever they are, put your hand at the right side of your head until it buzzes, then hold the trigger and talk. A click tells you when it starts and ends. The radio button above the microphone does the same.
 
-To mute somebody, press their name on the **Co-op** page.
+To mute somebody, press their name on the **Linked** page.
 
 ## PvP
 
@@ -39,7 +39,7 @@ Off by default. The host turns it on for everyone, on the wrist menu. Armor prot
 
 ## Hosting
 
-On the wrist menu's **Co-op** page you can:
+On the wrist menu's **Linked** page you can:
 
 - choose how many can play
 - kick someone, or ban them from all your lobbies

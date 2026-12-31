@@ -1,4 +1,4 @@
-// H3Coop-Quest-Setup.exe: what the website does with a Quest, without a browser. The steps and their order are
+// H3Linked-Quest-Setup.exe: what the website does with a Quest, without a browser. The steps and their order are
 // src/headset.js's (why each is there is said there): the save is copied to this PC first, save and game data are moved
 // aside on the headset and never deleted, and if anything stops halfway, "Put back" finishes it later.
 using System;
@@ -281,7 +281,7 @@ namespace H3Coop
         void PushApk(string file)
         {
             long size = new FileInfo(file).Length;
-            ui.Say("Copying the game with H3Coop onto the headset (" + Mb(size) + ")...", Kind.Step);
+            ui.Say("Copying the game with H3-Linked onto the headset (" + Mb(size) + ")...", Kind.Step);
             dev.Push(file, TmpApk);
             if (SizeOf(TmpApk) != size) throw new Stop("The copy on the headset isn't complete. Check the cable and try again.");
         }
@@ -393,7 +393,7 @@ namespace H3Coop
             if (s.Leftover) throw new Stop("An earlier try stopped halfway. Your save is safe on the headset. Press Put back first.");
             if (!s.Installed) throw new Stop("H3VR2 isn't on this headset. Install it, start it once, then try again.");
             if (s.Apks.Count > 1) throw new Stop("The game is on this headset in several pieces, which this can't handle yet. Please tell us. Nothing was changed.");
-            if (!mod.Builds.Contains(s.Build) && !ui.Ask("This headset has game version " + s.Build + ", but H3Coop " + mod.Version + " was made for " + string.Join(" or ", mod.Builds) + ". Everybody needs the same version, or you can't play together.\n\nGo on anyway?"))
+            if (!mod.Builds.Contains(s.Build) && !ui.Ask("This headset has game version " + s.Build + ", but H3-Linked " + mod.Version + " was made for " + string.Join(" or ", mod.Builds) + ". Everybody needs the same version, or you can't play together.\n\nGo on anyway?"))
                 throw new Stop(Unchanged);
             // the new copy twice (sent, installed), and the game data twice for as long as it's copied
             long need = s.Size * 2 + (s.Ours && !s.Shut || !Exists(Obb) ? 0 : Number("du -sk " + Q(Obb)) * 1024) + 300L * 1048576;
@@ -414,7 +414,7 @@ namespace H3Coop
                 bool update = Apk.Same(Apk.Signer(zip, false), key.Cert);
                 string before = Apk.Version(zip);
 
-                ui.Say("Putting H3Coop into the copy...", Kind.Step);
+                ui.Say("Putting H3-Linked into the copy...", Kind.Step);
                 using (FileStream f = File.Create(ours)) foreach (Part p in Apk.Patch(apk, mod.LibMain, mod.LibH3Coop, mod.Version, key)) f.Write(p.B, p.At, p.Len);
                 apk = null; zip = null;
                 bool right = false;
@@ -425,7 +425,7 @@ namespace H3Coop
                 if (update)
                 {
                     // The same key: Android replaces it, save and game data stay where they are
-                    if (!ui.Ask("H3Coop " + (before ?? "(an older version)") + " is on the headset. Put " + mod.Version + " in? Your save stays as it is.")) throw new Stop(Unchanged);
+                    if (!ui.Ask("H3-Linked " + (before ?? "(an older version)") + " is on the headset. Put " + mod.Version + " in? Your save stays as it is.")) throw new Stop(Unchanged);
                     dev.Run("am force-stop " + Apk.Pkg);
                     CopySave();
                     PushApk(ours);
@@ -442,7 +442,7 @@ namespace H3Coop
                     return;
                 }
 
-                if (!ui.Ask("Put H3Coop into the game on this headset now?\n\nA copy of your save goes to this PC first. Then the game is replaced by the one with H3Coop in it. It takes a few minutes.\n\nDon't unplug the headset until it says Done."))
+                if (!ui.Ask("Put H3-Linked into the game on this headset now?\n\nA copy of your save goes to this PC first. Then the game is replaced by the one with H3-Linked in it. It takes a few minutes.\n\nDon't unplug the headset until it says Done."))
                     throw new Stop(Unchanged);
                 dev.Run("am force-stop " + Apk.Pkg);
                 if (!CopySave() && Exists(Data) && !ui.Ask("The copy of your save for this PC didn't work. The save on the headset is only moved aside and back. Go on?")) throw new Stop(Unchanged);
@@ -455,9 +455,9 @@ namespace H3Coop
                     dev.Run("rm -f " + Q(TmpApk));
                     throw new Stop("The headset didn't let go of the store's copy. Everything is as it was. (" + msg + ")");
                 }
-                ui.Say("Installing the game with H3Coop...", Kind.Step);
+                ui.Say("Installing the game with H3-Linked...", Kind.Step);
                 if (!Install(false, out msg))
-                    throw new Stop("The headset refused the game with H3Coop. Your save and game data are safe on the headset, moved aside. Press Put back to try again. If that fails too, install H3VR2 from the store, then press Put back. (" + msg + ")");
+                    throw new Stop("The headset refused the game with H3-Linked. Your save and game data are safe on the headset, moved aside. Press Put back to try again. If that fails too, install H3VR2 from the store, then press Put back. (" + msg + ")");
                 dev.Run("rm -f " + Q(TmpApk));
                 PutBack();
                 Finish();
@@ -472,7 +472,7 @@ namespace H3Coop
             if (!s.Installed)
             {
                 if (!s.HasTmp) throw new Stop("H3VR2 isn't installed. Install it from the store in the headset, start it once, close it, then press Put back.");
-                ui.Say("Installing the game with H3Coop that's still on the headset...", Kind.Step);
+                ui.Say("Installing the game with H3-Linked that's still on the headset...", Kind.Step);
                 string msg;
                 if (!Install(false, out msg)) throw new Stop("The headset refused it again. Install H3VR2 from the store, then press Put back. Your save is safe. (" + msg + ")");
             }
@@ -485,13 +485,13 @@ namespace H3Coop
             State s = Look();
             if (s.Leftover) throw new Stop("Press Put back first.");
             if (!s.Installed) throw new Stop("H3VR2 isn't installed.");
-            if (!ui.Ask("Take H3Coop out and go back to the store's game?\n\nYour save is moved aside on the headset. Afterwards, install H3VR2 from the store in the headset, start it once, close it, then press Put back here.")) throw new Stop(Unchanged);
+            if (!ui.Ask("Take H3-Linked out and go back to the store's game?\n\nYour save is moved aside on the headset. Afterwards, install H3VR2 from the store in the headset, start it once, close it, then press Put back here.")) throw new Stop(Unchanged);
             dev.Run("am force-stop " + Apk.Pkg);
             if (!CopySave() && Exists(Data) && !ui.Ask("The copy of your save for this PC didn't work. The save on the headset is only moved aside. Go on?")) throw new Stop(Unchanged);
             Aside(false);
             string msg;
             if (!Uninstall(out msg)) { PutBack(); throw new Stop("The headset didn't let go of the game. Everything is as it was. (" + msg + ")"); }
-            ui.Say("H3Coop is out. Now install H3VR2 from the store in the headset, start it once, close it, and press Put back here.", Kind.Ok);
+            ui.Say("H3-Linked is out. Now install H3VR2 from the store in the headset, start it once, close it, and press Put back here.", Kind.Ok);
         }
 
         public void Save() { if (!CopySave()) throw new Stop("No copy of the save was made."); }
@@ -504,7 +504,7 @@ namespace H3Coop
                 if (Exists(f[0])) { string file = NewFile(f[1] + day, f[2]); dev.Pull(f[0], file); got.Add(file); }
             string sys = dev.Run("logcat -d -v time H3Coop:V linker:E Unity:V AndroidRuntime:E ActivityManager:E libc:F DEBUG:F *:S | tail -n 6000").Out;
             if (Regex.IsMatch(sys, "H3Coop|FATAL|DEBUG")) { string file = NewFile("h3coop-android-" + day, ".log"); File.WriteAllText(file, sys); got.Add(file); }
-            if (got.Count == 0) throw new Stop("There's no H3Coop log on the headset yet. Start the game once, then press this again.");
+            if (got.Count == 0) throw new Stop("There's no H3-Linked log on the headset yet. Start the game once, then press this again.");
             ui.Say("The log is on this PC: " + string.Join(", ", got.ToArray()), Kind.Ok);
         }
     }
@@ -519,14 +519,14 @@ namespace H3Coop
             Mod mod = new Mod { LibMain = Res.Bytes("libmain.so"), LibH3Coop = Res.Bytes("libh3coop.so"), Version = Res.Text("version.txt") };
             foreach (string b in Res.Text("builds.txt").Split(' ')) mod.Builds.Add(int.Parse(b));
             Key key = new Key(Res.Bytes("key.pk8"), Res.Bytes("key.cert"), Res.Bytes("key.spki"));
-            Window w = new Window("H3Coop for Quest", "For H3VR2 on Quest 3 and 3S. Version " + mod.Version, "Turn on developer mode, plug the headset into this PC, then press Install.");
+            Window w = new Window("H3-Linked for Quest", "For H3VR2 on Quest 3 and 3S. Version " + mod.Version, "Turn on developer mode, plug the headset into this PC, then press Install.");
             Adb adb = new Adb(w);
             Quest q = new Quest(adb, w, mod, key, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "H3Coop"));
-            w.Add("Install or update H3Coop", true, delegate { adb.Connect(); q.Setup(); });
+            w.Add("Install or update H3-Linked", true, delegate { adb.Connect(); q.Setup(); });
             w.Add("Put back", false, delegate { adb.Connect(); q.Recover(); });
             w.Add("Copy my save", false, delegate { adb.Connect(); q.Save(); });
             w.Add("Get the log", false, delegate { adb.Connect(); q.GetLog(); });
-            w.Add("Remove H3Coop", false, delegate { adb.Connect(); q.Remove(); });
+            w.Add("Remove H3-Linked", false, delegate { adb.Connect(); q.Remove(); });
             w.Closing2 = adb.Quit;
             Application.Run(w);
         }

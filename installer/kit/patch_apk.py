@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-H3Coop patcher: makes a co-op copy of YOUR OWN H3VR2 APK. Your original is never changed.
+H3-Linked patcher: makes a co-op copy of YOUR OWN H3VR2 APK. Your original is never changed.
 
 Usage (Windows, from this folder):
     python patch_apk.py "C:\\path\\to\\com.rustltd.h3vr2.apk"
@@ -16,7 +16,7 @@ Options:
 
 What it does:
     1. renames the game's lib/arm64-v8a/libmain.so to libmain_orig.so
-    2. adds the H3Coop loader as libmain.so and the mod itself as libh3coop.so
+    2. adds the H3-Linked loader as libmain.so and the mod itself as libh3coop.so
     3. writes your settings into libh3coop.so
     4. signs the new APK with this PC's own key: with apksigner (bundled) if there's a Java, else by itself (apk_sign.py)
 Only standard Python is needed (3.8+).

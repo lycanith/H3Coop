@@ -10,8 +10,8 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
-[assembly: AssemblyCompany("H3Coop")]
-[assembly: AssemblyProduct("H3Coop")]
+[assembly: AssemblyCompany("H3-Linked")]
+[assembly: AssemblyProduct("H3-Linked")]
 
 namespace H3Coop
 {

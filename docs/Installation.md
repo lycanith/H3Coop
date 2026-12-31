@@ -5,7 +5,7 @@ Download the installer from the [latest release](../../../releases/latest). If W
 ## PC
 
 1. Install H3VR2 in Venture, start it once, then quit the game.
-2. Run `H3Coop-PC-Setup.exe`.
+2. Run `H3Linked-PC-Setup.exe`.
 
 If it asks for a folder, it wants the one where Venture keeps its games (it's in Venture's settings). If Windows asks about Venture and the network, allow it.
 
@@ -15,7 +15,7 @@ If it asks for a folder, it wants the one where Venture keeps its games (it's in
 
 1. Turn on developer mode in the Meta Horizon app: **Devices**, your headset, **Headset settings**, **Developer mode**. Meta may want you to register as a developer, which is free. Restart the headset.
 2. Start H3VR2 once on the headset, and quit.
-3. Plug the headset in and run `H3Coop-Quest-Setup.exe`.
+3. Plug the headset in and run `H3Linked-Quest-Setup.exe`.
 4. Put the headset on and press **Allow**.
 
 If it stops halfway, plug the headset back in and press **Put back**.
@@ -27,4 +27,4 @@ Run the new installer. Game updates remove the mod, so run it after those too.
 ## Uninstalling
 
 - **PC:** reinstall H3VR2 in Venture.
-- **Quest:** press **Remove H3Coop** in the installer, reinstall H3VR2 from the store, then press **Put back** to get your save back.
+- **Quest:** press **Remove H3-Linked** in the installer, reinstall H3VR2 from the store, start it once and close it, then press **Put back** to get your save back.

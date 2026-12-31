@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-H3Coop one-click setup (run setup.bat). Makes the co-op version of YOUR OWN copy of
+H3-Linked one-click setup (run setup.bat). Makes the co-op version of YOUR OWN copy of
 H3VR2 and puts it in Venture's game folder. The original is kept in clean\\.
 """
 import filecmp
@@ -23,7 +23,7 @@ import patch_apk  # noqa: E402
 PKG = "com.rustltd.h3vr2"
 CLEAN = os.path.join(HERE, "clean", PKG + ".apk")
 MINE = os.path.join(HERE, "my-setup.json")  # this PC's answers (where the games are); never shared
-# Started by H3Coop-PC-Setup.exe: nobody can type here
+# Started by H3Linked-PC-Setup.exe: nobody can type here
 WINDOW = os.environ.get("H3COOP_WINDOW") == "1"
 
 def settings_object(data):
@@ -278,7 +278,7 @@ def unpatch(apk, out):
     with zipfile.ZipFile(apk) as zin, zipfile.ZipFile(out, "w") as zout:
         names = zin.namelist()
         if lib + "libmain_orig.so" not in names or lib + "libil2cpp.so" not in names:
-            raise ValueError("not an H3VR2 APK patched by H3Coop")
+            raise ValueError("not an H3VR2 APK patched by H3-Linked")
         for info in zin.infolist():
             n = info.filename
             if patch_apk.is_signature(n) or n in (lib + "libmain.so", lib + "libh3coop.so"):
@@ -355,7 +355,7 @@ def install(new_apk, folder, plan):
     with open(plan_path, "rb") as f:
         original = f.read()
     if json.loads(original.decode("utf-8")) != plan:
-        sys.exit("Venture changed plan.json during setup. Run H3Coop setup again.")
+        sys.exit("Venture changed plan.json during setup. Run H3-Linked setup again.")
     entry = plan_apk(plan.get("files", []))
     old = str(entry["size"]).encode() if entry is not None else None
     if old is None or original.count(old) != 1:
@@ -389,7 +389,7 @@ def install(new_apk, folder, plan):
             shutil.copyfile(apk, backup)
         with open(plan_path, "rb") as f:
             if f.read() != original:
-                sys.exit("Venture changed plan.json during setup. Run H3Coop setup again.")
+                sys.exit("Venture changed plan.json during setup. Run H3-Linked setup again.")
         keep_stage = True
         try:
             swap(pending_apk, apk)
@@ -461,7 +461,7 @@ def clean_old():
 
 def main():
     print("=" * 60)
-    print(" H3Coop setup")
+    print(" H3-Linked setup")
     print("=" * 60)
     store = store_builds()
     if not store:
@@ -502,7 +502,7 @@ def main():
     print(" Done!")
     print("=" * 60)
     print(" The mod is installed. Start H3VR2 in Venture as usual.")
-    print(" To play together: in the main menu, before you pick a save, press Co-op.")
+    print(" To play together: in the main menu, before you pick a save, press Linked.")
     print(" One of you presses Host and shares the code. Everybody else presses Join and types it in.")
     print(" If Windows asks whether Venture may use the network, click Allow.")
     print(" The mod doesn't use Tailscale any more. If nothing else of yours does, you can uninstall it.")

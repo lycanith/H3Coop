@@ -1,6 +1,6 @@
 # Installers
 
-Makes `H3Coop-PC-Setup.exe` and `H3Coop-Quest-Setup.exe`, with the C# compiler that comes with Windows.
+Makes `H3Linked-PC-Setup.exe` and `H3Linked-Quest-Setup.exe`, with the C# compiler that comes with Windows.
 
 1. Install Node.js 22 or newer.
 2. Unpack [Python's embeddable package](https://www.python.org/downloads/windows/) (3.12, 64-bit) into `kit/python`.

@@ -147,7 +147,7 @@ static CoopWords PauseWordsNow() {
             return host ? CoopWords{FriendsIn() > 1 ? TF("You're host. {1} others are in.", {std::to_string(FriendsIn())}) : TF("You're host. {1} is in.", {PauseName(PauseGuest())}), code, open ? hidden : TX("They can rejoin with the same code."), brief}
                         : CoopWords{TF("You're in {1}'s lobby.", {PauseName(0)}), code, TX("Your own save isn't changed."), brief};
         case MS_WAITING: return open ? CoopWords{LobbyIsPublic() ? TX("Your lobby is public. Nobody has joined yet.") : TX("Making your lobby public..."), code, hidden, brief}
-                                     : CoopWords{TX("Share this code:"), code, TX("Others type it in under Co-op in the main menu."), brief};
+                                     : CoopWords{TX("Share this code:"), code, TX("Others type it in under Linked in the main menu."), brief};
         case MS_ASKING: return {TX("Getting a code..."), " ", "", brief};
         case MS_CONNECTING: return {host ? TX("Somebody is joining. Connecting...") : TX("Connecting..."), code, "", brief};
         case MS_LOST: return {TX("The connection was lost."), code, TX("Trying again..."), brief};
@@ -167,7 +167,7 @@ static void PauseWrite(double now) {
         if (g_pp.t[i].go) CoopText(g_pp.t[i].title, g_pp.t[i].text, s.empty() ? " " : s);
     };
     const bool host = M_.role == MEET_HOST;
-    put(PB_MAIN, g_pp.page == PP_CLOSED ? TX("Co-op") : TX("Back"));
+    put(PB_MAIN, g_pp.page == PP_CLOSED ? TX("Linked") : TX("Back"));
     if (g_pp.page == PP_STATUS) {
         CoopWords w = PauseWordsNow();
         put(PB_SAY, w.say), put(PB_BIG, w.big), put(PB_WHO, w.brief), put(PB_WHY, w.why);

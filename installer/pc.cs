@@ -1,4 +1,4 @@
-// H3Coop-PC-Setup.exe: the PC kit (the same as the website's) in one file, with a window. It unpacks the kit and starts its
+// H3Linked-PC-Setup.exe: the PC kit (the same as the website's) in one file, with a window. It unpacks the kit and starts its
 // setup.py; the work on the game is all there. Lines that begin with "@need" ask this window for a folder.
 using System;
 using System.Collections.Generic;
@@ -35,10 +35,10 @@ namespace H3Coop
 
         public static void Run(IUi ui)
         {
-            ui.Say("Unpacking H3Coop...", Kind.Step);
+            ui.Say("Unpacking H3-Linked...", Kind.Step);
             string home = Home(), kit = Path.Combine(home, "H3Coop");
             try { using (Stream s = Res.Open("kit.zip")) Unpack(s, home); }
-            catch (Exception e) { if (!(e is IOException || e is UnauthorizedAccessException)) throw; throw new Stop("H3Coop couldn't be unpacked. Close other H3Coop windows and try again. Your game wasn't changed. (" + e.Message + ")"); }
+            catch (Exception e) { if (!(e is IOException || e is UnauthorizedAccessException)) throw; throw new Stop("H3-Linked couldn't be unpacked. Close other H3-Linked windows and try again. Your game wasn't changed. (" + e.Message + ")"); }
 
             Dictionary<string, string> answers = new Dictionary<string, string>();
             for (int tries = 0; tries < 4; tries++)
@@ -86,18 +86,18 @@ namespace H3Coop
                         if (tail.Count > 4) tail.RemoveAt(0);
                     }
                     if (t.StartsWith("Looking for") || t.StartsWith("Your game:")) ui.Say(t, Kind.Step);
-                    else if (t.StartsWith("Patching")) ui.Say("Putting H3Coop into the game. This takes about half a minute...", Kind.Step);
+                    else if (t.StartsWith("Patching")) ui.Say("Putting H3-Linked into the game. This takes about half a minute...", Kind.Step);
                 };
                 r.OutputDataReceived += line;
                 r.ErrorDataReceived += line;
                 try { r.Start(); }
-                catch (System.ComponentModel.Win32Exception e) { throw new Stop("Windows didn't let the setup start. An antivirus program may have stopped it: allow H3Coop there and try again. (" + e.Message + ")"); }
+                catch (System.ComponentModel.Win32Exception e) { throw new Stop("Windows didn't let the setup start. An antivirus program may have stopped it: allow H3-Linked there and try again. (" + e.Message + ")"); }
                 r.StandardInput.Close();
                 r.BeginOutputReadLine();
                 r.BeginErrorReadLine();
                 r.WaitForExit();
                 need = asked;
-                tail.RemoveAll(delegate(string t) { return t.StartsWith("Using Java") || t.StartsWith("Your game:") || t.StartsWith("Everybody who") || t.StartsWith("H3Coop setup") || t.StartsWith("Looking for") || t.StartsWith("Patching"); });
+                tail.RemoveAll(delegate(string t) { return t.StartsWith("Using Java") || t.StartsWith("Your game:") || t.StartsWith("Everybody who") || t.StartsWith("H3-Linked setup") || t.StartsWith("Looking for") || t.StartsWith("Patching"); });
                 why = tail;
                 return r.ExitCode == 0;
             }
@@ -111,8 +111,8 @@ namespace H3Coop
         static void Main()
         {
             Look.Start();
-            Window w = new Window("H3Coop for PC", "For H3VR2 in Venture. Version " + Res.Text("version.txt"), "Quit H3VR2, then press Install. Venture can stay open.");
-            w.Add("Install H3Coop", true, delegate { PcSetup.Run(w); });
+            Window w = new Window("H3-Linked for PC", "For H3VR2 in Venture. Version " + Res.Text("version.txt"), "Quit H3VR2, then press Install. Venture can stay open.");
+            w.Add("Install H3-Linked", true, delegate { PcSetup.Run(w); });
             Application.Run(w);
         }
     }

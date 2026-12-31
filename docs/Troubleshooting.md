@@ -6,11 +6,11 @@
 
 **It can't connect.** Allow Venture in your firewall. If it keeps trying forever, try another network: some block direct connections.
 
-**There's no Co-op in the main menu.** A game update took the mod out. Run the installer again.
+**There's no Linked in the main menu.** A game update took the mod out. Run the installer again.
 
 **Something looks different for each of you.** Go to the next level, or have whoever's off leave and rejoin.
 
-**Nobody hears you.** Turn your microphone on from the wrist menu, and allow it when the game asks. If the Co-op page says "On, but silent", check which microphone Windows uses.
+**Nobody hears you.** Turn your microphone on from the wrist menu, and allow it when the game asks. If the Linked page says "On, but silent", check which microphone Windows uses.
 
 **You hear yourself.** Somebody is playing through loudspeakers. Headphones fix it.
 

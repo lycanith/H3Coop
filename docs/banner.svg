@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 360" role="img" aria-label="H3Coop: co-op for H3VR2, up to four players">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 360" role="img" aria-label="H3-Linked: co-op for H3VR2, up to four players">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#171c28"/><stop offset="1" stop-color="#0c0f16"/></linearGradient>
     <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" fill="none" stroke="#ffffff" stroke-opacity=".035"/></pattern>
@@ -7,7 +7,7 @@
   <rect width="1280" height="360" rx="20" fill="url(#grid)"/>
   <rect x="72" y="104" width="8" height="150" rx="4" fill="#f4c430"/>
   <g font-family="Segoe UI, Helvetica Neue, Arial, sans-serif">
-    <text x="104" y="182" font-size="104" font-weight="800" fill="#f5f6f8" letter-spacing="-3">H3<tspan fill="#f4c430">Coop</tspan></text>
+    <text x="104" y="182" font-size="104" font-weight="800" fill="#f5f6f8" letter-spacing="-3">H3-<tspan fill="#f4c430">Linked</tspan></text>
     <text x="110" y="238" font-size="31" fill="#aeb6c5">Co-op for H3VR2, up to four players</text>
   </g>
   <ellipse cx="960" cy="274" rx="262" ry="10" fill="#000" fill-opacity=".35"/>

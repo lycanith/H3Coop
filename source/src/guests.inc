@@ -203,7 +203,7 @@ static void FairFrame(double now) {  // host: whose game floods is named, and se
         } else if (!p.told) {
             p.told = true;
             LOG("fair play: the host is told about player %d (%s)", s + 1, kFair[p.worst].what);
-            NoticeSay(TF("{1}'s game sends far too much. You can kick or ban them in Co-op", {who}), 10);
+            NoticeSay(TF("{1}'s game sends far too much. You can kick or ban them in Linked", {who}), 10);
         }
     }
 }

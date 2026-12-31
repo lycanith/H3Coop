@@ -26,7 +26,7 @@ writeFileSync(join(W, "builds.txt"), JSON.parse(readFileSync(join(SITE, "game-bu
 for (const [from, to] of [["pk8", "key.pk8"], ["cert.der", "key.cert"], ["spki.der", "key.spki"]]) {
     const here = join(SITE, "headset-key", "h3coop-headset." + from);
     if (existsSync(here)) { copyFileSync(here, join(W, to)); continue; }
-    const r = await fetch("https://h3coop.pages.dev/key/h3coop-headset." + from);
+    const r = await fetch("https://h3linked.pages.dev/key/h3coop-headset." + from);
     if (!r.ok) { console.error("the headset key couldn't be downloaded: " + r.status); process.exit(1); }
     writeFileSync(join(W, to), Buffer.from(await r.arrayBuffer()));
 }
@@ -47,10 +47,10 @@ copyFileSync(join(LIBS, "libh3coop.so"), join(W, "libh3coop.so"));
 copyFileSync(join(LIBS, "libmain-headset.so"), join(W, "libmain.so")); // (the PC one is in the kit)
 const look = ["/win32manifest:" + join(HERE, "app.manifest"), "/win32icon:" + join(W, "h3coop.ico")];
 const PC = res("kit.zip", "version.txt"), QUEST = res("libmain.so", "libh3coop.so", "version.txt", "builds.txt", "key.pk8", "key.cert", "key.spki");
-csc("H3Coop-PC-Setup.exe", ["/target:winexe", ...look, ...PC], ["window.cs", "pc.cs", about("H3Coop for PC", "pc-about.cs")]);
-csc("H3Coop-Quest-Setup.exe", ["/target:winexe", ...look, ...QUEST], ["window.cs", "apk.cs", "quest.cs", about("H3Coop for Quest", "quest-about.cs")]);
-for (const f of ["H3Coop-PC-Setup.exe", "H3Coop-Quest-Setup.exe"]) {
+csc("H3Linked-PC-Setup.exe", ["/target:winexe", ...look, ...PC], ["window.cs", "pc.cs", about("H3-Linked for PC", "pc-about.cs")]);
+csc("H3Linked-Quest-Setup.exe", ["/target:winexe", ...look, ...QUEST], ["window.cs", "apk.cs", "quest.cs", about("H3-Linked for Quest", "quest-about.cs")]);
+for (const f of ["H3Linked-PC-Setup.exe", "H3Linked-Quest-Setup.exe"]) {
     const b = readFileSync(join(OUT, f));
     console.log(`${f}: ${(b.length / 1048576).toFixed(1)} MB, sha256 ${createHash("sha256").update(b).digest("hex")}`);
 }
-console.log(`H3Coop ${version}, public version`);
+console.log(`H3-Linked ${version}, public version`);

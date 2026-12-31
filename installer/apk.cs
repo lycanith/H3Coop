@@ -1,4 +1,4 @@
-// Puts H3Coop into the game's APK without unpacking it, and signs it (v2).
+// Puts H3-Linked into the game's APK without unpacking it, and signs it (v2).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -250,7 +250,7 @@ namespace H3Coop
         }
         static byte[] Cut(byte[] b, int at, int n) { byte[] r = new byte[n]; Buffer.BlockCopy(b, at, r, 0, n); return r; }
 
-        static List<Entry> Game(Zip z)   // the game's own entries, from the store's copy or from one with H3Coop in it
+        static List<Entry> Game(Zip z)   // the game's own entries, from the store's copy or from one with H3-Linked in it
         {
             bool patched = z.Find(Lib + "libmain_orig.so") != null;
             List<Entry> r = new List<Entry>();

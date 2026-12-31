@@ -405,7 +405,7 @@ static CoopWords CoopWordsNow() {
     if (CoopOpen()) {
         const bool in = LobbyIsPublic();
         const std::string code = g_lm.showCode && M_.code.size() == 6 && !M_.token.empty() ? CoopCode(M_.code) : TX("Public Lobby");
-        const char* wait = TX("Go back and load your save. Lobby settings are on your wrist, under Co-op.");
+        const char* wait = TX("Go back and load your save. Lobby settings are on your wrist, under Linked.");
         switch (M_.say) {
             case MS_WAITING: return {in ? TX("Your lobby is public. Anybody can join.") : TX("Making your lobby public..."), code, wait, TX("public lobby")};
             case MS_CONNECTING: return {TX("Somebody is joining."), code, wait, TX("connecting...")};
@@ -465,7 +465,7 @@ static CoopWords CoopCodeWords() {
         case MS_BADCODE: return {TX("There's no lobby with this code."), TX("Wrong code"), TX("Check it with the host. It's on their wrist menu."), TX("wrong code")};
         case MS_FULL: return {TX("This lobby is full."), TX("Full"), TX("Ask the host to make room, then try again."), TX("full")};
         case MS_VERSION:
-            return {TX("Your versions don't match."), TX("Other version"), TF("The host has H3Coop {1}, you have {2}. Everybody needs the newest.", {M_.theirs.empty() ? "?" : M_.theirs, H3COOP_VERSION}), TX("other version")};
+            return {TX("Your versions don't match."), TX("Other version"), TF("The host has H3-Linked {1}, you have {2}. Everybody needs the newest.", {M_.theirs.empty() ? "?" : M_.theirs, H3COOP_VERSION}), TX("other version")};
         case MS_TRIES: {
             int m = (int)ceil(fmax(0, M_.waitUntil - NowSec()) / 60);
             return {TX("Too many tries."), TX("A short break"), m > 1 ? TF("Try again in {1} minutes.", {std::to_string(m)}) : TX("Try again in 1 minute."), TX("a short break")};
@@ -583,7 +583,7 @@ static void CoopWrite() {
         if (t.sub) CoopText(t.sub, t.subText, b.empty() ? " " : b);
     };
     CoopWords w = CoopWordsNow();
-    put(CB_MAIN, g_cm.page != CP_CLOSED ? TX("Back") : TX("Co-op"));
+    put(CB_MAIN, g_cm.page != CP_CLOSED ? TX("Back") : TX("Linked"));
     if (g_cm.page == CP_CHOOSE) {
         put(CB_HOST, TX("Host"), TX("Up to three others can join you.\n\nYou all play in your save."));
         put(CB_JOIN, TX("Join"), TX("Type in a lobby's code.\n\nYou play in the host's save. Yours isn't changed."));
