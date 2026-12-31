@@ -3337,6 +3337,7 @@ static void OnWoundPack(const std::string& msg);  // wounds.inc
 static void OnPlaceMsg(const std::string& msg);  // vendo.inc
 static void OnPuppetMsg(const std::string& msg);  // puppet.inc
 static void OnGripBits(const std::string& msg);   // gamegrip.inc
+static void OnBubbles(const std::string& msg);    // bubbles.inc
 static void OnHostSetMsg(const std::string& msg);  // hostset.inc
 static void OnNameMsg(const std::string& msg);  // lobby.inc
 static void OnWhereMsg(const std::string& msg);  // wristlobby.inc
@@ -3345,6 +3346,7 @@ static void OnGiftMsg(const std::string& msg);  // gifts.inc
 static void OnBuildMsg(const std::string& msg);  // lobby.inc
 static void ReadMessage(const std::string& msg) {
     if (!msg.empty() && (uint8_t)msg[0] == 70) return OnNameMsg(msg);  // 128: what the other player is called
+    if (!msg.empty() && (uint8_t)msg[0] == 63) return OnBubbles(msg);  // 168: the bubbles of what they wear
     if (!msg.empty() && (uint8_t)msg[0] == 62) return OnGripBits(msg);  // which grips of their gun can be taken now
     if (!msg.empty() && ((uint8_t)msg[0] == 58 || (uint8_t)msg[0] == 59)) return OnPuppetMsg(msg);  // the friend's hand as a real one, puppet.inc
     if (!msg.empty() && (uint8_t)msg[0] == 61) return OnBuildMsg(msg);  // which version of the game they have, lobby.inc
@@ -3786,6 +3788,29 @@ static bool BeltPocket(Il2CppObject* storage, bool fresh);  // belts.inc
 static bool BeltOpen(const NetItem& n);
 static const uint32_t kBodyOf = 0x51AB0000u;  // KeptByPeer
 static bool StuckOn(uint8_t kind, uint32_t parent);
+// 0.72 What's on a belt or a rig hung from the friend's head, turned only as they face
+static const uint32_t kGearOn = 0x51AC0000u;
+static const float kGearRound = 1.3f, kGearHips = -0.55f;
+static bool GearOnBody() { return PieceOn("GEARBODY_OFF"); }
+static float GearRest(int part) { return -0.4f * (3 - part); }
+static Pose GearRound(Pose p) { p.pz *= kGearRound; return p; }
+static uint32_t GearPart(float y) { return kGearOn | (y < kGearHips ? 1u : 2u); }
+static bool GearOf(uint32_t parent, int* part) { *part = (int)(parent & 0xff); return (parent & 0xffffff00u) == kGearOn && *part >= 1 && *part <= 2; }
+static ItemPlace GearPlace(uint8_t flags, Pose rel) {  // rel: seen from your head
+    if (!GearOnBody()) return {NK_BODY, flags, 0, rel};
+    const uint32_t on = GearPart(rel.py);
+    rel = GearRound(rel), rel.py -= GearRest((int)(on & 0xff));
+    return {NK_BODY, flags, on, rel};
+}
+static Pose GearBase(int part) {  // g_who's, as drawn just now
+    const Pose head = BodyFrame(g_smooth[0]);
+    Il2CppObject* b = Alive(g_dog.go) && g_dog.visible ? g_dog.skelBones[part] : nullptr;
+    if (!Alive(b)) return PoseMul(head, {0, GearRest(part), 0, 0, 0, 0, 1});
+    const Vec3 at = GetPos(b), up = QRot(GetRot(b), {0, 1, 0});
+    const Quat q = QMul(QFromTo({0, 1, 0}, up), {head.qx, head.qy, head.qz, head.qw});
+    return {at.x, at.y, at.z, q.x, q.y, q.z, q.w};
+}
+static bool SlingPose(Il2CppObject* storage, Il2CppObject* st, Pose* out);  // bubbles.inc
 static ItemPlace PlaceOf(NetItem& n) {
     Pose w = GoPose(KeyGo(n.key));
     if (NetItem* host = HostOf(n)) {
@@ -3803,7 +3828,8 @@ static ItemPlace PlaceOf(NetItem& n) {
     Il2CppObject *storage, *by;
     if (StoredIn(n.key, &storage, &by)) {
         Pose seen;
-        if (!PocketPose(storage, by, &seen)) return {NK_HIDDEN, 0, 0, kNoPose};
+        const bool slung = SlingPose(storage, by, &seen);  // 168: on the back, which the game shows nobody
+        if (!slung && !PocketPose(storage, by, &seen)) return {NK_HIDDEN, 0, 0, kNoPose};
         // 99: a bunch is put away as one thing, and lines up neatly around the middle of it
         static const bool poseOff = TEST_SWITCH("BUNCHPOSE_OFF");
         Il2CppObject* whole = CallObj0(H.mCompGameObject, by);
@@ -3815,7 +3841,7 @@ static ItemPlace PlaceOf(NetItem& n) {
             n.wholeShown = by;
         }
         if (!g_netPlayer || !U.mPlayerHead || !OnThePlayer(storage)) return {NK_WORLD, 0, 0, seen};  // a rack, a shelf
-        return {NK_BODY, (uint8_t)(BeltPocket(storage, false) ? NF_TAKE : 0), 0, PoseRel(BodyFrame(ReadPose(CallObj0(U.mPlayerHead, g_netPlayer))), seen)};
+        return GearPlace((uint8_t)(!slung && BeltPocket(storage, false) ? NF_TAKE : 0), PoseRel(BodyFrame(ReadPose(CallObj0(U.mPlayerHead, g_netPlayer))), seen));
     }
     if (const int in = StuckInWho(n.id); in > 0) {
         Who who(in);
@@ -4032,6 +4058,7 @@ static bool BaseOf(uint8_t kind, uint32_t parent, Pose* base, bool* shown) {  //
                 Who who(slot);
                 return *base = BodyFrame(g_smooth[0]), true;
             }
+            if (int part; GearOf(parent, &part)) return *base = GearBase(part), true;
             *base = BodyFrame(g_smooth[0]);
             return true;
         case NK_ITEM: {
