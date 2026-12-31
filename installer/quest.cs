@@ -328,6 +328,40 @@ namespace H3Coop
             if (Exists(Data)) Must("mv " + Q(Data) + " " + Q(BackData), "Moving the save aside");
         }
 
+        // The save into the folder the store's game made for itself. What it made there since is its own, and a headset lets nobody else write
+        // over that ("Permission denied"): it's renamed, and the player's goes in its place. il2cpp is what the engine unpacks for itself, new
+        // with every install: never put back. Answers with what couldn't be done.
+        List<string> SaveInto(string files, string to)
+        {
+            List<string> left = new List<string>();
+            Answer all = dev.Run("ls -A " + Q(files));
+            if (all.Code != 0) throw new Stop("Reading your save didn't work. Nothing was lost. Press Put back again.");
+            foreach (string l in all.Out.Split('\n'))
+            {
+                string name = l.Trim(), from = files + "/" + name, there = to + "/" + name, away = there + ".h3coop-" + Stamp();
+                if (name.Length == 0 || name.StartsWith("il2cpp")) continue;
+                bool folder = IsDir(from);
+                string want = Whole(from, folder);
+                Func<bool> put = delegate
+                {
+                    if (dev.Run("cp -r " + Q(from) + " " + Q(to + "/")).Code != 0) return false;
+                    HashSet<string> got = new HashSet<string>();
+                    foreach (string g in Whole(there, folder).Split('\n')) got.Add(g.Trim());
+                    foreach (string w in want.Split('\n')) if (w.Trim().Length > 0 && !got.Contains(w.Trim())) return false;
+                    return true;
+                };
+                bool good = put();
+                if (!good && Exists(there) && dev.Run("mv " + Q(there) + " " + Q(away)).Code == 0)
+                {
+                    good = put();
+                    if (!good) { dev.Run("rm -rf " + Q(there)); dev.Run("mv " + Q(away) + " " + Q(there)); }
+                }
+                if (good) dev.Run("chmod -R a+rwX " + Q(there));   // (the game has to open it)
+                else left.Add(name);
+            }
+            return left;
+        }
+
         // To Android a reinstalled game is a new one, and a folder that belonged to the old one is shut to it: a black screen with
         // three dots. So nothing is renamed back then, only copied, and the save goes beside the game data, where the game takes it
         // at its next start (source/src/headset_start.h). The game's save folder is never made here.
@@ -387,7 +421,9 @@ namespace H3Coop
                     if (!Exists(Data + "/files")) throw new Stop("Start H3VR2 once in the headset, close it, then press Put back again. The game has to make its save folder itself.");
                     string keep = "/sdcard/Android/data/h3coop-new-" + Apk.Pkg + "-" + Stamp();
                     Must("cp -r " + Q(Data) + " " + Q(keep), "Keeping the new save");
-                    Must("cp -r " + Q(files) + "/* " + Q(Data + "/files/"), "Putting your save back");
+                    List<string> left = SaveInto(files, Data + "/files");
+                    if (left.Contains("SaveData")) throw new Stop("The headset didn't let your save into the game's folder. Nothing was lost: it's still moved aside on the headset. Please send us a picture of this.");
+                    if (left.Count > 0) ui.Say("These couldn't be put back, your save could: " + string.Join(", ", left.ToArray()) + ". They stay in the old save folder on the headset.", Kind.Warn);
                     ui.Say("The game had made a new save meanwhile. It's kept in " + keep, Kind.Warn);
                 }
                 Must("mv " + Q(BackData) + " " + Q(OldSave + "-" + Stamp()), "Keeping the old save");
@@ -493,6 +529,7 @@ namespace H3Coop
             }
             dev.Run("rm -f " + Q(TmpApk));
             PutBack();
+            if (!Look().Ours) ui.Say("H3-Linked isn't in the game yet. To put it in, press Install or update H3-Linked now.", Kind.Ok);
         }
 
         public void Remove()
