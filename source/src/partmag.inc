@@ -40,7 +40,7 @@ static struct {
     const MethodInfo* mHasInt = nullptr;  // MagazineWell.HasMagazineInteractionID(id, which one, the hands)
 } MG;
 // Your magazine in the well of the copy of their gun, per hand (see "by the game itself", below)
-struct MagNat { uint32_t mag = 0, gun = 0; int well_i = 0, which = 0; GcHandle well = 0; float t = 0; Pose from = kNoPose; double since = 0, asked = 0; bool out = false; int noes = 0; double freeTill = 0; };
+struct MagNat { uint32_t mag = 0, gun = 0; int well_i = 0, which = 0; GcHandle well = 0; float t = 0; Pose from = kNoPose; double since = 0, asked = 0; bool out = false; int noes = 0; double freeTill = 0; float deepest = 0; };
 static MagNat g_magNat[2];
 static uint32_t g_magNatNow = 0, g_magNatBad = 0;  // whose sounds they are this moment; a gun that can't
 static struct { uint32_t mag = 0, gun = 0; double at = -1e9; } g_magNatWas[2];  // ...it was, a moment ago
@@ -982,16 +982,26 @@ static void MagPut(NetItem& n, const Pose& p) {  // the magazine there, and what
     SetPosRot(tr, PosOf(to), {to.qx, to.qy, to.qz, to.qw});
 }
 // Both hands are yours on your own gun, so they hardly move against each other
+static float MagRoom(Il2CppObject* w, double now) {  // how much of it, 0 to 1
+    if (!PieceOn("MAGROOM2_OFF")) return 1;
+    for (auto& s : g_magNat) if (s.mag && il2cpp_gchandle_get_target(s.well) == w) {
+        const float d = MagDepth(w);
+        if (d > s.deepest) s.deepest = d;
+        return s.out ? 0.f : now - s.since < 0.3 && s.deepest < 0.35f ? 1.f : 0.33f;
+    }
+    return 0;
+}
 static void MagTick(Il2CppObject* w) {
-    if (!MG.offHingeMove || !MG.offExtract || !MG.offWay || !MG.offLen || !PieceOn("MAGROOM_OFF")) return void(SafeInvoke(MG.mTick, w, nullptr, "a magazine in the well of your friend's gun"));
+    const float some = MG.offHingeMove && MG.offExtract && MG.offWay && MG.offLen && PieceOn("MAGROOM_OFF") ? MagRoom(w, NowSec()) : 0;
+    if (!(some > 0)) return void(SafeInvoke(MG.mTick, w, nullptr, "a magazine in the well of your friend's gun"));
     float &move = *(float*)((char*)w + MG.offHingeMove), &out = *(float*)((char*)w + MG.offExtract);
-    const float len = *(float*)((char*)w + MG.offLen), was = move, had = out, room = *(int*)((char*)w + MG.offWay) == 2 ? 0.15f : len > 0.01f ? 0.02f / len : 0;
-    move = was + 0.03f, out = had - room;
+    const float len = *(float*)((char*)w + MG.offLen), was = move, had = out, room = some * (*(int*)((char*)w + MG.offWay) == 2 ? 0.15f : len > 0.01f ? 0.02f / len : 0);
+    move = was + 0.03f * some, out = had - room;
     const float set = out;
     SafeInvoke(MG.mTick, w, nullptr, "a magazine in the well of your friend's gun");
     if (!UAlive(w)) return;
     move = was;
-    if (out == set) out = had;
+    if (out == set || (out < had && PieceOn("MAGROOM2_OFF"))) out = had;
 }
 // Into the well: from the mouth as the game does it (depth below 0), or at a depth
 static bool MagNatPut(int h, NetItem& n, NetItem& g, Il2CppObject* w, int wi, Il2CppObject* m, int which, float depth, double now) {

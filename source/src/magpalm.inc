@@ -362,7 +362,9 @@ static void PalmSeatJoin(uint32_t mag, bool on) {
         } else if (locked) SafeInvoke(NA.mWellUnlock, w, nullptr, "the copy of their gun forgets its magazine"), locked = true;
     }
 }
+static struct { uint32_t mag = 0; double at = -1e9; } g_palmSeatWas;
 static void PalmSeatEnd(int h, bool tell) {
+    if (tell) g_palmSeatWas.mag = g_palmSeat[h].mag, g_palmSeatWas.at = NowSec();
     if (tell) PalmSeatJoin(g_palmSeat[h].mag, false);
     auto s = g_palmSeat[h];
     g_palmSeat[h] = {};
@@ -417,6 +419,18 @@ static void PalmSeatFree(int h, NetItem& n) {
         NLOG("the release of your friend's gun lets %s go: yours, with the other one in your hand: %s; %s (121)", it ? NN(*it) : "it", PalmHand(own->key) == h ? "yes" : "NO", slides ? "the two slide out as far as you pull" : "out at once");
     }
 }
+// 0.74: your trigger opened, the game's palming was over, and the two were still one body for that picture
+static bool PalmSeatApart(NetItem& n) {
+    if (!PieceOn("PALMSEATAPART_OFF")) return false;
+    const uint32_t id = n.id;
+    DetachBody(n.key);
+    if (NetItem* it = NetById(id); it && !it->mine && UAlive(it->key)) {
+        MakeFollower(*it);
+        static int logs = 0;
+        if (LogMore(logs, 20)) NLOG("%s stays in their gun: taken off the one in your hand, not claimed (121)", NN(*it));
+    }
+    return true;
+}
 // Your hand is on this one of theirs because the game palmed it with yours
 static bool PalmSeated(NetItem& n, int h) {
     int k = g_palmSeat[0].mag == n.id ? 0 : g_palmSeat[1].mag == n.id ? 1 : -1;
@@ -424,12 +438,13 @@ static bool PalmSeated(NetItem& n, int h) {
     NetItem *own = PalmMateItem(n), *gun = n.kind == NK_ITEM ? NetById(n.parent) : nullptr;
     const bool in = gun && GunInTheirHand(*gun);
     if (k >= 0) {
-        if (!own || !own->mine) return PalmSeatEnd(k, true), false;
+        if (!own || !own->mine) return PalmSeatEnd(k, true), PalmSeatApart(n);
         if (g_palmSeat[k].given || (!in && !KeptByPeer(n))) return PalmSeatFree(k, n), true;
         if (!in && NowSec() - g_palmSeat[k].at < 1) return true;  // it clicked in just now: their game says so in a moment
-        if (!in) PalmSeatEnd(k, true);
-        return in;
+        if (!in) return PalmSeatEnd(k, true), PalmSeatApart(n);
+        return true;
     }
+    if (!own && g_palmSeatWas.mag == n.id && NowSec() - g_palmSeatWas.at < 0.5) return PalmSeatApart(n);
     if (!own || !own->mine || !in || !(n.flags & NF_LOCKED) || MagShownDepth(n.id) < 0.995f) return false;
     if (h < 0) h = PalmHand(n.key);
     if (h < 0 || g_palmSeat[h].mag) return false;
