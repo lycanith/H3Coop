@@ -51,10 +51,40 @@ static Il2CppObject* GripOnNow(Il2CppObject* ih) {
     if (IT.offHoldInteractable && PieceOn("GRIPLETGO_OFF") && !UAlive(RefAt(ih, IT.offHoldInteractable))) return nullptr;
     return RefAt(ih, NA.offGrabPoint);
 }
+// : the grips of the copy are switched on and off as their owner says, and one with their hand on it was off
+struct GripWas { GcHandle h = 0; uint32_t id = 0; bool on = true; };
+static std::vector<GripWas> g_gripWas;
+static void GripSet(Il2CppObject* gp, uint32_t id, bool on) {
+    static const MethodInfo* get = nullptr;
+    if (!get) get = FindMethod(FindClass("UnityEngine", "Behaviour"), "get_enabled", 0);
+    bool had = false;
+    for (auto& w : g_gripWas) had |= il2cpp_gchandle_get_target(w.h) == gp;
+    if (!had && get && g_gripWas.size() < 512 && PieceOn("GRIPBACK_OFF")) {
+        const bool was = BoxedBool(SafeInvoke(get, gp, nullptr, "looking at a grip"));
+        if (was != on) g_gripWas.push_back({il2cpp_gchandle_new(gp, false), id, was});
+    }
+    SetOn(GU.mEnable, gp, on);
+}
+static void GripsBack() {
+    int back = 0;
+    for (size_t i = g_gripWas.size(); i-- > 0;) {
+        GripWas& w = g_gripWas[i];
+        Il2CppObject* gp = il2cpp_gchandle_get_target(w.h);
+        NetItem* n = UAlive(gp) ? NetById(w.id) : nullptr;
+        NetItem* in = n && n->kind == NK_ITEM ? NetById(n->parent) : nullptr;  // a magazine in their gun
+        if (n && !n->mine && (GunInTheirHand(*n) || KeptByPeer(*n) || (in && !in->mine && KeptByPeer(*in)))) continue;
+        if (UAlive(gp)) SetOn(GU.mEnable, gp, w.on), back++;
+        il2cpp_gchandle_free(w.h);
+        g_gripWas.erase(g_gripWas.begin() + (long)i);
+    }
+    static int logs = 0;
+    if (back && LogMore(logs, 30)) LOG("%d grip(s) of a thing that was in your friend's hand can be taken as before again (120)", back);
+}
 static void GripBitsSay(double now) {
     static double next = 0;
     if (now < next) return;
     next = now + 0.05;
+    GripsBack();
     const uint32_t session = GroupSession();
     for (auto& n : g_net) {
         if (!n.mine || !n.heldLocal || n.lookalike || !UAlive(n.key) || !FriendHandNear(GetPos(KeyTransform(n.key)), 1.2f)) continue;
@@ -165,7 +195,7 @@ static bool GameGripPick(int h, NetItem& gun, PartSpot& s, float* far) {
             }
             for (auto& o : g_partHold) if (o.entry >= 0 && o.gp && il2cpp_gchandle_get_target(o.gp) == g) on = false;  // your other hand's
             if (on && PuppetRefuses(g)) on = false;
-            if (!known && !on) {} else if (known || !on) SetOn(GU.mEnable, g, on);
+            if (!known && !on) {} else if (known || !on) GripSet(g, b.second->id, on);
             if (known && ((*bits)[i] & GB_INSIDE) && *(int*)((char*)g + GG.offOutside) == 2) hard.push_back({g, 2}), *(int*)((char*)g + GG.offOutside) = 0;
         }
         void* arr = NA.interactableType ? GetComponentsDeep(KeyGo(b.first), NA.interactableType) : nullptr;

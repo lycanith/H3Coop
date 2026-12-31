@@ -385,6 +385,8 @@ static void PalmSeatFree(int h, NetItem& n) {
     Seat seat;
     for (size_t i = 0; i < g_seats.size(); i++) if (g_seats[i].mag == s.mag) { seat = g_seats[i]; g_seats.erase(g_seats.begin() + (long)i); break; }
     PalmSeatEnd(h, false);
+    //  Both questions, the button's and your waiting hand's, get a yes
+    if (PieceOn("PALMTWICE_OFF")) for (uint32_t q : {s.no, s.no2}) if (q) g_palmNo[q & 3] = q;
     if (s.known) n.rounds = s.rounds;
     g_palmAway[h] = false, g_palmOut[h] = s.mag;
     MakeMine(s.mag);

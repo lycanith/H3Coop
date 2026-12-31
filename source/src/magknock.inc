@@ -163,6 +163,13 @@ static void LoosedFrame(double now) {
     g_wellRuns = w, g_magNatNow = s.mag;
     SafeInvoke(MG.mTick, w, nullptr, "a loose magazine in the well of your friend's gun");
     g_wellRuns = nullptr, g_magNatNow = 0;
+    // : the copy of their gun follows theirs in small jerks, and to its well a jerk is a throw: the loose magazine swung out by itself
+    if (!s.mine && UAlive(w) && RefAt(w, NA.offWellMag) == m && MagDepth(w) < left && MG.offSpeed && PieceOn("LOOSESHAKE_OFF")) {
+        bool pushed = false;
+        const Vec3 at = PosOf(PoseRel(GoPose(KeyGo(g->key)), GoPose(KeyGo(n->key))));
+        for (auto& x : g_latchWay) pushed |= x.gun == s.gun && now - x.at < 0.1 && Len2(x.v) > 0.25f * 0.25f && Dist2(x.was, at) < 0.3f * 0.3f;
+        if (Il2CppObject* in = pushed ? nullptr : RefAt(w, MG.offInteg)) *(float*)((char*)in + MG.offPos) = left, *(float*)((char*)in + MG.offSpeed) = 0;
+    }
     if (!(n = NetById(s.mag)) || !(g = NetById(s.gun)) || !UAlive(w)) return LoosedEnd(false, "it's gone");
     if (RefAt(w, NA.offWellMag) != m) {
         if (Il2CppObject* rb = VrbBody(n->key); UAlive(rb) && H.mRbGetLin && H.mRbGetAng) s.lin = RbVec(H.mRbGetLin, rb), s.ang = RbVec(H.mRbGetAng, rb), s.flies = true;

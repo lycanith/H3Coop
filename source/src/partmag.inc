@@ -987,7 +987,7 @@ static float MagRoom(Il2CppObject* w, double now) {  // how much of it, 0 to 1
     for (auto& s : g_magNat) if (s.mag && il2cpp_gchandle_get_target(s.well) == w) {
         const float d = MagDepth(w);
         if (d > s.deepest) s.deepest = d;
-        return s.out ? 0.f : now - s.since < 0.3 && s.deepest < 0.35f ? 1.f : 0.33f;
+        return s.out ? 0.f : now - s.since < (PieceOn("MAGMOUTH_OFF") ? 0.8 : 0.3) && s.deepest < 0.35f ? 1.f : 0.33f;  // a real hand took five tries at an AK, out again at -27 % within the second
     }
     return 0;
 }
@@ -1670,6 +1670,7 @@ static bool MagKnockedByOwn(Il2CppObject* latch, NetItem* mag, char* by, size_t 
     }
     return any;  // the list can't be read or is empty: as the latch says
 }
+static struct LatchWay { uint32_t gun = 0; double at = 0, bestAt = -1e9; Vec3 was = {}, v = {}, best = {}; } g_latchWay[4];  // your hands, and what they hold: where and how fast, as their gun sees it
 static void MagKnockLook(double now) {
     auto& l = g_magLatch;
     if (now >= l.look) {  // which gun of theirs is at your hands
@@ -1695,7 +1696,7 @@ static void MagKnockLook(double now) {
     Il2CppObject* t = l.latch ? il2cpp_gchandle_get_target(l.latch) : nullptr;
     NetItem* gun = UAlive(t) ? NetById(l.gun) : nullptr;
     if (!gun || !GunInTheirHand(*gun)) return;
-    static struct { uint32_t gun = 0; double at = 0, bestAt = -1e9; Vec3 was = {}, v = {}, best = {}; } way[4];  // your hands, and what they hold
+    auto& way = g_latchWay;
     const Pose gp = GoPose(KeyGo(gun->key));
     for (int h = 0; h < 4; h++) {
         if (h > 1 && !UAlive(g_held[h - 2].vrb)) { way[h] = {}; continue; }

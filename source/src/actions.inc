@@ -676,7 +676,7 @@ static void PartHands(Pose* shown, float dt) {
         if (!t.part) continue;
         Il2CppObject* tr = il2cpp_gchandle_get_target(t.part);
         bool on = UAlive(tr) && now - t.at < 0.25;
-        t.glue = on ? fminf(1.f, t.glue + dt / 0.08f) : fmaxf(0.f, t.glue - dt / 0.1f);
+        t.glue = on ? fminf(1.f, t.glue + dt / (PieceOn("HANDNEARCLOCK_OFF") ? 0.04f : 0.08f)) : fmaxf(0.f, t.glue - dt / 0.1f);
         if (!UAlive(tr) || t.glue <= 0) {
             il2cpp_gchandle_free(t.part);
             t = TheirPart();
