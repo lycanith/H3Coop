@@ -6,10 +6,24 @@ Press **Linked** in the main menu, before you pick a save.
 
 - **Host** gives you a code to share. Then load your save.
 - **Join** takes that code. Then load any save: you'll be playing in the host's.
+- **Friends** lists your friends and where they are.
 - **Public Lobbies** lists the open ones. Yours only shows up there if you make it public, and then people see your account name.
 - **Back to Last Lobby** saves you typing the code again.
 
 The person with the best connection should host. High ping only bothers the player who has it, unless that's the host.
+
+You can also make a lobby while you're playing: **Create Lobby** on the wrist menu's **Linked** page.
+
+## Friends
+
+To add someone, play with them once, press their name on the **Linked** page, then **Add Friend**. They do the same.
+
+From then on you see who's online and where. Press a friend to:
+
+- **invite** them. They get an alert, press Join and come to you.
+- **ask for an invite**, once every 90 seconds. They get an alert and can send you one.
+
+You don't need a lobby for this. If you're playing alone, your game becomes one when your friend comes.
 
 ## Runs
 
@@ -43,8 +57,12 @@ On the wrist menu's **Linked** page you can:
 
 - choose how many can play
 - kick someone, or ban them from all your lobbies
-- choose who can spend your money and use your storage
+- choose who can spend your money and use your storage: everyone, or only your friends
 - let everybody take things from each other's belts and vests (off by default; what's spawnlocked can't be taken)
 - make the lobby public or private, or close it
 
 Bigger groups get more loot.
+
+## Discord
+
+On PC, Discord shows what you're playing and how many are in your lobby, never names. To turn it off, switch off **H3Linked-Presence** under **Startup apps** in the Windows settings.

@@ -11,6 +11,7 @@ For PC through Venture, and Quest 3 and 3S (barely tested there so far).
 ## Features
 
 - Join with a code, or pick a public lobby
+- Friends: see where they are, invite them, or ask for an invite
 - Items are really shared: hand them over, grab them out of a friend's hands, rack and aim one gun together
 - Same enemies, wounds, loot, doors, shops and weather for everyone
 - Everyone plays in the host's save, and yours stays as it is
@@ -18,7 +19,8 @@ For PC through Venture, and Quest 3 and 3S (barely tested there so far).
 - More enemies and loot for bigger groups, if the host wants
 - Voice chat, and a radio that reaches everyone
 - PvP, if the host turns it on
-- Kick, ban and whitelist
+- Kick and ban, and choose who may use your resources
+- Discord shows what you play and how many are in your lobby
 
 ## Install
 
