@@ -3,7 +3,7 @@
 //   Campaign: Warehouses
 //   Playing with Linked (2 of 4)      in a lobby; alone, only how the last run or challenge ended
 // setup.py puts it into %LOCALAPPDATA%\H3-Linked and lets it start with Windows. It reads the log that Venture writes while the game runs, and tells the Discord on this PC.
-// It never goes online itself, and says no names: how many are in the lobby is all it knows. Without the mod in the game it shows nothing.
+// It says no names: how many are in the lobby is all it knows. Without the mod in the game it shows nothing. It goes online only after H3VR2 was updated, to ask whether H3-Linked is ready for that (after.cs).
 //   --quit: the one that's running ends (an update).   --log FILE: prints what it would show for that log, and ends (tests).
 using System;
 using System.Collections.Generic;
@@ -287,6 +287,7 @@ static class Program {
     [STAThread]
     static int Main(string[] args) {
         if (args.Length == 2 && args[0] == "--log") return Try(args[1]);
+        if (args.Length == 3 && args[0] == "--picture") return After.Picture(args[1], args[2]);
         bool made;
         using (var quit = new EventWaitHandle(false, EventResetMode.ManualReset, QuitName, out made))
         using (var one = new Mutex(false, OneName)) {
@@ -299,6 +300,8 @@ static class Program {
             var discord = new Discord();
             long since = 0;
             int turn = 0;
+            After.Sharp();
+            After.Start(GameRuns, quit);
             do {
                 bool was = game.Running;
                 while (!log.Read(game.Feed)) { }
