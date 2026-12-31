@@ -164,8 +164,10 @@ static bool FrOpen(const Friend& f, const std::string& hex, FrNote* n) {
 // ==== how a friend stands ====
 static bool FriendOn(const Friend& f) { return NowSec() - f.at < kFrThere; }
 static bool FriendHere(const Friend& f) {                    // in the same lobby
-    for (int s = 1; s < kMaxPlayers; s++)
-        if (g_frSeat[s].session && g_frSeat[s].is == f.id) return true;
+    for (int s = 1; s < kMaxPlayers; s++) {
+        Who who(s);
+        if (E.peerSession && FS_.session == E.peerSession && FS_.is == f.id) return true;
+    }
     return false;
 }
 static bool FriendUp(const Friend& f) { return FriendOn(f) && !FriendHere(f) && f.is.proto == kProtocol; }
@@ -314,7 +316,8 @@ static void FriendBanned(int seat) {
     FriendRemove(FriendOf(FS_.is));
 }
 static void FriendTell() {                                   // to g_who: which of our friends they might be
-    if (FS_.session != E.peerSession) FS_ = FrSeat(), FS_.session = E.peerSession;
+    // nobody's session yet: what they said may be here already, before their first event
+    if (E.peerSession && FS_.session != E.peerSession) FS_ = FrSeat(), FS_.session = E.peerSession;
     if (!E.peerSession || FS_.told == g_fr.serial) return;
     uint32_t n = 0;
     if (!NetRandom(&n, 4)) return;

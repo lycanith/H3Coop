@@ -18,6 +18,7 @@ static void WarmFrame(double now) {
         [] { NoticeReady(); }, [] { if (!LV.tried) ResolveLevers(); }, [] { if (!LI.tried) ResolveLids(); }, [] { if (!PR.tried) ResolveProps(); }, [] { if (!TP.tried) ResolveTippy(); },
         [] { if (!AT.tried) ResolveAtm(); }, [] { if (!AB.tried) ResolveAlarmBtns(); }, [] { if (!CH.tried) ResolveContentApi(); }, [] { if (!FL.tried && HB.tried) FleshResolve(); },
         [] { CorpseResolve(); }, [] { ResolveSetup(); }, [] { ResolveNpcSpawner(); }, [] { ResolveMore(); }, [] { PartSoundResolve(); }, [] { InsidesResolve(); }, [] { HealthBarReady(); },
+        [] { if (IT.ok && g_defs.empty()) ScanItemDefs(); },  // every item of the game, by number: 20 ms at the first piece of a friend's clothes
     };
     const size_t all = sizeof(kSteps) / sizeof(*kSteps);
     if (off || at >= all || !FriendsThere()) return;

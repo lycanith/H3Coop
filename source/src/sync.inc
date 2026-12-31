@@ -4018,9 +4018,9 @@ static void StoresFrame(Il2CppObject* player, uint32_t scene);  // stores.inc
 static void MsgPump();                            // netitems.inc
 static void SosigGunsFrame();                    // sosigguns.inc
 static void SosigActsFrame();                    // sosigacts.inc
-// CoopRole sets it to 0
+// CoopRole starts it
 static int g_roleStage = 99;
-static bool Staged(int k) { return g_roleStage >= k || PeerLive(); }
+static bool Staged(int k) { return g_roleStage >= k; }
 static void SyncFrame(uint32_t scene, Il2CppObject* player) {
     g_myScene = scene;
     if (!S.ok) ResolveSync();
@@ -4054,7 +4054,7 @@ static void SyncFrame(uint32_t scene, Il2CppObject* player) {
             g_bodyMask = m ? *(int*)((char*)m + off) : 0;
         }
     }
-    {
+    if (Staged(2)) {
         static double last = NowSec();
         double now = NowSec();
         float dt = (float)(now - last);
@@ -4062,20 +4062,20 @@ static void SyncFrame(uint32_t scene, Il2CppObject* player) {
         Timed t(T_ITEMS);
         ItemsFrame(player, scene, -1, dt > 0.25f ? 0.25f : dt);
     }
-    if (Staged(2)) { Timed t(T_WORLD); WorldFrame(scene); }
-    if (Staged(3)) { Timed t(T_FX); FxFrame(); BurstFrame(); CapsulesFrame(NowSec()); }
-    if (Staged(4)) {
+    if (Staged(6)) { Timed t(T_WORLD); WorldFrame(scene); }
+    if (Staged(7)) { Timed t(T_FX); FxFrame(); BurstFrame(); CapsulesFrame(NowSec()); }
+    if (Staged(8)) {
         Timed t(T_SAVE);
         EconomyFrame(player);
-        if (Staged(5)) GridsFrame();
-        if (Staged(6)) StoresFrame(player, scene);
+        if (Staged(9)) GridsFrame();
+        if (Staged(10)) StoresFrame(player, scene);
     }
     { Timed t(T_NET); MsgPump(); }
     Timed enemies(T_ENEMIES);
     // alone, a few looks a second are enough to know where each enemy started and what it took
     static double lastEnemies = 0;
     double now = NowSec();
-    if (Staged(7) && g_cfg.syncEnemies && S.enemyOk && (PeerLive() || now - lastEnemies > 0.25 || scene != g_aiManagerScene)) {
+    if (Staged(11) && g_cfg.syncEnemies && S.enemyOk && (PeerLive() || now - lastEnemies > 0.25 || scene != g_aiManagerScene)) {
         lastEnemies = now;
         // the frame that sets off for the friend's level is still in the old one: its enemies were taken for the new one's
         g_levelLeaving = R.ok && (g_here.loading || now - g_loadAskedAt < 0.25);
@@ -4083,6 +4083,7 @@ static void SyncFrame(uint32_t scene, Il2CppObject* player) {
         ScanEnemies(scene);
         if (!g_levelSettled && !g_levelLeaving && (!g_here.fac || g_here.state == 1)) g_levelSettled = now;
         WatchEnemies();
+        if (!Staged(12)) return SendEvents(false);
         PushFrame();
         GripFrame();
         SplashesFrame(now);
@@ -4090,6 +4091,7 @@ static void SyncFrame(uint32_t scene, Il2CppObject* player) {
         FlushEnemyEvents();
         SendEnemyPositions();
         DriveEnemies();
+        if (!Staged(13)) return SendEvents(false);
         WeeniesFrame();
         ShareStrays(scene);
         SetupFrame();

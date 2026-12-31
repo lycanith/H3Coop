@@ -39,7 +39,7 @@ static bool g_settingsLocked = false;
 #endif
 #define H3COOP_KIND "testing version: h3coop.cfg counts"
 #endif
-#define H3COOP_VERSION "0.73.0"
+#define H3COOP_VERSION "0.73.1"
 #define TAG "H3Coop"
 
 // ==== logging ====
@@ -124,6 +124,9 @@ static TimeSpent g_spent[T_COUNT];
 static int g_spentFrames = 0;
 static double g_spentWorst = 0;
 static struct { double sum, worst; int slow; } g_frames = {};
+// a frame in which the mod alone took over 20 ms: which parts met in it
+static float g_partNow[16] = {}, g_longMs[24] = {};
+static int g_longWhat[24] = {}, g_longN = 0;
 struct Timed {
     int part;
     double t0 = NowSec();
@@ -131,12 +134,13 @@ struct Timed {
     ~Timed() {
         double d = NowSec() - t0;
         g_spent[part].sum += d;
+        g_partNow[part] += (float)d;
         if (d > g_spent[part].worst) g_spent[part].worst = d;
     }
 };
 // Steps inside a part, to tell which one a part's worst came from
 struct DetailSpent { const char* name; double sum, worst; };
-static const int kDetails = 32;
+static const int kDetails = 64;
 static DetailSpent g_detail[kDetails];
 static int g_details = 0;
 static int DetailSlot(const char* name) {
@@ -152,6 +156,7 @@ struct TimedD {
         if (slot < 0) return;
         double d = NowSec() - t0;
         g_detail[slot].sum += d;
+        if (d > 0.0015 && g_longN < 24) g_longWhat[g_longN] = slot, g_longMs[g_longN++] = (float)d;
         if (d > g_detail[slot].worst) g_detail[slot].worst = d;
     }
 };
@@ -2002,7 +2007,7 @@ struct StatePacket {
     uint32_t at;         // when this was so, by the sender's clock (0.1 ms; 0: not said)
 };
 #pragma pack(pop)
-static const uint8_t kProtocol = 85;  // StatePacket.version: both sides need the same
+static const uint8_t kProtocol = 86;  // StatePacket.version: both sides need the same
 // The most one packet may carry: 1200 bytes on the wire, less the encryption's 32 (net.inc)
 static const size_t kNetMaxPlain = 1168;
 static_assert(sizeof(StatePacket) <= kNetMaxPlain, "too big to send");
@@ -3673,6 +3678,18 @@ static void FrameDetailsLog() {
     LOG("frames, more: %s", line + (line[0] == ';' ? 2 : 0));
 }
 
+static void LongFrame(double all) {
+    static int logs = 0;
+    if (all > 0.02 && LogMore(logs, 40)) {
+        static const char* const kParts[T_COUNT] = {"network", "ghost", "run", "items", "level", "effects", "save", "enemies"};
+        char l[900] = "";
+        int n = 0;
+        for (int i = 0; i < T_COUNT; i++) n += snprintf(l + n, sizeof(l) - n, " %s %.1f", kParts[i], g_partNow[i] * 1000);
+        for (int i = 0; i < g_longN && n < (int)sizeof(l) - 80; i++) n += snprintf(l + n, sizeof(l) - n, "%s %s %.1f", i ? "," : "; in them:", g_detail[g_longWhat[i]].name, g_longMs[i] * 1000);
+        LOG("a long frame, the mod's %.1f ms:%s", all * 1000, l);
+    }
+    memset(g_partNow, 0, sizeof(g_partNow)), g_longN = 0;
+}
 static void OnFrame(Il2CppObject* player) {
     if (g_broken) return;
     if (!U.ready) {
@@ -3693,16 +3710,17 @@ static void OnFrame(Il2CppObject* player) {
     uint32_t scene = ActiveSceneHash();
     const bool menu = InMainMenu(scene);
     if (menu) EconomyMenu();  // first of all: your own save back
+    if (g_roleStage < 99) g_roleStage++;
     GuestFrame(now);  // before MeetFrame: whoever is sent away is told why, and then only that they're gone
-    MeetFrame(now);
+    { TIMED_D("meet"); MeetFrame(now); }
     LobbyFrame(now);
     HostSetFrame(now);
     RefillFrame(now);
-    HeadRadioFrame(player, now);
-    VoiceFrame(now);
-    EachFriend([&] { NamesFrame(now); });
-    PlayerWoundFrame(now);
-    PvpFrame(now);
+    if (Staged(22)) { TIMED_D("head radio"); HeadRadioFrame(player, now); }
+    if (Staged(23)) { TIMED_D("voice"); VoiceFrame(now); }
+    if (Staged(24)) { TIMED_D("names"); EachFriend([&] { NamesFrame(now); }); }
+    if (Staged(25)) { TIMED_D("player wounds"); PlayerWoundFrame(now); }
+    if (Staged(26)) { TIMED_D("pvp"); PvpFrame(now); }
     PauseMenuFrame(player, menu, now);  // before the main menu's: a role left in a level ends first
     FriendsFrame(now);
     LobbyCountSays();
@@ -3710,9 +3728,9 @@ static void OnFrame(Il2CppObject* player) {
     WristCodeFrame(menu, scene, now);
     WhereFrame(now);
     WristLobbyFrame(now);
-    WristCoopFrame(scene, now);
-    VoiceWristFrame(now);
-    NoticeFrame(player, scene, menu, now);
+    { TIMED_D("wrist"); WristCoopFrame(scene, now); }
+    { TIMED_D("voice on the wrist"); VoiceWristFrame(now); }
+    { TIMED_D("lines in view"); NoticeFrame(player, scene, menu, now); }
     if (g_cfg.mode == Config::OFF) {
         if (menu) WarmFrame(now);
         if (menu) EachFriend([] { ShowGhost(false), ShowHotdog(false); });
@@ -3763,6 +3781,12 @@ static void OnFrame(Il2CppObject* player) {
         Timed t(T_NET);
         Receive();
         EachFriend([] { DropLostFriend(); });
+        {   // 170: the first friend is here: from now on every part gets its first turn in a frame of its own, sync.inc
+            static bool was = false;
+            const bool live = AnyLive();
+            if (live && !was && !TEST_SWITCH("STAGED_OFF")) g_roleStage = 0;
+            was = live;
+        }
         PlayersFrame(now);
     // nobody answering: knock a few times a second
     if (PeerLive() ? TellDue(now, dt, g_lastSend) : now - g_lastSend >= 0.2) {
@@ -3775,39 +3799,41 @@ static void OnFrame(Il2CppObject* player) {
         EachFriend([&] { UpdateGhost(scene, dt); });
     }
     { Timed t(T_WORLD); MenusFrame(scene, player); }  // menus.inc: after Receive, before SyncFrame
-    if (g_roleStage < 99) g_roleStage++;
     SyncFrame(scene, player);
-    if (Staged(8)) { Timed t(T_ITEMS); BubblesFrame(now); }  // bubbles.inc: 168
-    if (Staged(9)) {
+    if (Staged(14)) { Timed t(T_ITEMS); TIMED_D("items: bubbles"); BubblesFrame(now); }  // bubbles.inc: 168
+    if (Staged(15)) {
         Timed t(T_ITEMS);
-        ActionsFrame(now);  // actions.inc: 68, 101
-        PartnerFrame(now);  // partner.inc: 120
-        MagFrame(now);      // partmag.inc: 120
+        { TIMED_D("items: actions"); ActionsFrame(now); }  // actions.inc: 68, 101
+        if (!Staged(16)) return NetFlush();  // the rest of the frame too: only for these few
+        { TIMED_D("items: partner"); PartnerFrame(now); }  // partner.inc: 120
+        { TIMED_D("items: magazines"); MagFrame(now); }      // partmag.inc: 120
         ClipPushFrame(now);  // clips.inc: 120
-        if (!Staged(10)) return NetFlush();  // the rest of the frame too: only for these few
-        AttachFrame(now);   // partattach.inc: 120
+        if (!Staged(17)) return NetFlush();
+        { TIMED_D("items: attachments"); AttachFrame(now); }   // partattach.inc: 120
         BoltFrame(now);     // partbolt.inc: 120
-        KnobFrame(now), InsidesFrame(now);  // insides.inc: 120
+        { TIMED_D("items: knobs and insides"); KnobFrame(now), InsidesFrame(now); }  // insides.inc: 120
         TurnFrame(now);     // partturn.inc: 120
-        PartMoreFrame(now);  // partmore.inc: 120
+        if (!Staged(18)) return NetFlush();
+        { TIMED_D("items: more parts"); PartMoreFrame(now); }  // partmore.inc: 120
         PartGripFrame(now);  // partgrip.inc: 120
-        PuppetFrame(now);   // puppet.inc: 120
-        GameGripFrame(now);  // gamegrip.inc: 120, 121
+        { TIMED_D("items: puppet"); PuppetFrame(now); }   // puppet.inc: 120
+        { TIMED_D("items: the game's grips"); GameGripFrame(now); }  // gamegrip.inc: 120, 121
     }
-    if (Staged(11)) {
+    if (Staged(19)) {
         Timed t(T_WORLD);
         RelaysFrame(scene);  // 44: relays.inc
     }
-    if (Staged(12)) {
+    if (Staged(20)) {
         Timed t(T_WORLD);
         TIMED_D("level: chip slots");
         ChiprFrame(scene);  // 93: chipr.inc
     }
-    if (Staged(13)) { Timed t(T_WORLD); MaprFrame(scene); }  // mapr.inc
-    { Timed t(T_ITEMS); ScanrFrame(NowSec()); }  // scanr.inc
+    if (Staged(21)) { Timed t(T_WORLD); MaprFrame(scene); }  // mapr.inc
+    { Timed t(T_ITEMS); TIMED_D("items: Scanr"); ScanrFrame(NowSec()); }  // scanr.inc
     NetFlush();  // 102: what this frame sent, together
     double all = NowSec() - now;
     if (all > g_spentWorst) g_spentWorst = all;
+    LongFrame(all);
     WarnOff(now);
 
     if (now - g_lastStatus > 15.0) {

@@ -5589,28 +5589,31 @@ static void NetFrame(Il2CppObject* player, uint32_t scene, float dt) {
     });
     if (!g_goneCopies.empty()) ForgetGoneCopies(3.0);
     if (!g_keptAsk.empty()) KeptAskFrame(NowSec());
-    WatchBelongings();
+    { TIMED_D("items: belongings"); WatchBelongings(); }
     for (int h = 0; h < 2; h++)  // what you brought along in your hands
         if (UAlive(g_held[h].vrb) && !NetByKey(g_held[h].vrb) && !NetByKey(KeyVrb(g_held[h].vrb)) && UAlive(g_held[h].storable))
             NetRegister(g_held[h].vrb, nullptr, "in your hand");
     double now = NowSec();
-    EachFriend([&] { TellReturned(scene); });
+    { TIMED_D("items: returned"); EachFriend([&] { TellReturned(scene); }); }
     EachFriend([&] { SandboxFrame(scene, now); });
+    if (!Staged(3)) return;  // 170: only in the first frames with somebody
     LooseLootFrame(scene, now);
-    if (player) ShareWorn(player, now);
+    { TIMED_D("items: what you wear"); if (player) ShareWorn(player, now); }
     TakeJoined();
-    LoadingFrame(now);
+    { TIMED_D("items: loading"); LoadingFrame(now); }
     NoteGiven(now);
     for (auto& n : g_net)  // a grab nobody has answered: it or the answer was lost when a game connected anew
         if (Unanswered(n) && now - n.claimSaid > 1.0) n.claimSaid = now, SendSmall(NM_CLAIM, n.id, n.epoch);
-    OwnItems(now);
+    { TIMED_D("items: yours"); OwnItems(now); }
+    if (!Staged(4)) return;
     LeftoversFrame(now);
-    CarryFrame(now);
+    { TIMED_D("items: carrying"); CarryFrame(now); }
     SendNetPoses();
     NudgeFrame(now);
-    HeldFrame(now, dt);
-    HandBodyFrame(now);
-    FriendItems(now, dt);
+    { TIMED_D("items: held"); HeldFrame(now, dt); }
+    if (!Staged(5)) return;
+    { TIMED_D("items: hands"); HandBodyFrame(now); }
+    { TIMED_D("items: theirs"); FriendItems(now, dt); }
     PinsFrame(now);
     DriftLog(now);
 }
