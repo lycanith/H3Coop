@@ -4,7 +4,7 @@
 
 static struct {
     bool tried = false, ok = false;
-    const MethodInfo *mMass = nullptr, *mSetMass = nullptr, *mCom = nullptr, *mSetCom = nullptr, *mResetCom = nullptr, *mGrav = nullptr, *mSetGrav = nullptr,
+    const MethodInfo *mMass = nullptr, *mSetMass = nullptr, *mCom = nullptr, *mSetCom = nullptr, *mResetCom = nullptr, *mOwnCom = nullptr, *mGrav = nullptr, *mSetGrav = nullptr,
                      *mInter = nullptr, *mSetInter = nullptr, *mEnabled = nullptr, *mSetEnabled = nullptr;
     Il2CppObject* meleeType = nullptr;
     size_t offBuf = 0, offTurnBuf = 0, offPtr = 0, offWalk = 0, offResp = 0;
@@ -31,6 +31,7 @@ static void ResolveHeld() {
     if (Il2CppClass* R = H.Rigidbody) {
         HF.mMass = FindMethod(R, "get_mass", 0), HF.mSetMass = FindMethod(R, "set_mass", 1);
         HF.mCom = FindMethod(R, "get_centerOfMass", 0), HF.mSetCom = FindMethod(R, "set_centerOfMass", 1), HF.mResetCom = FindMethod(R, "ResetCenterOfMass", 0);
+        if (Il2CppClass* V = FindClass("Footlong", "VirtualRigidbody")) HF.mOwnCom = FindMethod(V, "ResetCenterOfMass", 1);
         HF.mGrav = FindMethod(R, "get_useGravity", 0), HF.mSetGrav = FindMethod(R, "set_useGravity", 1);
         HF.mInter = FindMethod(R, "get_interpolation", 0), HF.mSetInter = FindMethod(R, "set_interpolation", 1);
     }
@@ -480,6 +481,13 @@ static void HeldBegin(NetItem& n, HeldIn& k, double now) {
     static int logs = 0;
     if (LogMore(logs, 60)) NLOG("your friend's %s is a loose thing in their hand here: weighs %.2f (%.2f lying), follows %.2f, their steps %.1f ms (120)", NN(n), k.mass, k.hadMass, k.resp, k.step * 1000);
 }
+//  [R] What a friend had held never lay as it does in the original
+static void MiddleBack(Il2CppObject* key) {
+    Il2CppObject* v = HF.mOwnCom && UAlive(key) && PieceOn("OWNMIDDLE_OFF") ? KeyVrb(key) : nullptr;
+    bool all = true;
+    void* a[1] = {&all};
+    if (UAlive(v)) SafeCall(HF.mOwnCom, v, a, "giving a thing its own balance back");
+}
 static void HeldEnd(NetItem* n, HeldIn& k, const char* why) {
     if (!k.free) return;
     k.free = false;
@@ -496,6 +504,7 @@ static void HeldEnd(NetItem* n, HeldIn& k, const char* why) {
         RbSetInt(HF.mSetInter, k.rb, k.hadInter);
     }
     k.rb = nullptr, k.tr = nullptr;
+    if (n && UAlive(n->key)) MiddleBack(n->key);
     static int logs = 0;
     if (n && UAlive(n->key)) n->cur = CopyPose(*n);
     if (n && LogMore(logs, 60)) NLOG("your friend's %s is held still here again: %s (loose for %.1f s, at most %.0f mm from theirs, put right %d times) (120)", NN(*n), why, NowSec() - k.since, k.worst * 1000, k.puts);
