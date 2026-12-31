@@ -618,6 +618,8 @@ static void UnblankClasses(Il2CppObject* p) {
     }
 }
 static std::string CampaignOn(int32_t st, Il2CppObject* scr) { return AssetId(MRef(scr, st == MS_FREE ? MN.offFCampaign : MN.offCCampaign)); }
+static double g_classOpenAt = -1e9;  // when the class list was opened
+static bool PieceOn(const char* off);
 static void BlankFrame(int32_t st, Il2CppObject* scr, Il2CppObject* list, bool together) {
     // Another campaign makes the class list fill itself again: it takes its first class and closes, as if that had been clicked
     static const bool refill = !TEST_SWITCH("CLASSREFILL_OFF");
@@ -650,7 +652,7 @@ static void BlankFrame(int32_t st, Il2CppObject* scr, Il2CppObject* list, bool t
     // A pick is a class that's there once the open list has closed
     Il2CppObject** note = (Il2CppObject**)((char*)list + MN.offListNow);
     if (OverlayOpen(scr, st == MS_CAMPAIGN ? MN.offCOverlay : MN.offFOverlay)) {
-        if (!g_mn.emptied) g_mn.campAt = CampaignOn(st, scr);
+        if (!g_mn.emptied) g_mn.campAt = CampaignOn(st, scr), g_classOpenAt = NowSec();
         if (*note) g_mn.noteWas = *note, StoreRef(list, note, nullptr);
         g_mn.emptied = true;
         return;
@@ -662,6 +664,18 @@ static void BlankFrame(int32_t st, Il2CppObject* scr, Il2CppObject* list, bool t
         if (LogMore(g_mn.logs, 40)) LOG("menus: another campaign closed the class list: %s wasn't your pick", ClassName(lo).c_str());
         if (together) BlankClass(st, scr, list);
         return;
+    }
+    //  All three of them had "picked" Hunter, the first in the list, a moment after the list opened
+    static int fast = 0;
+    static double fastAt = -1e9;
+    if (wasOpen && lo && *note && NowSec() - g_classOpenAt < 0.5 && PieceOn("CLASSFAST_OFF")) {
+        if (NowSec() - fastAt > 10) fast = 0;
+        fastAt = NowSec();
+        if (++fast <= 2) {
+            LOG("menus: the class list opened and shut by itself with %s: that's no pick, blank again", ClassName(lo).c_str());
+            if (together) BlankClass(st, scr, list);
+            return;
+        }
     }
     if (wasOpen && lo && *note) {
         g_mn.pickedLo = lo, g_mn.pickedOpen = false, g_mn.campAt = CampaignOn(st, scr);

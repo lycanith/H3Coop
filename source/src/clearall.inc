@@ -25,6 +25,12 @@ static void ClearList(double now) {
 static bool ClearAsk(int k, bool loose, Il2CppObject* go) {
     if (!ClearShared()) return loose;
     const double now = NowSec();
+    // : a guest the host doesn't share with clears nothing, their own things neither: the room is the host's
+    if (!CA.theirs && g_cfg.mode == Config::JOIN && !HostLetsStorage() && PieceOn("CLEARMAY_OFF")) {
+        static double said = -1e9;
+        if (now - said > 3) said = now, NoticeSay(TX("Only the host's friends can clear things here"), 4), LOG("the host doesn't share with you: nothing is cleared (163)");
+        return false;
+    }
     if (!CA.theirs && now - CA.asked[k] > 0.05) {
         QueueEvent(EV_CLEAR, (uint32_t)k, g_netLevel);
         LOG("you cleared the sandbox (%s): your friends' games clear theirs too (163)", kClearName[k]);
@@ -37,6 +43,7 @@ static bool ClearAsk(int k, bool loose, Il2CppObject* go) {
 }
 template <int K> static bool hk_Loose(Il2CppObject* self, Il2CppObject* def, Il2CppObject* go, const MethodInfo* mi) { return ClearAsk(K, orig_Loose[K](self, def, go, mi), go); }
 static void OnClearEvent(const Ev& e) {
+    if (g_cfg.mode == Config::HOST && !GuestMayStore() && PieceOn("CLEARMAY_OFF")) return;
     if (!CA.ok || !PieceOn("CLEARALL_OFF") || e.a >= kClears || e.b != g_netLevel || !InSandbox(ActiveSceneHash())) return;
     int had = 0;
     for (auto& n : g_net) had += n.mine;
