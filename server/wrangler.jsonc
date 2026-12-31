@@ -14,15 +14,17 @@
       { "name": "ROOMS", "class_name": "Room" },
       { "name": "GATES", "class_name": "Gate" },
       { "name": "METER", "class_name": "Meter" },
-      { "name": "LOBBIES", "class_name": "Lobbies" }
+      { "name": "LOBBIES", "class_name": "Lobbies" },
+      { "name": "FRIENDS", "class_name": "Friends" }
     ]
   },
   // (the free plan has only the SQLite kind)
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room", "Gate"] }, { "tag": "v2", "new_sqlite_classes": ["Meter"] },
-    { "tag": "v3", "new_sqlite_classes": ["Lobbies"] }],
+    { "tag": "v3", "new_sqlite_classes": ["Lobbies"] }, { "tag": "v4", "new_sqlite_classes": ["Friends"] }],
   "ratelimits": [
     { "name": "FLOOD", "namespace_id": "1001", "simple": { "limit": 300, "period": 60 } },
-    { "name": "LOOKS", "namespace_id": "1002", "simple": { "limit": 30, "period": 60 } }
+    { "name": "LOOKS", "namespace_id": "1002", "simple": { "limit": 30, "period": 60 } },
+    { "name": "PALS", "namespace_id": "1003", "simple": { "limit": 160, "period": 60 } }
   ],
   "vars": {
     // one code for as long as somebody hosts. A billion codes, ten wrong ones per home in ten minutes
@@ -48,6 +50,13 @@
     "LIST_PER_HOME": "3",
     "LIST_LOGINS_PER_HOME": "12",
     "LIST_PAGE": "6",
+    // friends (170): a note is kept that long (said again every 45 s); how often a game asks, with a friend about and with
+    // none (100,000 questions a day are free, for everybody together: higher numbers here if it gets close)
+    "FRIEND_SECONDS": "180",
+    "FRIEND_WAIT": "8",
+    "FRIEND_IDLE": "40",
+    "FRIEND_PER_HOME": "150",
+    "FRIEND_MAX": "4000",
     "TURN_API": "https://rtc.live.cloudflare.com"
   }
 }

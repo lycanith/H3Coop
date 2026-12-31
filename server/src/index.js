@@ -2,7 +2,7 @@
 // Everything is a POST with a small JSON body
 import { DurableObject } from "cloudflare:workers";
 
-const MAX_BODY = 16384, MAX_ICE = 4096, MAX_PLAYERS = 4;
+const MAX_BODY = 16384, MAX_ICE = 4096, MAX_PLAYERS = 4, MAX_FRIENDS = 32;
 const LETTERS = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"; // (32, none that looks like another one: no I, L, O, U)
 
 const num = (env, name, or) => { const n = Number(env[name]); return Number.isFinite(n) && n > 0 ? n : or; };
@@ -364,6 +364,54 @@ export class Lobbies extends DurableObject {
   }
 }
 
+// ==== friends: locked notes from one game to another, for a few minutes ====
+export class Friends extends DurableObject {
+  async all() {
+    this.map ??= new Map([...(await this.ctx.storage.list({ prefix: "f " })).entries()].map(([k, e]) => [k.slice(2), e]));
+    return this.map;
+  }
+  fresh(e) {
+    return Date.now() - e.at < num(this.env, "FRIEND_SECONDS", 180) * 1000;
+  }
+  /** Puts in what one game says, and gives what others left for it. Too much from one home, or in all: only the giving. */
+  async trade(put, get, home) {
+    const m = await this.all(), now = Date.now();
+    let full = false;
+    if (put.length) {
+      let mine = 0, live = 0;
+      for (const e of m.values()) if (this.fresh(e)) live++, mine += e.home === home;
+      const write = {};
+      for (const p of put) {
+        const was = m.get(p.to), old = was && this.fresh(was);
+        if (!old && (mine >= num(this.env, "FRIEND_PER_HOME", 150) || live >= num(this.env, "FRIEND_MAX", 4000))) { full = true; continue; }
+        if (!old) mine++, live++;
+        const e = { box: p.box, at: now, home };
+        m.set(p.to, e);
+        write["f " + p.to] = e;
+      }
+      if (Object.keys(write).length) await this.ctx.storage.put(write);
+      if (!(await this.ctx.storage.getAlarm())) await this.ctx.storage.setAlarm(now + num(this.env, "FRIEND_SECONDS", 180) * 1000);
+    }
+    const got = [];
+    for (const from of get) {
+      const e = m.get(from);
+      if (e && this.fresh(e)) got.push({ from, box: e.box, age: Math.max(0, Math.round((now - e.at) / 1000)) });
+    }
+    return { got, ...(full ? { full } : {}) };
+  }
+  async alarm() {
+    try {
+      const m = await this.all(), old = [...m].filter(([, e]) => !this.fresh(e)).map(([k]) => k);
+      for (let i = 0; i < old.length; i += 128) await this.ctx.storage.delete(old.slice(i, i + 128).map((k) => "f " + k));
+      for (const k of old) m.delete(k);
+      if (m.size) await this.ctx.storage.setAlarm(Date.now() + num(this.env, "FRIEND_SECONDS", 180) * 1000);
+    } catch {
+      this.map = undefined;
+      await this.ctx.storage.setAlarm(Date.now() + 3600_000);
+    }
+  }
+}
+
 // ==== what somebody has tried lately, and how many detours were handed out today ====
 export class Gate extends DurableObject {
   /** Counts one, first of all: many at once don't get past it. How many seconds to wait, or 0. When full, nothing is written. */
@@ -549,7 +597,7 @@ const fail = (o) => reply(o, STATUS[o.error] ?? 400);
 
 async function answer(request, env) {
   const path = new URL(request.url).pathname;
-  if (request.method !== "POST" || !/^\/v1\/(host|join|sync|leave|ping|public|lobbies)$/.test(path)) return fail({ error: "bad" });
+  if (request.method !== "POST" || !/^\/v1\/(host|join|sync|leave|ping|public|lobbies|friends)$/.test(path)) return fail({ error: "bad" });
   const ip = caller(request.headers.get("cf-connecting-ip"));
   if (env.FLOOD && !(await env.FLOOD.limit({ key: ip })).success) return fail({ error: "wait", seconds: 60 });
   if (path === "/v1/ping") return reply({});
@@ -577,6 +625,15 @@ async function answer(request, env) {
     if (!(await detourOpen(env))) return fail({ error: "detour" });
     const f = clean(find, 20);
     return reply(find.trim() && !f ? { lobbies: [], more: false, page } : await theList(env).look(b.proto, f, page));
+  }
+
+  if (path === "/v1/friends") {
+    const put = b.put ?? [], get = b.get ?? [], name = (x) => typeof x === "string" && /^[0-9a-f]{32}$/.test(x);
+    if (!Array.isArray(put) || !Array.isArray(get) || put.length > MAX_FRIENDS || get.length > MAX_FRIENDS || !put.length && !get.length) return fail({ error: "bad" });
+    if (!get.every(name) || !put.every((p) => p && name(p.to) && typeof p.box === "string" && /^([0-9a-f]{2}){40,200}$/.test(p.box))) return fail({ error: "bad" });
+    if (env.PALS && !(await env.PALS.limit({ key: ip })).success) return fail({ error: "wait", seconds: 60 }); // (writes nothing, unlike a Gate)
+    const r = await env.FRIENDS.get(env.FRIENDS.idFromName("all")).trade(put, get, (await hashed(env, "friends", ip)).slice(0, 32));
+    return reply({ ...r, wait: num(env, "FRIEND_WAIT", 8), idle: num(env, "FRIEND_IDLE", 40) });
   }
 
   let room = null;
