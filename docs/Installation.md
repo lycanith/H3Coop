@@ -22,7 +22,7 @@ If it stops halfway, plug the headset back in and press **Put back**.
 
 ## Updating
 
-The mod updates itself: it fetches a new version while you're in the main menu, and uses it after a restart. Game updates remove the mod, so run the installer again after those.
+The mod updates itself: it fetches a new version while you're in the main menu, and uses it after a restart. Game updates take the mod out again. On PC, a small window offers to put it back in as soon as the mod is ready for the new version. On Quest, run the installer again.
 
 ## Uninstalling
 
