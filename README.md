@@ -28,6 +28,7 @@ Grab it from the **[latest release](../../releases/latest)**:
 
 - **PC:** `H3Linked-PC-Setup.exe`
 - **Quest:** `H3Linked-Quest-Setup.exe`, on a Windows PC with the headset plugged in. Or [from your browser](https://h3linked.pages.dev/#quest).
+- **Quest without a PC:** `H3Linked-Headset.apk`, an app [on the headset itself](https://h3linked.pages.dev/headset).
 
 Everyone needs the same version of the mod and the game. More in [Installation](docs/Installation.md).
 
