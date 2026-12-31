@@ -74,12 +74,13 @@ static void CorpseResolve() {
 }
 static std::string CorpseName(Il2CppObject* o) { char n[96]; ObjName(o, n, sizeof(n)); return n; }
 static bool CorpseReal() { return PieceOn("CORPSEREAL_OFF"); }
-static struct { bool tried = false; Il2CppObject* type = nullptr; const MethodInfo *mBegin = nullptr, *mUpdate = nullptr, *mMaxOut = nullptr, *mMaxAng = nullptr; size_t offVfx = 0, offMustard = 0, offSymbols = 0; GcHandle vfx = 0; } CV;
+static struct { bool tried = false; Il2CppObject* type = nullptr; const MethodInfo *mBegin = nullptr, *mUpdate = nullptr, *mMaxOut = nullptr, *mMaxAng = nullptr, *mPhys = nullptr, *mMeat = nullptr; size_t offVfx = 0, offMustard = 0, offSymbols = 0; GcHandle vfx = 0; } CV;
 static Il2CppObject* CorpseVfx() {  // what a Sosig bursts into: from any that's about, else from what's loaded
     if (!CV.tried) {
         CV.tried = true;
         Il2CppClass *V = FindClass("Footlong", "SosigVFX"), *B = FindClass("Footlong.AI", "SosigBody");
         if (V) CV.type = TypeObj(V), CV.mBegin = FindMethod(V, "BeginLoadingAllPrefabs", 0);
+        if (B) CV.mPhys = FindMethod(B, "BodyPhysics", 0), CV.mMeat = FindMethod(B, "get_PlayerHasMuscleMeat", 0);
         if (B) CV.mUpdate = FindMethod(B, "OnUpdate", 0), CV.offVfx = FieldOff(B, "_vfx"), CV.offMustard = FieldOff(B, "mustard"), CV.offSymbols = FieldOff(B, "showStatusSymbols");
         if (H.Rigidbody) CV.mMaxOut = FindMethod(H.Rigidbody, "set_maxDepenetrationVelocity", 1), CV.mMaxAng = FindMethod(H.Rigidbody, "set_maxAngularVelocity", 1);
     }
@@ -518,6 +519,23 @@ static void CorpseBleeds(Corpse& c, Il2CppObject* body) {  // as SosigBody of an
         if (const Vec3 v = RbVec(H.mRbGetLin, rb); Len2(v) > 14.f * 14.f) RbSetVec(H.mRbLinVel, rb, HrMost(v, 6.f));
 }
 
+// It never ran on this body
+static void CorpseRips(Corpse& c, Il2CppObject* body) {
+    if (!CV.mPhys || !CV.mMeat || !GR.offInter || !GR.mRoot || !GR.mHeld || c.threw > 2 || !PieceOn("CORPSERIP_OFF")) return;
+    int held = 0;
+    for (GcHandle h : c.link) if (Il2CppObject* l = CorpseObj(h); UAlive(l)) held += LinkHeld(l);
+    Il2CppObject* meat = held == 2 ? SafeInvoke(CV.mMeat, body, nullptr, "have you eaten muscle meat") : nullptr;
+    if (!meat || !*(bool*)((char*)meat + 0x10)) return;
+    int was = 0, is = 0;
+    for (int i = 1; i < 4; i++) if (Il2CppObject* l = CorpseObj(c.link[i]); UAlive(l)) was += PartFlag(l, S.mIsSevered);
+    if (!SafeCall(CV.mPhys, body, nullptr, "a dead player is pulled apart")) c.threw++;
+    for (int i = 1; i < 4; i++) if (Il2CppObject* l = CorpseObj(c.link[i]); UAlive(l)) is += PartFlag(l, S.mIsSevered);
+    if (is <= was) return;
+    RedrawLinks(body), TornLook(body);
+    static int logs = 0;
+    if (LogMore(logs, 20)) LOG("you tore a dead player apart with both hands: %d joint(s) (167)", is - was);
+}
+
 // ==== your own end: what your friends need to know of it (burst.inc: before they're told that you died) ====
 static struct { double at = -1e9; int part = -1; Vec3 j = {}, l = {}; } g_hitMe;          // the last thing that hit you
 static struct { double t[24]; Vec3 p[24]; int n = 0; } g_wentMe;                            // where your head was in the last moments
@@ -620,7 +638,7 @@ static void CorpsesFrame(double now) {
         if (c.unheard && c.step == 1 && now >= c.toldAt + 1.0) c.toldAt = now, EachFriend([&] { if ((c.unheard >> g_who & 1) && PeerLive()) CorpseTell(c); });
         if (c.step == 1 && !c.wounds.empty()) CorpseWounds(c, body);
         if (c.step == 1 && c.clothLooks > 0 && now >= c.clothAt) CorpseClothes(c, body, now);
-        if (c.step == 1 && CorpseReal()) CorpseBleeds(c, body);
+        if (c.step == 1 && CorpseReal()) CorpseBleeds(c, body), CorpseRips(c, body);
         if (c.step == 2 && now >= c.till + 0.02 * c.next) {
             CorpseBurst(c);
             if (c.next >= 4) {
