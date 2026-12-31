@@ -275,9 +275,9 @@ namespace H3Coop
             using (Font f = new Font("Segoe UI", 38f, FontStyle.Bold))
             {
                 TextFormatFlags tf = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
-                int w = TextRenderer.MeasureText(g, "H3", f, Size.Empty, tf).Width;
-                TextRenderer.DrawText(g, "H3", f, new Point(S(50), S(20)), Look.Text, tf);
-                TextRenderer.DrawText(g, "Coop", f, new Point(S(50) + w, S(20)), Look.Yellow, tf);
+                int w = TextRenderer.MeasureText(g, "H3-", f, Size.Empty, tf).Width;
+                TextRenderer.DrawText(g, "H3-", f, new Point(S(50), S(20)), Look.Text, tf);
+                TextRenderer.DrawText(g, "Linked", f, new Point(S(50) + w, S(20)), Look.Yellow, tf);
             }
             TextRenderer.DrawText(g, kindLine, Font, new Point(S(52), S(88)), Look.Soft, TextFormatFlags.NoPadding);
             TextRenderer.DrawText(g, note, new Font("Segoe UI", 9f), new Rectangle(S(32), S(130), S(576), S(24)), Look.Soft, TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
