@@ -790,6 +790,7 @@ struct EnemyInfo {
     float trauma, stagger, stunEnd;  // 73: dizzy, staggered, stunned as last seen (Time.time for the stun's end)
     double stateSent;
     double diedAt;               // when it was seen dead
+    bool fallen;                 // 167: a player's body, not one of the level's (corpse.inc): nobody announces, pairs or numbers it
     bool npc, gone;              // a character (a shopkeeper...); it was taken away, nobody saw it die
     double bodyAt;               // joiner: how the host's lies, and when that was heard
     uint8_t bodyHave;
@@ -1083,6 +1084,7 @@ static void TellEnemies(bool details) {
     const bool lead = Leads();
     for (auto& e : g_enemies) {
         e.seedTold = false;
+        if (e.fallen) continue;
         if (!e.netId || (!lead && !MyStray(e.netId))) continue;  // whoever doesn't lead here: only its own
         if (KeepersOn() && !Alive(e.sosig) && !e.deadSent && !e.diedAt) continue;  // gone with its scene, or about to be told: WatchEnemies
         AnnounceEnemy(e);
@@ -1120,7 +1122,7 @@ static void EnterLevel() {
 static void PairAgain(bool news) {
     int n = 0;
     for (auto& en : g_enemies) {
-        if (!en.netId) continue;
+        if (!en.netId || en.fallen) continue;
         en.netWas = en.netId, en.netWasAt = NowSec();
         en.netId = 0;
         en.resend = news;
@@ -1172,7 +1174,7 @@ static void LeadFrame() {
     LOG("you lead here now: the enemies follow your game (%d, %s)", (int)g_enemies.size(), all ? "with the numbers they have" : "numbered anew");
     if (all) return TakeWeenies(false);
     ForgetSpawns(g_enemyLevelKey);
-    for (auto& e : g_enemies) e.netId = IdRange() | g_nextNetId++, e.resend = false, e.hostAt = e.bodyAt = 0;
+    for (auto& e : g_enemies) if (!e.fallen) e.netId = IdRange() | g_nextNetId++, e.resend = false, e.hostAt = e.bodyAt = 0;
     QueueEnemyEvent(EV_LEVEL, LV_FRESH, 1);
     TellEnemies(false);
     TakeWeenies(true);
@@ -1217,7 +1219,7 @@ static void OnPeerInstance(bool first) {
     if (FriendsIn() > 1 && !FromHost() && !LeadIsHere()) return;  // another guest: not whose numbers count here
     g_hostSpawns.clear();
     if (Leads()) return;
-    for (auto& e : g_enemies) e.netId = 0;
+    for (auto& e : g_enemies) if (!e.fallen) e.netId = 0;
     ReleaseWeenies("the host's game is new");
     if (!first) LOG("host's game restarted; re-matching enemies");
 }

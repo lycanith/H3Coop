@@ -339,6 +339,7 @@ static Vec3 PvV(Rd& r) { Vec3 v; v.x = r.f(), v.y = r.f(), v.z = r.f(); return v
 // ==== bullets, the shooter's side ====
 static void CorpseHit(int part, Vec3 v);  // corpse.inc: what they fall by, if that was it
 static void CorpseCut(int part, Vec3 at, bool severs);
+static void HitMe(int part, Vec3 j, Vec3 l);  // corpse.inc: what hit you, for how your body falls
 
 static bool PvpMine(char* event) {  // was it fired by you? a projectile's source is who holds the gun: Player.AIEntity
     alignas(16) char hs[0x100] = {};
@@ -1092,6 +1093,15 @@ static void OnPvpShot(Rd& r) {
         if (r.bad || (uint8_t)e[PV.eType] > 4) return PvpNo("shot", "a kind of hit this game doesn't know, which one:", i, 0);
     }
     if (!PvpMayHurt()) return PvpNo("shot", "you can't be hurt just now (dead, or just out of the dispenser)", part, 0);
+    Vec3 gives = {};  // ProjectileCbImpact.ApplyHitForce
+    for (int i = 0; i < n; i++) {
+        const char* e = ev + (size_t)i * PV.eSize;
+        Vec3 in, out;
+        float m;
+        memcpy(&in, e + PV.eVel, 12), memcpy(&out, e + PV.eAfter, 12), memcpy(&m, e + PV.eMass, 4);
+        gives = VAdd(gives, Minus(in, out), Len2(out) > 0.01f ? 0.25f * m : m);
+    }
+    HitMe(part, gives, l);
     Vec3 at;
     Il2CppObject* hb = PvpBox(part, l, &at);
     if (!hb) return PvpNo("shot", "you have no hit box there", part, 0);
@@ -1135,6 +1145,7 @@ static void OnPvpBlow(Rd& r) {
     float amount = r.f();
     if (r.bad || part > kPvHead || !PvSane(l, 1.f) || !PvSane(v, 61.f) || !(amount > 0 && amount <= 150.f)) return PvpNo("blow", "a number of it is out of bounds", part, amount);
     if (!PV.blows || !PvpMayHurt()) return PvpNo("blow", "you can't be hurt just now (dead, or just out of the dispenser)", part, amount);
+    HitMe(part, HrMost({v.x * (blade ? 0.8f : 2.5f), v.y * (blade ? 0.8f : 2.5f), v.z * (blade ? 0.8f : 2.5f)}, 40.f), l);  // a club with the arm behind it: about 2.5 kg; an edge goes through and gives less
     Vec3 at, on;
     Il2CppObject *hb = PvpBox(part, l, &at, &on), *col = hb ? RefAt(hb, PV.col) : nullptr;
     if (!hb) return PvpNo("blow", "you have no hit box there", part, amount);

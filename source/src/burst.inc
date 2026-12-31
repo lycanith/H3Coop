@@ -103,6 +103,8 @@ static bool MustardAt(Vec3 at, Vec3 n, float strong) {
 
 static bool CorpseMake(const Vec3 pos[4], const Quat rot[4]);  // corpse.inc
 static void CorpsesFrame(double now);
+static void TellHow(double now);
+static void HeadWent(double now, Vec3 p);
 // The friend died in this level. head: where theirs was then, when it's told (their body may stand elsewhere by now)
 static void GhostBurst(const Vec3* head) {
     if (TEST_SWITCH("DEATHBURST_OFF") || !g_burst.ok || (g_burst.at > 0 && NowSec() - g_burst.at < 4.0) || (!g_dog.visible && !head) || !Alive(g_dog.go)) return;
@@ -175,6 +177,7 @@ static void DeathWatchFrame(double now) {
         if (Il2CppClass* P = FindClass("Footlong", "Player")) DW.offReset = FieldOff(P, "<IsResetting>k__BackingField"), DW.mSound = FindMethod(P, "PlayDieSFX", 0);
     }
     DeathWatch& d = g_myDeath;
+    if (!d.dead) HeadWent(now, GetPos(CallObj0(U.mPlayerHead, p)));
     const bool dead = PlayerDead(p), reset = DW.offReset && *(uint8_t*)((char*)p + DW.offReset);
     if (d.who != p || d.level != g_netLevel) {  // somewhere new: what came before is over
         d = DeathWatch();
@@ -183,6 +186,7 @@ static void DeathWatchFrame(double now) {
     }
     if (dead && !d.dead) {
         d.kind = DeathWatch::DIED, d.at = now, d.head = GetPos(CallObj0(U.mPlayerHead, p));
+        TellHow(now);
         TellBurst(d);
     } else if (reset && !d.reset && !dead && !d.dead && g_here.fac) {
         d.kind = DeathWatch::PUTBACK, d.told = false, d.at = now, d.head = GetPos(CallObj0(U.mPlayerHead, p));
