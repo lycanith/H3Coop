@@ -11,7 +11,7 @@ If it asks for a folder, it wants the one where Venture keeps its games (it's in
 
 ## Quest
 
-> Brand new and barely tested. It copies your save to the PC first, so hang on to that.
+> Your save is backed up to the PC first. Keep that file.
 
 1. Turn on developer mode in the Meta Horizon app: **Devices**, your headset, **Headset settings**, **Developer mode**. Meta may want you to register as a developer, which is free. Restart the headset.
 2. Start H3VR2 once on the headset, and quit.
