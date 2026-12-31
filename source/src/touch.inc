@@ -68,7 +68,13 @@ static void TouchStep(TouchHold& t, Il2CppObject* hc, Vec3 p, Quat q, float step
     RbSetVec(H.mRbAngVel, rb, HrMost({turn.x / step, turn.y / step, turn.z / step}, 25.f));
     if (!UAlive(bone) || t.part >= kPvHead) return;  // the head goes where the friend's own is
     const Vec3 pull = Minus(((Vec3(*)(Il2CppObject*, const MethodInfo*))MethodPtr(TCH.mWant))(hc, TCH.mWant), w);
-    RbSetVec(H.mRbLinVel, bone, VAdd(v, HrMost({pull.x * 100.f, pull.y * 100.f, pull.z * 100.f}, TouchMore() ? kTouchStrong : kTouchPull), step));
+    // : their body stands on their own feet
+    float most = TouchMore() ? kTouchStrong : kTouchPull;
+    if (PieceOn("BODYFIRM_OFF")) {
+        const float off = sqrtf(Len2(g_dogOff[t.part]));
+        most = 16.f * fmaxf(0.f, 1.f - off / 0.12f);
+    }
+    RbSetVec(H.mRbLinVel, bone, VAdd(v, HrMost({pull.x * 100.f, pull.y * 100.f, pull.z * 100.f}, most), step));
 }
 static int g_palmLate = 0;  // steps in which the palm would have pushed what the hand is on
 static void PalmThrough(Il2CppObject* self) {  // PupPalms, puppet.inc; and a hand that holds on to a friend doesn't push them either

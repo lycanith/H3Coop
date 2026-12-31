@@ -73,7 +73,9 @@ static void hk_HandHit(Il2CppObject* self, Il2CppObject* hit, const MethodInfo* 
     if (!SaneF(into) || !SaneF(own) || !(into > 0.5f) || !(own > 0.6f)) return;
     const bool fist = BoxedBool(SafeInvoke(PT.mGrip, ih, nullptr, "is it a fist"));
     // as fast as the hand itself at most: walking into somebody with a hand out is no punch, 17
-    const float strong = PunchStrength(fminf(into, fmaxf(own * 1.25f, 0.6f)), *(float*)((char*)self + PN.offTimes), fist ? *(float*)((char*)self + PN.offFist) : 1.f);
+    const float full = PunchStrength(fminf(into, fmaxf(own * 1.25f, 0.6f)), *(float*)((char*)self + PN.offTimes), fist ? *(float*)((char*)self + PN.offFist) : 1.f);
+    // : a hand that only moved past them at 2 to 4 m/s counted for as much as half a real punch
+    const float strong = PieceOn("PUNCHSWING_OFF") ? full * fmaxf(0, fminf(1.f, (own - 2.5f) / 3.5f)) : full;
     if (!(strong > 0.4f)) return;
     const Vec3 mid = PvpAxis(part, at), way = VNorm(VAdd(VNorm(arm), VNorm(Minus(mid, at)), 0.5f));
     PunchLands(h, part, at, {way.x * into, way.y * into, way.z * into}, fminf(strong, 30.f));
