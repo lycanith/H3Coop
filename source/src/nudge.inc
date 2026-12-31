@@ -116,7 +116,8 @@ static void ReachOf(Il2CppObject* rb, Vec3 at, NudgeIn* in, Vec3* pushV) {
     }
 }
 
-// Why the friend's thing stays held still whatever touches it (null: nothing speaks against it)
+// Why the friend's thing stays held still whatever touches it. 0.74 [R]
+static bool RoundPushOn() { return PieceOn("ROUNDPUSH_OFF"); }
 static const char* NudgeWhyNot(NetItem& n, double now) {
     if (n.mine || n.lookalike || !UAlive(n.key)) return "no real copy";
     if (!n.init || n.stored || n.kind != NK_WORLD || n.curKind != NK_WORLD || KeptByPeer(n)) return "your friend has it";
@@ -132,7 +133,7 @@ static const char* NudgeWhyNot(NetItem& n, double now) {
     if (UAlive(st)) {
         if (InStorage(st)) return "it's put away";
         if (SosigHasIt(st)) return "an enemy has it";
-        if ((UAlive(g_held[0].vrb) || UAlive(g_held[1].vrb)) && IsRoundKind(StorableItemDef(st))) return "a round near what you hold";
+        if ((UAlive(g_held[0].vrb) || UAlive(g_held[1].vrb)) && IsRoundKind(StorableItemDef(st)) && !RoundPushOn()) return "a round near what you hold";
     }
     Il2CppObject* stuck[16];
     int ns = StuckBodies(n.key, stuck, 16);
@@ -288,15 +289,17 @@ static void NudgeFrame(double now) {
     bool here = PeerLive();
     struct Near { uint32_t id; NudgeIn in; Vec3 v; };
     std::vector<Near> near, take;
+    const bool crowd = Crowded();
     for (auto& n : g_net) {
         if (n.mine || (!n.nudge.free && (n.kind != NK_WORLD || n.lookalike || n.stored || !n.init || !UAlive(n.key)))) continue;
         Near a = {n.id, {}, {0, 0, 0}};
         Vec3 at = {n.cur.px, n.cur.py, n.cur.pz};
         if (!n.nudge.free) {
             bool close = false;
+            const float from = crowd && PlainRound(n.key) ? 0.6f : 1.7f;  // hundreds of rounds round your feet: only those right at your hand; CROWD_OFF
             for (auto& p : g_pushers) {
                 Vec3 d = VAdd(at, p.at, -1.f);
-                close |= VDot(d, d) < 1.7f * 1.7f || (p.body && d.x * d.x + d.z * d.z < 1.f);
+                close |= VDot(d, d) < from * from || (p.body && d.x * d.x + d.z * d.z < 1.f);
             }
             if (!close || now - n.nudgeStill < kNudgeRest || now < n.nudge.againAt) { n.bumped = false; continue; }
         }
