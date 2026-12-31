@@ -5,7 +5,8 @@ static void WarmFrame(double now) {
     static double since = 0;
     typedef void (*Step)();
     static const Step kSteps[] = {
-        [] { if (!R.tried) ResolveRun(); }, [] { if (!MN.tried) ResolveMenus(); }, [] { if (!S.ok) ResolveSync(); }, [] { ResolveNudge(); }, [] { ResolveHeld(), ResolveShare(); },
+        // the first four: nearly all of the others ask NA.ok or g_wlo.ok
+        [] { if (!R.tried) ResolveRun(); }, [] { if (!IT.tried) ResolveItems(); }, [] { ResolveNetOnce(); }, [] { ResolveGloves(); }, [] { WristLobbyReady(); }, [] { NamesReady(); }, [] { if (!MN.tried) ResolveMenus(); }, [] { if (!S.ok) ResolveSync(); }, [] { ResolveNudge(); }, [] { ResolveHeld(), ResolveShare(); },
         [] { ResolveHandBody(); }, [] { if (!AV.tried) ResolveAvatar(); }, [] { if (!W.tried) ResolveWorld(); }, [] { if (!VD.tried && W.tried && g_cfg.syncVendo) ResolveVendo(); },
         [] { if (!TB.tried) ResolveTubes(); }, [] { if (!WE.tried && W.tried && g_cfg.syncWeather) ResolveWeather(); }, [] { if (!FX.tried) ResolveFx(); },
         [] { if (!CAP.tried && NA.ok) ResolveCapsules(); }, [] { if (!EA.tried) EcoResolve(); }, [] { if (EA.tried) GridsResolve(); }, [] { if (!TR.tried) ResolveTray(); },

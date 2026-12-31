@@ -386,8 +386,10 @@ static void FriendGrinds(bool together) {  // per friend
     if (!together) togetherSince = -1;
     else if (togetherSince < 0) {
         togetherSince = nowT;
-        // only when they come to you: your own arrival is the game's
-        if (nowT - g_sceneSince > 2.0 && nowT - apartAt < 5.0 && !TEST_SWITCH("EXTRUDE_OFF")) FriendArrives();
+        // FriendArrives looks whether there's a dispenser near them
+        const bool first = apartAt < 0 && PieceOn("FIRSTPRESS_OFF");
+        if (nowT - g_sceneSince > 2.0 && (nowT - apartAt < 5.0 || first) && !TEST_SWITCH("EXTRUDE_OFF")) FriendArrives();
+        apartAt = fmax(apartAt, 0.0);
     }
     bool arriving = together && nowT - togetherSince < 3.0 && !TEST_SWITCH("ARRIVE_OFF");
     // They come out of it again without having been elsewhere (put back into the game after dying)
