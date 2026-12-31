@@ -39,7 +39,7 @@ static bool g_settingsLocked = false;
 #endif
 #define H3COOP_KIND "testing version: h3coop.cfg counts"
 #endif
-#define H3COOP_VERSION "0.74.1"
+#define H3COOP_VERSION "1.0.0"
 #define TAG "H3Coop"
 
 // ==== logging ====
@@ -194,7 +194,7 @@ struct Config {
     bool mirrorBody = true;  // ghost_mirror=0: the friend's body bends in a way of our own, not as in the mirror
     float headTilt = 0.35f; // ghost_head_tilt: share of head pitch/roll given to the hot dog's head
     float bodyDown = 0.08f; // ghost_down: ...and hangs this much (m) lower than their head
-    float bodyBack = 0.22f; // ghost_back: the hot dog stands this far (m) behind the friend's head, so their hands are in sight
+    float bodyBack = 0.28f; // ghost_back: the hot dog stands this far (m) behind the friend's head, so their hands are in sight
     bool syncAI = true;       // sync_ai: enemies see and attack the friend's ghost
     bool syncEnemies = true;  // sync_enemies: shared enemy damage, deaths, limbs, positions
     bool syncLimbs = true;    // sync_parts: a standing enemy's four parts follow the host's, near a player
@@ -292,7 +292,7 @@ static void ParseConfig(const char* text, const char* source) {
             g_cfg.headTilt = t < 0 ? 0 : t > 1 ? 1 : t;
         } else if (!strcmp(k, "ghost_back")) {
             float b = (float)atof(v);
-            if (fabsf(b - 0.10f) < 0.001f || fabsf(b - 0.16f) < 0.001f) b = 0.22f;  // what it was by default up to 0.56 and up to 0.73: "move sosig model a bit farther back"
+            if (fabsf(b - 0.10f) < 0.001f || fabsf(b - 0.16f) < 0.001f || fabsf(b - 0.22f) < 0.001f) b = 0.28f;  // the defaults of older versions
             g_cfg.bodyBack = b < 0 ? 0 : b > 0.4f ? 0.4f : b;
         } else if (!strcmp(k, "ghost_down")) {
             float b = (float)atof(v);
@@ -2007,7 +2007,7 @@ struct StatePacket {
     uint32_t at;         // when this was so, by the sender's clock (0.1 ms; 0: not said)
 };
 #pragma pack(pop)
-static const uint8_t kProtocol = 89;  // StatePacket.version: both sides need the same
+static const uint8_t kProtocol = 90;  // StatePacket.version: both sides need the same
 // The most one packet may carry: 1200 bytes on the wire, less the encryption's 32 (net.inc)
 static const size_t kNetMaxPlain = 1168;
 static_assert(sizeof(StatePacket) <= kNetMaxPlain, "too big to send");
@@ -2045,7 +2045,9 @@ static bool g_localGrinding = false;  // tubes.inc
 static bool g_localPressed = false;   // a dispenser is pressing us out (tubes.inc)
 
 // Whether the friend is there right now
-static bool PeerLive() { return g_haveRemote && NowSec() - g_lastRecv < 10.0; }
+static const double kStoodWait = 24.0;
+static bool PieceOn(const char* off);
+static bool PeerLive() { return g_haveRemote && NowSec() - g_lastRecv < (PieceOn("LOADWAIT_OFF") ? kStoodWait : 10.0); }
 
 // Numbers from the network end up in Unity: nothing but sensible ones
 static bool SaneF(float v) { return isfinite(v) && fabsf(v) < 1e5f; }
@@ -2465,7 +2467,7 @@ static void PlayersFrame(double now) {
     uint8_t in = 0;
     for (auto& r : g_link.rows)
         if (r.player > 0 && r.player < kMaxPlayers && NetMay(g_link, r) && !r.announce && (g_link.host || r.player == g_myNumber)) in |= 1 << r.player;
-    if (!g_link.host && in && now - g_heardInAt < 10.0) in |= g_heardIn;
+    if (!g_link.host && in && now - g_heardInAt < (PieceOn("LOADWAIT_OFF") ? kStoodWait : 10.0)) in |= g_heardIn;
     const uint8_t gone = g_inLobby & ~in;
     if (in != g_inLobby) LOG("players here besides you: %d", __builtin_popcount(in));
     g_inLobby = in;
@@ -2757,13 +2759,15 @@ static bool FriendInDispenser(double now) {
     else if (LogMore(said, 20)) LOG("your friend slides out of the dispenser, their head from its opening down (%.1f m)", g_arriveFrom);
     return false;
 }
+static bool g_grindArrives[kMaxPlayers] = {};  // tubes.inc: they've just come into this place
 static bool FriendDoneGrinding(double now) {
     if (g_gnaw.at >= 0) {
         if (Gnawing(now)) return g_grindHidden = false;
         if (g_remote.flags & 4) return g_grindHidden = true;  // all of them is in: hidden while their game loads
         g_gnaw = Gnaw();
     }
-    if (!(g_remote.flags & 4)) {
+    // Just out of the dispenser of the next place they still say "grinding" for a moment
+    if (!(g_remote.flags & 4) || (g_grindArrives[g_who] && PieceOn("ARRIVESINK_OFF"))) {
         g_grindStill = -1;
         g_grindSince = -1;
         g_grindHidden = false;
@@ -3162,6 +3166,7 @@ static bool SlotHere(int slot) {
 #include "belts.inc"  // 134: taking things from each other's belts and vests
 #include "names.inc"  // 128: names above heads
 #include "voice.inc"  // 157: voice chat, and the radio
+#include "shotwall.inc"  // 28: a friend's shot behind walls
 #include "playerwounds.inc"  // what hurts a player is seen on their body
 #include "coopmenu.inc"  // 20: Co-op in the main menu
 #include "wristcode.inc"  // 20: the code on your wrist, behind the game's version
@@ -3179,6 +3184,10 @@ static bool SlotHere(int slot) {
 #include "pausemenu.inc"  // 130: Co-op in the pause menu, where the wrist menu has none
 #include "notice.inc"  // short lines of text in view: who came, left, went elsewhere
 #include "friends.inc"  // 170: friends, and joining them
+#include "slots.inc"  // 134: things into each other's pockets
+#include "home.inc"  // 177: what a guest wears from home goes home with them
+#include "mirror.inc"  // 178: friends in the Hub's mirror
+#include "leaks.inc"  // 176: machines broken by nanites, the gate at a level's end
 #include "update.inc"  // 172: the mod keeps itself up to date
 #include "wristcoop.inc"  // 141: Co-op on the wrist menu
 #include "headradio.inc"  // 157: the radio at the right side of your head, by the trigger
@@ -3233,6 +3242,17 @@ static uint32_t NewSession() {
 
 static void ForgetFriend();
 static bool MeetWayGone(int seat);  // meet.inc
+static void StoodStill(double now) {  // a picture that took seconds (a level load): what came meanwhile hasn't been read yet, so nobody was silent
+    static double was = 0;
+    const double gap = was ? now - was - 0.1 : 0;
+    was = now;
+    if (gap < 1.0 || gap > 120 || !PieceOn("LOADWAIT_OFF")) return;
+    for (auto& r : g_link.rows) if (r.state == ROW_LIVE) r.lastRx = fmin(now, r.lastRx + gap);
+    for (int s = 1; s < kMaxPlayers; s++) if (g_lastRecvOf[s] > 0) g_lastRecvOf[s] = fmin(now, g_lastRecvOf[s] + gap);
+    if (g_heardInAt > 0) g_heardInAt = fmin(now, g_heardInAt + gap);
+    static int logs = 0;
+    if (LogMore(logs, 20)) LOG("this game stood still for %.1f s: nobody counts as silent for that (22)", gap);
+}
 // Nothing from the friend for a long time: forget them, so nothing piles up
 static void DropLostFriend() {
     // Their first event can be here before their first position
@@ -3247,7 +3267,9 @@ static void DropLostFriend() {
     else LOG("your friend has been gone for a while; waiting for them to come back");
     ForgetFriend();
 }
+static void HomeWorn();  // home.inc
 static void ForgetFriend() {  // the one of g_who
+    HomeWorn();
     LeaverGoes();
     const uint8_t others = g_inLobby & ~(1 << g_who);
     const bool all = !others || FromHost();  // a joiner without the host has nobody
@@ -3715,6 +3737,7 @@ static void OnFrame(Il2CppObject* player) {
     const bool menu = InMainMenu(scene);
     if (menu) EconomyMenu();  // first of all: your own save back
     if (g_roleStage < 99) g_roleStage++;
+    StoodStill(now);
     GuestFrame(now);  // before MeetFrame: whoever is sent away is told why, and then only that they're gone
     { TIMED_D("meet"); MeetFrame(now); }
     LobbyFrame(now);
@@ -3816,7 +3839,7 @@ static void OnFrame(Il2CppObject* player) {
         if (!Staged(17)) return NetFlush();
         { TIMED_D("items: attachments"); AttachFrame(now); }   // partattach.inc: 120
         BoltFrame(now);     // partbolt.inc: 120
-        { TIMED_D("items: knobs and insides"); KnobFrame(now), InsidesFrame(now); }  // insides.inc: 120
+        { TIMED_D("items: knobs and insides"); KnobFrame(now), InsidesFrame(now), TheirSprings(now); }  // insides.inc: 120
         TurnFrame(now);     // partturn.inc: 120
         if (!Staged(18)) return NetFlush();
         { TIMED_D("items: more parts"); PartMoreFrame(now); }  // partmore.inc: 120
