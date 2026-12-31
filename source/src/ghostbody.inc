@@ -571,6 +571,8 @@ static PerFriend<Vec3[3]> g_dogGiveOf;
 #define g_dogGive g_dogGiveOf[g_who]
 static PerFriend<Vec3[3]> g_dogGaveOf;
 #define g_dogGave g_dogGaveOf[g_who]
+static PerFriend<Vec3[4]> g_dogOffOf;  // how far each led part is from its place (touch.inc: how far it gives)
+#define g_dogOff g_dogOffOf[g_who]
 
 // How fast a led part turns round its own length
 static bool RollOff() {
@@ -709,6 +711,7 @@ static bool HoldBodyUp(Vec3 headPt, Vec3 fwd, float dt) {
                 at.y += 0.12f * (far > 0.5f ? 1.f : far * 2.f) * fminf(1.f, a);
             }
             const Vec3 e = VAdd(VAdd(at, give), c, -1.f), up = QRot(q, {0, 1, 0});
+            g_dogOff[i] = e;
             const float pull = kPull * kPull * dt * k, hold = 1.f - expf(-2.f * kPull * dt * k), some = piece ? 1.f : fminf(1.f, a * 5.f);
             // Standing: the same soft pull as ever
             const Vec3 soft = {v.x + e.x * pull + (walk.x - v.x) * hold, v.y + e.y * pull * some, v.z + e.z * pull + (walk.z - v.z) * hold};
@@ -731,6 +734,7 @@ static bool HoldBodyUp(Vec3 headPt, Vec3 fwd, float dt) {
             if (some < 1.f) w.x += (-up.z * pull - w.x * hold) * (1.f - some), w.z += (up.x * pull - w.z * hold) * (1.f - some);  // nearly standing: as when it stands
         } else if (calm > 0 && solid && g_dog.lay <= 0 && g_dog.close == 1.f) {  // standing, in one piece
             const Vec3 to = SolidUp(ups[3], i), at = VAdd(hang, to, -hu), e = VAdd(VAdd(at, give), c, -1.f), up = QRot(q, {0, 1, 0});
+            g_dogOff[i] = e;
             hang = VAdd(hang, to, -2 * hu);
             const Vec3 go = VAdd(walk, HrMost({e.x * 22.f, e.y * 22.f, e.z * 22.f}, 6.f));
             v = VAdd(v, VAdd({go.x, v.y, go.z}, v, -1.f), (1.f - expf(-dt * 60.f)) * calm);

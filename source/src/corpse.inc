@@ -20,6 +20,8 @@ struct Corpse {
     int hands[2] = {-1, -1};   // your hands were on this part of them
     std::vector<std::pair<uint32_t, int>> blades;  // ...and blades of these things of yours in that one
     std::vector<PlayerWound> wounds;               // still to be drawn on it
+    int threw = 0, clothLooks = 0;                 // its own update; the clothes still to be told of the wounds
+    double clothAt = 0;
 };
 static std::vector<Corpse> g_corpses;
 // How somebody died, by their own word
@@ -69,6 +71,37 @@ static void CorpseResolve() {
     CO.ok = CO.sosigType && CO.bodyType && CO.mState && CO.offStats && CO.offLinkStats && CO.offProfile && CO.mStats && CO.mLinkStats && CO.offSkel && NA.mSpawnItem && S.mBallistic && S.mExplode && S.offBodyLinks && S.offLinkIndex && S.offLinkVrb &&
             FL.offLocal && H.mBehaviourEnabled && H.mRbSetPos && H.mRbSetRot && H.mRbLinVel && H.mRbAngVel;
     LOG("whoever dies falls as a real Sosig before they burst: %s (167)", !CO.ok ? "something missing, they burst at once" : CorpsesOn() ? "available" : "switched off");
+}
+static std::string CorpseName(Il2CppObject* o) { char n[96]; ObjName(o, n, sizeof(n)); return n; }
+static bool CorpseReal() { return PieceOn("CORPSEREAL_OFF"); }
+static struct { bool tried = false; Il2CppObject* type = nullptr; const MethodInfo *mBegin = nullptr, *mUpdate = nullptr, *mMaxOut = nullptr, *mMaxAng = nullptr; size_t offVfx = 0, offMustard = 0, offSymbols = 0; GcHandle vfx = 0; } CV;
+static Il2CppObject* CorpseVfx() {  // what a Sosig bursts into: from any that's about, else from what's loaded
+    if (!CV.tried) {
+        CV.tried = true;
+        Il2CppClass *V = FindClass("Footlong", "SosigVFX"), *B = FindClass("Footlong.AI", "SosigBody");
+        if (V) CV.type = TypeObj(V), CV.mBegin = FindMethod(V, "BeginLoadingAllPrefabs", 0);
+        if (B) CV.mUpdate = FindMethod(B, "OnUpdate", 0), CV.offVfx = FieldOff(B, "_vfx"), CV.offMustard = FieldOff(B, "mustard"), CV.offSymbols = FieldOff(B, "showStatusSymbols");
+        if (H.Rigidbody) CV.mMaxOut = FindMethod(H.Rigidbody, "set_maxDepenetrationVelocity", 1), CV.mMaxAng = FindMethod(H.Rigidbody, "set_maxAngularVelocity", 1);
+    }
+    if (!CV.mBegin || !CV.offVfx) return nullptr;
+    if (Il2CppObject* v = CV.vfx ? il2cpp_gchandle_get_target(CV.vfx) : nullptr; UAlive(v)) return v;
+    Il2CppObject* found = nullptr;
+    int best = 0;
+    std::string all;
+    for (auto& e : g_enemies) if (Il2CppObject *b = !found && !e.fallen && Alive(e.sosig) ? SosigBodyOf(e.sosig) : nullptr, *v = UAlive(b) ? RefAt(b, CV.offVfx) : nullptr; UAlive(v)) found = v;
+    if (!found && H.mFindAll && MethodPtr(H.mFindAll)) {
+        void* arr = ((void* (*)(Il2CppObject*, const MethodInfo*))MethodPtr(H.mFindAll))(CV.type, H.mFindAll);
+        for (uint32_t i = 0, n = arr ? il2cpp_array_length(arr) : 0; i < n; i++) if (Il2CppObject* v = (Il2CppObject*)ArrayAt(arr, i); UAlive(v)) {
+            const std::string name = CorpseName(v);  // [R] there's one called NoMustard too, for those that have none
+            const int is = name.find("NoMus") != std::string::npos ? 1 : name.find("onfetti") != std::string::npos ? 2 : name.find("ustard") != std::string::npos ? 4 : 3;
+            if (is > best) best = is, found = v;
+            if (all.size() < 200) all += (all.empty() ? "" : ", ") + name;
+        }
+    }
+    FreeHandle(CV.vfx);
+    if (found) CV.vfx = il2cpp_gchandle_new(found, false);
+    LOG("what a dead player bursts into: %s (167)%s%s", found ? CorpseName(found).c_str() : "NOT FOUND, only the sound", all.empty() ? "" : "; there are: ", all.c_str());
+    return found;
 }
 static Il2CppObject* CorpseObj(GcHandle h) { return h ? il2cpp_gchandle_get_target(h) : nullptr; }
 static Il2CppObject* CorpseBodyOf(Il2CppObject* link) {
@@ -140,6 +173,11 @@ static Corpse* CorpseBuild(const CorpseSeed& d) {
     }
     if (CO.offHasMustard) *(bool*)((char*)body + CO.offHasMustard) = false;
     c.go = il2cpp_gchandle_new(go, false), c.body = il2cpp_gchandle_new(body, false);
+    if (Il2CppObject* v = CorpseReal() ? CorpseVfx() : nullptr; UAlive(v)) {
+        StoreRef(body, (char*)body + CV.offVfx, v);
+        SafeCall(CV.mBegin, v, nullptr, "what a dead player bursts into");
+        if (CV.offSymbols) *(bool*)((char*)body + CV.offSymbols) = false;
+    }
     int parts = 0;
     for (int i = 0; i < 4; i++) {
         Il2CppObject *l = LinkByIndex(body, (uint32_t)i), *rb = CorpseBodyOf(l), *tr = UAlive(l) ? CallObj0(H.mCompTransform, l) : nullptr;
@@ -149,6 +187,12 @@ static Corpse* CorpseBuild(const CorpseSeed& d) {
         ((void (*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(H.mRbSetPos))(rb, d.pos[i], H.mRbSetPos);
         c.link[i] = il2cpp_gchandle_new(l, false), c.tr[i] = il2cpp_gchandle_new(tr, false), parts++;
         c.v[i] = d.v[i], c.w[i] = d.w[i];
+        if (CorpseReal()) {
+            float out = 1.5f, ang = 18.f;
+            void *ao[1] = {&out}, *aa[1] = {&ang};
+            if (CV.mMaxOut) SafeCall(CV.mMaxOut, rb, ao, "a dead player's part");
+            if (CV.mMaxAng) SafeCall(CV.mMaxAng, rb, aa, "a dead player's part");
+        }
     }
     if (parts < 4) return CorpseEnd(c), nullptr;
     // their look: skin, wounds, clothes (yourself: what you wear; your wounds come with the word of whoever saw you fall)
@@ -178,6 +222,7 @@ static Corpse* CorpseBuild(const CorpseSeed& d) {
             }
         c.clothes.insert(c.clothes.end(), w.parts.begin(), w.parts.end());
     }
+    c.clothLooks = c.clothes.empty() || !CorpseReal() ? 0 : 20;
     while (g_corpses.size() >= (size_t)kCorpsesMost) CorpseEnd(g_corpses.front()), g_corpses.erase(g_corpses.begin());
     g_corpses.push_back(std::move(c));
     return &g_corpses.back();
@@ -446,6 +491,33 @@ static void CorpseWounds(Corpse& c, Il2CppObject* body) {  // told to us: drawn 
     c.wounds.clear();
 }
 
+// Their clothes show the body's marks, those it had and new ones (as PwClothes does it on the living one)
+static void CorpseClothes(Corpse& c, Il2CppObject* body, double now) {
+    c.clothAt = now + 0.15, c.clothLooks--;
+    Il2CppObject *rend = CO.offRend ? RefAt(body, CO.offRend) : nullptr, *list = UAlive(rend) && PW.offExtra ? RefAt(rend, PW.offExtra) : nullptr;
+    if (!list || !PW.mExtra) return void(c.clothLooks = 0);
+    const MethodInfo *has = FindMethod(il2cpp_object_get_class(list), "Contains", 1), *add = FindMethod(il2cpp_object_get_class(list), "Add", 1);
+    int n = 0, tears = 0, wait = 0;
+    for (GcHandle h : c.clothes) {
+        Il2CppObject *go = CorpseObj(h), *r = UAlive(go) && UAlive(GetComponent(go, AV.skinnerType)) ? GetComponent(go, U.rendererType) : nullptr;
+        void* a[1] = {r};
+        if (!UAlive(r) || !has || !add) continue;
+        if (!BoxedTrue(SafeInvoke(has, list, a, "wounds on a dead player's clothes"))) SafeInvoke(add, list, a, "wounds on a dead player's clothes"), n++;
+        bool later = false;
+        tears += PwClothTears(r, &later), wait += later;
+    }
+    if (n || tears) SafeInvoke(PW.mExtra, rend, nullptr, "wounds on a dead player's clothes");
+    if (!wait) c.clothLooks = 0;
+    static int logs = 0;
+    if ((n || tears) && LogMore(logs, 20)) LOG("...its clothes show its wounds: %d piece(s) told, %d made to tear%s (167)", n, tears, wait ? ", once more in a moment" : "");
+}
+static void CorpseBleeds(Corpse& c, Il2CppObject* body) {  // as SosigBody of any dead Sosig in each picture: bleeding, no more
+    if (!CV.mUpdate || c.threw > 2) return;
+    if (!SafeCall(CV.mUpdate, body, nullptr, "a dead player bleeds")) c.threw++;
+    for (GcHandle h : c.link) if (Il2CppObject* rb = CorpseBodyOf(CorpseObj(h)); UAlive(rb))  // the engine's own limit isn't in this game: set_maxLinearVelocity
+        if (const Vec3 v = RbVec(H.mRbGetLin, rb); Len2(v) > 14.f * 14.f) RbSetVec(H.mRbLinVel, rb, HrMost(v, 6.f));
+}
+
 // ==== your own end: what your friends need to know of it (burst.inc: before they're told that you died) ====
 static struct { double at = -1e9; int part = -1; Vec3 j = {}, l = {}; } g_hitMe;          // the last thing that hit you
 static struct { double t[24]; Vec3 p[24]; int n = 0; } g_wentMe;                            // where your head was in the last moments
@@ -536,15 +608,19 @@ static void CorpsesFrame(double now) {
             int dead = 2;
             void *a[1] = {&secs}, *d[1] = {&dead};
             SafeCall(S.mBallistic, body, a, "a dead player falls"), SafeCall(CO.mState, body, d, "a dead player falls");
+            if (CorpseReal() && CO.offHasMustard && CV.offMustard) *(float*)((char*)body + CV.offMustard) = 0, *(bool*)((char*)body + CO.offHasMustard) = true;  // at 0 it can't die once more: DepleteMustard goes home
             CorpseSever(c);
             if (c.how && !c.skewered && c.whose != MyNumber()) CorpsePush(c, g_diedHow[SlotOf(c.whose) & (kMaxPlayers - 1)]);
             CorpseHoldOn(c);
         } else if (c.step == 1 && now >= c.till) {
             c.step = 2, c.next = 0;
+            if (CorpseReal()) CorpseForget(c), c.id = 0;  // the others burst theirs in the same moment: nobody follows a part that's gone
             LOG("the body of %s bursts (167)", "your friend");
         }
         if (c.unheard && c.step == 1 && now >= c.toldAt + 1.0) c.toldAt = now, EachFriend([&] { if ((c.unheard >> g_who & 1) && PeerLive()) CorpseTell(c); });
         if (c.step == 1 && !c.wounds.empty()) CorpseWounds(c, body);
+        if (c.step == 1 && c.clothLooks > 0 && now >= c.clothAt) CorpseClothes(c, body, now);
+        if (c.step == 1 && CorpseReal()) CorpseBleeds(c, body);
         if (c.step == 2 && now >= c.till + 0.02 * c.next) {
             CorpseBurst(c);
             if (c.next >= 4) {

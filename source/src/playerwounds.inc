@@ -344,7 +344,7 @@ static bool PlayerWoundMirror(Il2CppObject* rend) {
 }
 
 static void PwPut(Wr& m, const PlayerWound& w, bool all) {
-    m.u8(w.part), m.u8(w.partB), m.u8(w.kind | (w.line ? 128 : 0) | (!all && w.by && w.by == g_who ? 64 : 0));
+    m.u8(w.part), m.u8(w.partB), m.u8(w.kind | (w.line ? 128 : 0) | (!all && w.by && (w.by == g_who || PieceOn("MARKS3_OFF")) ? 64 : 0));
     m.f(w.a.x), m.f(w.a.y), m.f(w.a.z);
     if (w.line) m.f(w.b.x), m.f(w.b.y), m.f(w.b.z), m.f(w.rb);
     m.f(w.r), m.f(w.dmg), m.f(w.deform);

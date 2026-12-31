@@ -1,6 +1,6 @@
 // pvp.inc: players can hurt each other, once both have switched it on in the pause menu
 // It counts everywhere, in runs too (friendly fire)
-enum : uint8_t { kNmPvp = 78, PVK_SET = 0, PVK_SHOT = 1, PVK_BLOW = 2, PVK_TOUCH = 3, PVK_ARMOR = 4, PVK_PUNCH = 5, PVK_CUT = 6 };
+enum : uint8_t { kNmPvp = 78, PVK_SET = 0, PVK_SHOT = 1, PVK_BLOW = 2, PVK_TOUCH = 3, PVK_ARMOR = 4, PVK_PUNCH = 5, PVK_CUT = 6, PVK_MARK = 7 };
 enum { kPvHead = 3, kPvLeft = 4, kPvRight = 5, kPvParts = 6 };  // 0 to 2: the body, lowest first (as the wounds count)
 static const int kPvMaxHits = 32;
 static const double kPvDue = 8.0;        // s after the friend hurt you in which dying is their doing (a blast, burning)
@@ -1170,6 +1170,8 @@ static void PalmPushFrame(double now);  // palmpush.inc
 static void OnTouched(Rd& r);
 static void OnPunched(Rd& r);  // punch.inc
 static void OnCorpseCut(int whose, int joint);  // corpse.inc
+static void OnGoreMark(Rd& r);                    // pvpgore.inc
+static_assert(kNmPvp == 78 && PVK_MARK == 7, "pvpgore.inc sends these as numbers");
 static void PunchFrame();
 static void OnPvpMsg(const std::string& msg) {  // shareditems.inc: ReadMessage
     if (PvpOff()) return;
@@ -1188,6 +1190,7 @@ static void OnPvpMsg(const std::string& msg) {  // shareditems.inc: ReadMessage
         else if (kind == PVK_TOUCH) OnTouched(r);
         else if (kind == PVK_PUNCH) { if (FairOkOf(g_who, FAIR_BLOW, NowSec())) OnPunched(r); }
         else if (kind == PVK_ARMOR) OnArmor(r);
+        else if (kind == PVK_MARK) OnGoreMark(r);
         else if (kind == PVK_CUT) { const int whose = r.u8(), joint = r.u8(); if (!r.bad) OnCorpseCut(whose, joint); }
     }
 }

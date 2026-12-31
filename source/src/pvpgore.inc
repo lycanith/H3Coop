@@ -86,13 +86,43 @@ static void GoreSound(int kind, Vec3 at, float strong) {  // here, and for every
 
 // ==== drawing at once ====
 static void PwDrawOn(Il2CppObject* rend, const PlayerWound& w);  // below: PwTheirs draws the same way
-static void GoreGuess(PlayerWound w) {
+static bool MarksOn() { return PieceOn("MARKS3_OFF"); }
+static void GoreGuess(PlayerWound w, bool mine = true) {
+    // Now whoever does it tells the others what was drawn, piece by piece
+    if (mine && MarksOn()) {
+        const int whose = TheirNumber();
+        ToTheOthers([&] {
+            if (!PeerLive()) return;
+            Wr m;
+            m.u8(78), m.u8(7), m.u8((uint8_t)whose);  // kNmPvp, PVK_MARK: pvp.inc
+            PwPut(m, w, true);
+            MsgSend(m.s);
+        });
+    }
     Il2CppObject* rend = PG.skin.rend ? il2cpp_gchandle_get_target(PG.skin.rend) : nullptr;
     if (!UAlive(rend) || !g_dog.visible || !*((uint8_t*)rend + PW.offOn)) return;
     w.fresh = false, w.at = NowSec();
     PwDrawOn(rend, w);
     if (PG.guess.size() >= kGoreMax) PG.guess.erase(PG.guess.begin());
     PG.guess.push_back(w);
+}
+static void OnGoreMark(Rd& r) {  // another player hurt a third one: drawn here as well
+    PlayerWound w;
+    const int whose = r.u8();
+    w.part = r.u8(), w.partB = r.u8(), w.kind = r.u8(), w.line = w.kind & 128, w.kind &= 63;
+    w.a.x = r.f(), w.a.y = r.f(), w.a.z = r.f(), w.b = w.a;
+    if (w.line) w.b.x = r.f(), w.b.y = r.f(), w.b.z = r.f(), w.rb = r.f();
+    w.r = r.f(), w.dmg = r.f(), w.deform = r.f();
+    auto near = [](Vec3 p) { return fabsf(p.x) + fabsf(p.y) + fabsf(p.z) <= 2.f; };
+    if (r.bad || !GoreOn() || !PW.ok || !MarksOn() || whose >= kMaxPlayers || whose == MyNumber() || whose == TheirNumber() || w.part > 3 || w.partB > 3 || w.kind >= PWK_COUNT || !near(w.a) || !near(w.b) || !(w.r > 0 && w.r <= 0.5f) ||
+        !(w.rb >= 0 && w.rb <= 0.5f) || !(w.dmg >= 0 && w.dmg <= kPwTop) || !(w.deform >= 0 && w.deform <= kPwTop)) return;
+    const int by = g_who;
+    Who who(SlotOf(whose));
+    if (!FriendHere() || !Alive(g_dog.skelBones[w.part]) || !Alive(g_dog.skelBones[w.partB])) return;
+    GoreGuess(w, false);
+    if (g_dog.visible) PwSplash(g_dog.skelBones[w.part], PwWorld(g_dog.skelBones[w.part], w.a), w, NowSec());
+    static int logs = 0;
+    if (LogMore(logs, 30)) LOG("player %d hurt player %d: %s, seen here too, part %d (138)", NumberOf(by), whose, kPwName[w.kind], w.part);
 }
 // Their game says: that was you
 static bool GoreMeant(uint8_t kind) {
