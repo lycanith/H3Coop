@@ -39,7 +39,7 @@ static bool g_settingsLocked = false;
 #endif
 #define H3COOP_KIND "testing version: h3coop.cfg counts"
 #endif
-#define H3COOP_VERSION "0.73.2"
+#define H3COOP_VERSION "0.74.0"
 #define TAG "H3Coop"
 
 // ==== logging ====
@@ -194,7 +194,7 @@ struct Config {
     bool mirrorBody = true;  // ghost_mirror=0: the friend's body bends in a way of our own, not as in the mirror
     float headTilt = 0.35f; // ghost_head_tilt: share of head pitch/roll given to the hot dog's head
     float bodyDown = 0.08f; // ghost_down: ...and hangs this much (m) lower than their head
-    float bodyBack = 0.16f; // ghost_back: the hot dog stands this far (m) behind the friend's head, so their hands are in sight
+    float bodyBack = 0.22f; // ghost_back: the hot dog stands this far (m) behind the friend's head, so their hands are in sight
     bool syncAI = true;       // sync_ai: enemies see and attack the friend's ghost
     bool syncEnemies = true;  // sync_enemies: shared enemy damage, deaths, limbs, positions
     bool syncLimbs = true;    // sync_parts: a standing enemy's four parts follow the host's, near a player
@@ -292,7 +292,7 @@ static void ParseConfig(const char* text, const char* source) {
             g_cfg.headTilt = t < 0 ? 0 : t > 1 ? 1 : t;
         } else if (!strcmp(k, "ghost_back")) {
             float b = (float)atof(v);
-            if (fabsf(b - 0.10f) < 0.001f) b = 0.16f;  // what it was by default up to 0.56: "put the body a little further back"
+            if (fabsf(b - 0.10f) < 0.001f || fabsf(b - 0.16f) < 0.001f) b = 0.22f;  // what it was by default up to 0.56 and up to 0.73: "move sosig model a bit farther back"
             g_cfg.bodyBack = b < 0 ? 0 : b > 0.4f ? 0.4f : b;
         } else if (!strcmp(k, "ghost_down")) {
             float b = (float)atof(v);
@@ -2007,7 +2007,7 @@ struct StatePacket {
     uint32_t at;         // when this was so, by the sender's clock (0.1 ms; 0: not said)
 };
 #pragma pack(pop)
-static const uint8_t kProtocol = 87;  // StatePacket.version: both sides need the same
+static const uint8_t kProtocol = 88;  // StatePacket.version: both sides need the same
 // The most one packet may carry: 1200 bytes on the wire, less the encryption's 32 (net.inc)
 static const size_t kNetMaxPlain = 1168;
 static_assert(sizeof(StatePacket) <= kNetMaxPlain, "too big to send");
@@ -3179,6 +3179,7 @@ static bool SlotHere(int slot) {
 #include "pausemenu.inc"  // 130: Co-op in the pause menu, where the wrist menu has none
 #include "notice.inc"  // short lines of text in view: who came, left, went elsewhere
 #include "friends.inc"  // 170: friends, and joining them
+#include "update.inc"  // 172: the mod keeps itself up to date
 #include "wristcoop.inc"  // 141: Co-op on the wrist menu
 #include "headradio.inc"  // 157: the radio at the right side of your head, by the trigger
 #include "voicewrist.inc"  // 157: the microphone and the radio on the wrist menu, the sign above names
@@ -3726,6 +3727,7 @@ static void OnFrame(Il2CppObject* player) {
     if (Staged(26)) { TIMED_D("pvp"); PvpFrame(now); }
     PauseMenuFrame(player, menu, now);  // before the main menu's: a role left in a level ends first
     FriendsFrame(now);
+    UpdateFrame(now, menu);
     LobbyCountSays();
     CoopMenuFrame(menu, now);
     WristCodeFrame(menu, scene, now);

@@ -22,7 +22,7 @@ If it stops halfway, plug the headset back in and press **Put back**.
 
 ## Updating
 
-Run the new installer. Game updates remove the mod, so run it after those too.
+The mod updates itself: it fetches a new version while you're in the main menu, and uses it after a restart. Game updates remove the mod, so run the installer again after those.
 
 ## Uninstalling
 

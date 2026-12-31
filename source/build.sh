@@ -23,12 +23,14 @@ $CXX -shared -fPIC -O2 -std=c++17 $KIND -fvisibility=hidden -fno-exceptions -fno
   src/h3coop.cpp third_party/And64InlineHook.cpp out/monocypher.o out/juice/*.o -llog -ldl -o out/libh3coop.so
 $NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip --strip-unneeded out/libh3coop.so
 ls -la out/libh3coop.so
-$CXX -shared -fPIC -O2 -std=c++17 -fvisibility=hidden -fno-exceptions -fno-rtti -Wall \
-  -Wl,-soname,libmain.so -Wl,-z,max-page-size=16384 src/libmain_shim.cpp -nostdlib++ -llog -ldl -o out/libmain.so
+# the loader starts an update instead of the mod in the game's file, if it's newer than this: update_rules.h
+OWN=-DOWN_VERSION=\"$(sed -n 's/^#define H3COOP_VERSION "\([0-9.]*\)".*/\1/p' src/h3coop.cpp)\"
+$CXX -shared -fPIC -O2 -std=c++17 $OWN -fvisibility=hidden -fno-exceptions -fno-rtti -Wall \
+  -Wl,-soname,libmain.so -Wl,-z,max-page-size=16384 src/libmain_shim.cpp out/monocypher.o -nostdlib++ -llog -ldl -o out/libmain.so
 $NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip --strip-unneeded out/libmain.so
 ls -la out/libmain.so
 # The one for a real Quest: takes the save over and waits for the mod (libmain_shim.cpp)
-$CXX -shared -fPIC -O2 -std=c++17 -DHEADSET -fvisibility=hidden -fno-exceptions -fno-rtti -Wall \
-  -Wl,-soname,libmain.so -Wl,-z,max-page-size=16384 src/libmain_shim.cpp -nostdlib++ -llog -ldl -landroid -o out/libmain-headset.so
+$CXX -shared -fPIC -O2 -std=c++17 $OWN -DHEADSET -fvisibility=hidden -fno-exceptions -fno-rtti -Wall \
+  -Wl,-soname,libmain.so -Wl,-z,max-page-size=16384 src/libmain_shim.cpp out/monocypher.o -nostdlib++ -llog -ldl -landroid -o out/libmain-headset.so
 $NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip --strip-unneeded out/libmain-headset.so
 ls -la out/libmain-headset.so

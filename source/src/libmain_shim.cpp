@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include "update_rules.h"
 #ifdef HEADSET
 #include <android/asset_manager_jni.h>
 #include <stdarg.h>
@@ -28,6 +29,32 @@ static void* LoadSibling(const char* name, int how = RTLD_NOW | RTLD_GLOBAL) {
         }
     }
     return dlopen(name, how);
+}
+
+// The mod that came by itself, if there's one that's newer than the one in the game's file (update_rules.h, update.inc)
+static void* LoadUpdate(JavaVM* vm) {
+    static char home[1000] = "", path[1100], version[17] = "";
+    JNIEnv* env = nullptr;
+    if (vm->GetEnv((void**)&env, JNI_VERSION_1_6) != JNI_OK || !env) return nullptr;
+    auto bad = [&]() { const bool b = env->ExceptionCheck(); if (b) env->ExceptionClear(); return b; };
+    jclass at = env->FindClass("android/app/ActivityThread");
+    jmethodID cur = !bad() && at ? env->GetStaticMethodID(at, "currentApplication", "()Landroid/app/Application;") : nullptr;
+    jobject app = !bad() && cur ? env->CallStaticObjectMethod(at, cur) : nullptr;
+    if (bad() || !app) return nullptr;
+    jclass ctx = env->FindClass("android/content/Context"), file = env->FindClass("java/io/File");
+    if (bad() || !ctx || !file) return nullptr;
+    jmethodID dir = env->GetMethodID(ctx, "getFilesDir", "()Ljava/io/File;"), abs = env->GetMethodID(file, "getAbsolutePath", "()Ljava/lang/String;");
+    jobject f = !bad() && dir && abs ? env->CallObjectMethod(app, dir) : nullptr;
+    jstring s = !bad() && f ? (jstring)env->CallObjectMethod(f, abs) : nullptr;
+    if (bad() || !s) return nullptr;
+    if (const char* c = env->GetStringUTFChars(s, nullptr)) snprintf(home, sizeof(home), "%s", c), env->ReleaseStringUTFChars(s, c);
+    setenv("H3LINKED_HOME", home, 1);  // the mod keeps an update there
+    if (!UpdatePick(home, OWN_VERSION, path, sizeof(path), version)) return nullptr;
+    setenv("H3LINKED_FROM", OWN_VERSION, 1);
+    void* h = dlopen(path, RTLD_NOW | RTLD_GLOBAL);
+    __android_log_print(h ? ANDROID_LOG_INFO : ANDROID_LOG_ERROR, TAG, "loader: H3-Linked %s came by itself, %s is in the game's file: %s", version, OWN_VERSION, h ? "started" : dlerror());
+    if (!h) setenv("H3LINKED_FROM", "", 1);
+    return h;
 }
 
 #ifdef HEADSET
@@ -193,7 +220,7 @@ extern "C" __attribute__((visibility("default"))) jint JNI_OnLoad(JavaVM* vm, vo
     }
     if (*g_files) Unpack();
 #endif
-    if (!LoadSibling("libh3coop.so")) {
+    if (!LoadUpdate(vm) && !LoadSibling("libh3coop.so")) {
         const char* why = dlerror();
         __android_log_print(ANDROID_LOG_ERROR, TAG, "could not load libh3coop.so: %s", why);
 #ifdef HEADSET
