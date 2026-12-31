@@ -19,6 +19,8 @@ static PerFriend<GluedHand[2]> g_gluedOf;
 static void (*orig_HandLate)(Il2CppObject*, const MethodInfo*) = nullptr;
 
 static void MirrorLate();  // shareditems.inc
+static void MirrorLast(double now);  // mirror.inc
+static void HandCarryLate(int h);    // slots.inc
 static bool LateOn() {
     static const bool off = TEST_SWITCH("LATEHAND_OFF");
     return !off && LH.ok;
@@ -60,8 +62,10 @@ static void hk_HandLate(Il2CppObject* self, const MethodInfo* mi) {
         Il2CppObject* ih = HandOf(g_netPlayer, h);
         if (!UAlive(ih) || RefAt(ih, G.offAnimator) != self) continue;
         LateMeasure(h);
+        HandCarryLate(h);
         if (LH.mirrored != LH.no) LH.mirrored = LH.no, MirrorLate();
         EachFriend([] { LateDraw(); });
+        if (h == 1) MirrorLast(NowSec());
     }
 }
 static void LateFrame() {  // before anything else of a frame

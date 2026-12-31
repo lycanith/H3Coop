@@ -118,7 +118,9 @@ static void ReachOf(Il2CppObject* rb, Vec3 at, NudgeIn* in, Vec3* pushV) {
 
 // Why the friend's thing stays held still whatever touches it. 0.74 [R]
 static bool RoundPushOn() { return PieceOn("ROUNDPUSH_OFF"); }
+static bool OnTheirPalm(const NetItem& n);  // slots.inc
 static const char* NudgeWhyNot(NetItem& n, double now) {
+    if (OnTheirPalm(n)) return "it lies on their open hand";
     if (n.mine || n.lookalike || !UAlive(n.key)) return "no real copy";
     if (!n.init || n.stored || n.kind != NK_WORLD || n.curKind != NK_WORLD || KeptByPeer(n)) return "your friend has it";
     if (n.unplaced > 0 || now - n.eatenAt < 1.0 || !n.pending.empty() || now - n.madeAt < 1.0) return "it's just coming";

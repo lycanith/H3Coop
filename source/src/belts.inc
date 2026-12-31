@@ -14,6 +14,8 @@ static bool BeltThere() {
     static const bool off = TEST_SWITCH("BELTTAKE_OFF");
     return !off;
 }
+static bool SlotOpenTo();  // slots.inc: g_who and you
+static bool SlotsAny();
 static bool BeltMay() {  // both: may things be taken off each other in this lobby?
     if (!BeltThere() || g_cfg.mode == Config::OFF) return false;
     if (g_cfg.mode == Config::HOST) return g_belt.choice;
@@ -51,7 +53,7 @@ static void OnBeltMsg(const std::string& msg) {
 
 // ==== whoever wears it ====
 static bool BeltPocket(Il2CppObject* storage, bool fresh) {  // may others take what's in this pocket of yours?
-    if (!BeltMay() || !UAlive(storage) || !DA.mPocketOut || !DA.mPocketHarness) return false;
+    if (!(BeltMay() || SlotsAny()) || !UAlive(storage) || !DA.mPocketOut || !DA.mPocketHarness) return false;
     if (!g_belt.looked) {
         g_belt.looked = true;
         Il2CppClass* P = FindClass("Footlong", "Pocket");
@@ -73,10 +75,10 @@ static bool BeltPocket(Il2CppObject* storage, bool fresh) {  // may others take 
     return k.open = locked && !BoxedTrue(locked) && !strapped && OnThePlayer(storage);  // no answer: locked
 }
 static bool BeltGiven(NetItem& n) {  // somebody (g_who) reaches for it
-    if (!BeltMay() || !n.mine || n.heldLocal || !UAlive(n.key) || HostOf(n) || NadeGoingOff(n) || VendoKeepsMine(n)) return false;
+    if (!(BeltMay() || SlotOpenTo()) || !n.mine || n.heldLocal || !UAlive(n.key) || HostOf(n) || NadeGoingOff(n) || VendoKeepsMine(n)) return false;
     Il2CppObject *storage, *by;
     Pose at;
-    if (!StoredIn(n.key, &storage, &by) || !BeltPocket(storage, true) || !PocketPose(storage, by, &at)) return false;
+    if (!StoredIn(n.key, &storage, &by) || !BeltPocket(storage, true) || !(SlingPose(storage, by, &at) || PocketPose(storage, by, &at))) return false;
     void *none[1] = {nullptr}, *a[1] = {by};
     SafeInvoke(DA.mPocketHarness, storage, none, "undoing a harness");
     SafeInvoke(DA.mPocketOut, storage, a, "giving what's in a pocket");
@@ -96,7 +98,13 @@ static bool BeltGiven(NetItem& n) {  // somebody (g_who) reaches for it
 }
 
 // ==== whoever reaches for it ====
-static bool BeltOpen(const NetItem& n) { return !n.mine && n.kind == NK_BODY && (n.flags & NF_TAKE) && !StuckOn(n.kind, n.parent) && BeltMay(); }
+static bool BeltOpen(const NetItem& n) {
+    if (n.mine || n.kind != NK_BODY || !(n.flags & NF_TAKE) || StuckOn(n.kind, n.parent)) return false;
+    if (BeltMay()) return true;
+    Who who(n.who);
+    return SlotOpenTo();
+}
+static std::vector<Il2CppObject*> GripsIn(Il2CppObject* key);  // gamegrip.inc
 static bool HandNearIt(const NetItem& n);
 static bool BeltNear(const NetItem& n) { return BeltOpen(n) && HandNearIt(n); }  // is an empty hand of yours close to it?
 // 0.71 A blade left in a player is told as a place on their body
@@ -112,6 +120,23 @@ static bool HandNearIt(const NetItem& n) {
         if (UAlive(g_held[h].vrb)) continue;
         const Pose p = ReadHandPose(g_netPlayer, h, h ? U.mPlayerRight : U.mPlayerLeft);
         const Vec3 d = Minus(at, {p.px, p.py, p.pz});
+        if (n.kind == NK_BODY && (n.flags & NF_SLUNG)) {  // A gun's own middle is at its grip
+            // [R] an AKM's middle is 23 cm from its grip: so where its main grip is, looked up once
+            static std::unordered_map<uint32_t, Vec3> grips;
+            auto g = grips.find(n.id);
+            if (g == grips.end()) {
+                Vec3 local = {0, 0, 0};
+                for (Il2CppObject* gp : GripsIn(n.key)) {
+                    char nm[64];
+                    if (UAlive(gp)) ObjName(gp, nm, sizeof(nm)); else continue;
+                    if (strstr(nm, "MainGr")) { local = InPose(ReadPose(KeyTransform(n.key)), GetPos(CallObj0(H.mCompTransform, gp))); break; }
+                }
+                if (grips.size() > 200) grips.clear();
+                g = grips.emplace(n.id, local).first;
+            }
+            if (Dist2(OutOfPose(ReadPose(KeyTransform(n.key)), g->second), {p.px, p.py, p.pz}) < 0.17f * 0.17f) return true;
+            continue;
+        }
         if (Len2(d) < kBeltReach * kBeltReach) return true;
         // a long gun's middle is far from where it's held: as near as its nearest edge
         if (Len2(d) < 1.f && NU.mEdge) if (const Vec3 e = EdgeOf(VrbBody(n.key), at, {p.px, p.py, p.pz}); Len2(Minus(e, {p.px, p.py, p.pz})) < 0.15f * 0.15f) return true;

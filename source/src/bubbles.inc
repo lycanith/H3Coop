@@ -6,13 +6,13 @@ static const int kBubMost = 32;  // pockets of one thing
 struct Bubbles {
     uint8_t slot = 0;
     bool form = false;               // a form of its own is worn (WearableSlot.wearingPrefabInst)
-    uint32_t hash = 0, shown = 0, locked = 0;
+    uint32_t hash = 0, shown = 0, locked = 0, strapped = 0;
     Pose at = kNoPose;
 };
 struct BubbleBag {                   // one thing of a friend's, here
     Bubbles is;
     GcHandle root = 0;
-    struct One { int pocket; GcHandle go, rend, usual, lock; int as; };
+    struct One { int pocket; GcHandle go, rend, usual, lock, strap; int as; };
     std::vector<One> all;
     double retry = 0;
     bool on = false;
@@ -24,18 +24,20 @@ struct BubTold { uint32_t session = 0, epoch = 0, n = 0; };
 static PerFriend<BubTold> g_bubToldOf;
 static struct {
     bool tried = false, ok = false, sling = false;
-    size_t offTorso = 0, offRend = 0, offUsual = 0, offLock = 0, offForm = 0, offSling = 0, offPockets = 0;
-    const MethodInfo *mLocked = nullptr, *mActive = nullptr, *mSetMat = nullptr, *mNewGo = nullptr;
+    size_t offTorso = 0, offRend = 0, offUsual = 0, offLock = 0, offForm = 0, offSling = 0, offPockets = 0, offStrap = 0, offSize = 0;
+    const MethodInfo *mLocked = nullptr, *mStrapped = nullptr, *mActive = nullptr, *mSetMat = nullptr, *mNewGo = nullptr;
     std::string mine;                // what was told last
     uint32_t n = 1;                  // ...and how often it changed
     double at = 0;
 } BU;
+static void SlotsFrame(double now);  // slots.inc
+static void HomeFrame(double now);   // home.inc
 static bool BubblesOn() { return PieceOn("BUBBLES_OFF"); }
 static void BubblesResolve() {
     BU.tried = true;
     Il2CppClass *P = FindClass("Footlong", "Player"), *Pk = FindClass("Footlong", "Pocket"), *W = FindClass("Footlong.Content", "ItemWearableDef"), *Rn = FindClass("UnityEngine", "Renderer");
     if (P) BU.offTorso = FieldOff(P, "_transTorso"), BU.offPockets = FieldOff(P, "pockets"), BU.offSling = FieldOff(FieldClass(P, "pockets"), "rifleSling");
-    if (Pk) BU.offRend = FieldOff(Pk, "pocketRenderer"), BU.offUsual = FieldOff(Pk, "defaultPocketMat"), BU.offLock = FieldOff(Pk, "spawnLockedPocketMat"), BU.mLocked = FindMethod(Pk, "get_SpawnLocked", 0);
+    if (Pk) BU.offRend = FieldOff(Pk, "pocketRenderer"), BU.offUsual = FieldOff(Pk, "defaultPocketMat"), BU.offLock = FieldOff(Pk, "spawnLockedPocketMat"), BU.mLocked = FindMethod(Pk, "get_SpawnLocked", 0), BU.offStrap = FieldOff(Pk, "magnetPocketMat"), BU.offSize = FieldOff(Pk, "m_size"), BU.mStrapped = FindMethod(Pk, "get_IsHarnessing", 0);
     if (W) BU.offForm = FieldOff(W, "wornPrefab");
     if (Rn) BU.mSetMat = FindMethod(Rn, "set_sharedMaterial", 1);
     if (U.GameObject) BU.mActive = FindMethod(U.GameObject, "get_activeInHierarchy", 0), BU.mNewGo = FindMethod(U.GameObject, ".ctor", 0);
@@ -70,6 +72,37 @@ static Vec3 SlingMiddle(Il2CppObject* go) {
     of = go;
     return is = {(lo.x + hi.x) / 2, (lo.y + hi.y) / 2, (lo.z + hi.z) / 2};
 }
+// : each thing was hung on the hips or the chest by its own height, and its bubble by the middle height of its whole rig
+struct PocketAt { int part = 0, slot = 0, size = 0; };
+static std::unordered_map<Il2CppObject*, PocketAt> g_pocketAt;  // only compared; made anew five times a second
+static const PocketAt* PocketIs(Il2CppObject* storage) {
+    auto v = g_pocketView.find(storage);
+    auto it = g_pocketAt.find(v != g_pocketView.end() ? v->second : storage);
+    if (it == g_pocketAt.end()) it = g_pocketAt.find(storage);
+    return it == g_pocketAt.end() ? nullptr : &it->second;
+}
+static int PocketPart(Il2CppObject* storage) {
+    const PocketAt* p = PieceOn("RIGPART_OFF") ? PocketIs(storage) : nullptr;
+    return p ? p->part : 0;
+}
+// Hung by its middle: flat on the body, the front end down and a little outwards
+static bool HangAcross(Il2CppObject* st, Vec3 at, float lean, Pose* out, bool edge = false) {
+    const Quat down = {0.7071068f, 0, 0, 0.7071068f};                 // ahead becomes down
+    Quat turn = QMul({0, 0, sinf(lean / 2), cosf(lean / 2)}, QMul(down, {0, 0, 0.7071068f, 0.7071068f}));  // its side to the body
+    // : beside a pack it lay flat like the pack's back, sticking out to the side with grip and magazine
+    if (edge && PieceOn("SLINGEDGE_OFF")) turn = QMul({0, 0.7071068f, 0, 0.7071068f}, turn);
+    const Vec3 off = QRot(turn, SlingMiddle(CallObj0(H.mCompGameObject, st)));
+    *out = PoseMul(BodyFrame(ReadPose(CallObj0(U.mPlayerHead, g_netPlayer))), {at.x - off.x, at.y - off.y, at.z - off.z, turn.x, turn.y, turn.z, turn.w});
+    return SanePose(out);
+}
+// : the wearer sees it where the game shows it
+static bool LargePose(Il2CppObject* storage, Il2CppObject* st, Pose* out) {
+    const PocketAt* p = PocketIs(storage);
+    if (!p || p->slot != 2 || p->size < 2 || !PieceOn("RIGSLING_OFF") || !UAlive(g_netPlayer) || !U.mPlayerHead || !UAlive(st)) return false;
+    Il2CppObject *own = BU.sling ? RefAt(g_netPlayer, BU.offPockets) : nullptr, *sling = own ? RefAt(own, BU.offSling) : nullptr;
+    const bool back = !PackOnBack() && !(UAlive(sling) && DA.mPocketMain && UAlive(SafeInvoke(DA.mPocketMain, sling, nullptr, "what's slung on your back")));
+    return HangAcross(st, back ? Vec3{0.03f, -0.42f, -0.16f} : Vec3{0, -0.40f, 0.14f}, back ? 0.45f : -0.6f, out);
+}
 // Where what's slung is seen on your body (as PocketPose, in the world)
 static bool SlingPose(Il2CppObject* storage, Il2CppObject* st, Pose* out) {
     if (!BU.sling || !PieceOn("BACKSEEN_OFF") || !UAlive(g_netPlayer) || !UAlive(storage) || !U.mPlayerHead) return false;
@@ -77,14 +110,7 @@ static bool SlingPose(Il2CppObject* storage, Il2CppObject* st, Pose* out) {
     if (!own || RefAt(own, BU.offSling) != storage) return false;
     // It hangs by its middle: flat on the back, the front end down and a little outwards; with a pack on it's beside that
     const bool pack = PackOnBack();
-    const float lean = pack ? 0.10f : 0.45f;
-    const Quat down = {0.7071068f, 0, 0, 0.7071068f};                 // ahead becomes down
-    const Quat turn = QMul({0, 0, sinf(lean / 2), cosf(lean / 2)}, QMul(down, {0, 0, 0.7071068f, 0.7071068f}));  // its side to the back
-    const Pose place = {pack ? 0.25f : 0.03f, -0.42f, pack ? -0.13f : -0.16f, turn.x, turn.y, turn.z, turn.w};
-    const Vec3 mid = SlingMiddle(CallObj0(H.mCompGameObject, st));
-    const Vec3 off = QRot(turn, mid);
-    *out = PoseMul(BodyFrame(ReadPose(CallObj0(U.mPlayerHead, g_netPlayer))), {place.px - off.x, place.py - off.y, place.pz - off.z, place.qx, place.qy, place.qz, place.qw});
-    return SanePose(out);
+    return HangAcross(st, {pack ? 0.25f : 0.03f, -0.42f, pack ? -0.13f : -0.16f}, pack ? 0.10f : 0.45f, out, pack);
 }
 
 // ==== what you wear ====
@@ -95,6 +121,7 @@ static std::string BubblesMine() {
     Il2CppObject* torso = RefAt(g_netPlayer, BU.offTorso);
     if (!UAlive(torso)) return w.s;
     const Pose body = ReadPose(torso);
+    g_pocketAt.clear();
     for (int i : {0, 2, 3, 4, 8}) {
         Il2CppObject *s = SlotOf(g_netPlayer, i), *st = s ? *(Il2CppObject**)((char*)s + AV.offStorable) : nullptr, *def = UAlive(st) ? StorableItemDef(st) : nullptr;
         if (!UAlive(def)) continue;
@@ -103,12 +130,19 @@ static std::string BubblesMine() {
         Il2CppObject* go = worn ? form : CallObj0(H.mCompGameObject, st);
         if (!UAlive(go) || !BoxedTrue(SafeInvoke(BU.mActive, go, nullptr, "is it to be seen on you"))) continue;
         void* arr = GetComponentsDeep(go, NA.pocketType);
-        uint32_t shown = 0, locked = 0;
+        uint32_t shown = 0, locked = 0, strapped = 0;
+        float high = 0;
+        int many = 0;
+        for (uint32_t k = 0, n = arr ? il2cpp_array_length(arr) : 0; k < n && k < (uint32_t)kBubMost; k++)
+            if (Il2CppObject *p = (Il2CppObject*)ArrayAt(arr, k), *r = UAlive(p) ? RefAt(p, BU.offRend) : nullptr; UAlive(r)) high += PoseRel(body, ReadPose(CallObj0(H.mCompTransform, r))).py, many++;
+        for (uint32_t k = 0, n = arr ? il2cpp_array_length(arr) : 0; k < n && k < (uint32_t)kBubMost; k++)  // as BubbleMake reckons it over there
+            if (Il2CppObject* p = (Il2CppObject*)ArrayAt(arr, k); UAlive(p)) g_pocketAt[p] = {many && high / (float)many >= kGearHips ? 2 : 1, i, BU.offSize ? *(int*)((char*)p + BU.offSize) : 0};
         for (uint32_t k = 0, n = arr ? il2cpp_array_length(arr) : 0; k < n && k < (uint32_t)kBubMost; k++) {
             Il2CppObject *p = (Il2CppObject*)ArrayAt(arr, k), *r = UAlive(p) ? RefAt(p, BU.offRend) : nullptr, *rg = UAlive(r) ? CallObj0(H.mCompGameObject, r) : nullptr;
             if (!UAlive(rg) || !BoxedTrue(SafeInvoke(BU.mActive, rg, nullptr, "is a bubble to be seen"))) continue;
             shown |= 1u << k;
             if (BoxedTrue(SafeInvoke(BU.mLocked, p, nullptr, "is a pocket spawnlocked"))) locked |= 1u << k;
+            else if (BU.mStrapped && BoxedTrue(SafeInvoke(BU.mStrapped, p, nullptr, "is a pocket's thing strapped down"))) strapped |= 1u << k;
         }
         if (!shown) continue;
         Pose at = PoseRel(body, GoPose(go));
@@ -116,7 +150,7 @@ static std::string BubblesMine() {
         char nm[96];
         for (float* f : {&at.px, &at.py, &at.pz}) *f = roundf(*f * 250) / 250;    // 4 mm: standing still it's the same from one look to the next
         for (float* f : {&at.qx, &at.qy, &at.qz, &at.qw}) *f = roundf(*f * 100) / 100;
-        w.u8((uint8_t)i), w.u32(ObjNameHash(def, nm, sizeof(nm))), w.u8(worn), w.f(at.px), w.f(at.py), w.f(at.pz), w.f(at.qx), w.f(at.qy), w.f(at.qz), w.f(at.qw), w.u32(shown), w.u32(locked);
+        w.u8((uint8_t)i), w.u32(ObjNameHash(def, nm, sizeof(nm))), w.u8(worn), w.f(at.px), w.f(at.py), w.f(at.pz), w.f(at.qx), w.f(at.qy), w.f(at.qz), w.f(at.qw), w.u32(shown), w.u32(locked), w.u32(strapped);
         count++;
     }
     w.s[1] = (char)count;
@@ -140,7 +174,7 @@ static void BubblesTell(double now) {
 
 // ==== theirs, here ====
 static void BubbleGone(BubbleBag& b) {
-    for (auto& o : b.all) for (GcHandle h : {o.go, o.rend, o.usual, o.lock}) if (h) il2cpp_gchandle_free(h);
+    for (auto& o : b.all) for (GcHandle h : {o.go, o.rend, o.usual, o.lock, o.strap}) if (h) il2cpp_gchandle_free(h);
     b.all.clear();
     if (Il2CppObject* r = b.root ? il2cpp_gchandle_get_target(b.root) : nullptr; Alive(r)) DestroyObj(r);
     if (b.root) il2cpp_gchandle_free(b.root);
@@ -155,7 +189,7 @@ static void OnBubbles(const std::string& msg) {
         Bubbles b;
         b.slot = r.u8(), b.hash = r.u32(), b.form = r.u8() == 1;
         for (float* f : {&b.at.px, &b.at.py, &b.at.pz, &b.at.qx, &b.at.qy, &b.at.qz, &b.at.qw}) *f = r.f();
-        b.shown = r.u32(), b.locked = r.u32();
+        b.shown = r.u32(), b.locked = r.u32(), b.strapped = r.u32();
         if (r.bad || b.slot > 8 || !SanePose(&b.at) || fabsf(b.at.px) > 3 || fabsf(b.at.py) > 3 || fabsf(b.at.pz) > 3) return;
         is.push_back(b);
     }
@@ -215,10 +249,10 @@ static bool BubbleMake(BubbleBag& b) {
         ((void (*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(H.mSetLocalPos))(t, {at.px, at.py, at.pz}, H.mSetLocalPos);
         ((void (*)(Il2CppObject*, Quat, const MethodInfo*))MethodPtr(H.mSetLocalRot))(t, {at.qx, at.qy, at.qz, at.qw}, H.mSetLocalRot);
         ((void (*)(Il2CppObject*, Vec3, const MethodInfo*))MethodPtr(U.mSetLocalScale))(t, size, U.mSetLocalScale);
-        Il2CppObject *rend = GetComponent(go, U.rendererType), *usual = BU.offUsual ? RefAt(p, BU.offUsual) : nullptr, *lock = BU.offLock ? RefAt(p, BU.offLock) : nullptr;
+        Il2CppObject *rend = GetComponent(go, U.rendererType), *usual = BU.offUsual ? RefAt(p, BU.offUsual) : nullptr, *lock = BU.offLock ? RefAt(p, BU.offLock) : nullptr, *strap = BU.offStrap ? RefAt(p, BU.offStrap) : nullptr;
         if (!UAlive(rend)) continue;
         if (H.mSetRendEnabled) SetOn(H.mSetRendEnabled, rend, true);
-        b.all.push_back({(int)k, il2cpp_gchandle_new(go, false), il2cpp_gchandle_new(rend, false), UAlive(usual) ? il2cpp_gchandle_new(usual, false) : 0, UAlive(lock) ? il2cpp_gchandle_new(lock, false) : 0, -1});
+        b.all.push_back({(int)k, il2cpp_gchandle_new(go, false), il2cpp_gchandle_new(rend, false), UAlive(usual) ? il2cpp_gchandle_new(usual, false) : 0, UAlive(lock) ? il2cpp_gchandle_new(lock, false) : 0, UAlive(strap) ? il2cpp_gchandle_new(strap, false) : 0, -1});
     }
     if (handle && AV.mAddRef) {
         void* ra[2] = {root, handle};
@@ -249,9 +283,9 @@ static void BubblesShow(double now) {  // g_who's
         const Pose at = GearOnBody() ? GearBase(b.part) : BodyFrame(g_smooth[0]);
         SetPosRot(CallObj0(U.mGoGetTransform, root), PosOf(at), {at.qx, at.qy, at.qz, at.qw});
         for (auto& o : b.all) {
-            const int as = !(b.is.shown >> o.pocket & 1) ? 0 : b.is.locked >> o.pocket & 1 ? 2 : 1;
+            const int as = !(b.is.shown >> o.pocket & 1) ? 0 : b.is.locked >> o.pocket & 1 ? 2 : b.is.strapped >> o.pocket & 1 ? 3 : 1;
             if (as == o.as) continue;
-            Il2CppObject *go = il2cpp_gchandle_get_target(o.go), *rend = il2cpp_gchandle_get_target(o.rend), *mat = as == 2 && o.lock ? il2cpp_gchandle_get_target(o.lock) : o.usual ? il2cpp_gchandle_get_target(o.usual) : nullptr;
+            Il2CppObject *go = il2cpp_gchandle_get_target(o.go), *rend = il2cpp_gchandle_get_target(o.rend), *mat = as == 2 && o.lock ? il2cpp_gchandle_get_target(o.lock) : as == 3 && o.strap ? il2cpp_gchandle_get_target(o.strap) : o.usual ? il2cpp_gchandle_get_target(o.usual) : nullptr;
             if (!UAlive(go) || !UAlive(rend)) continue;
             SetActive(go, as != 0);
             void* a[1] = {mat};
@@ -265,4 +299,6 @@ static void BubblesFrame(double now) {
     if (!BU.ok) return;
     if (BubblesOn()) BubblesTell(now);
     EachFriend([&] { BubblesShow(now); });
+    SlotsFrame(now);
+    HomeFrame(now);
 }

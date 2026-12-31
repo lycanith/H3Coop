@@ -176,6 +176,9 @@ static double g_gridWork = 0;  // spent in this frame so far
 static const double kGridWork = 0.002;
 
 // What the friend holds is a copy here that no hand of this game holds
+static bool HomeThing(const std::string& json);  // home.inc
+static void HomeSay(const std::string& name);
+static void SeedsTaken(const std::string& json);  // below: a friend took it out, so it isn't something of yours that went in just now
 static void SpitOut(SharedGrid& g) {
     if (!g_gridOps.swallowed) return;
     std::vector<GEntry> took;
@@ -295,6 +298,10 @@ static void ScanGrid(SharedGrid& g, bool all = false) {
         if (!ok) continue;
         c.ident = now[k].ident;
         c.name = GridItemName(c.json);
+        if (host && !g.pod && HomeThing(c.json)) {
+            HomeSay(c.name), g_gridOps.drop(g, c.page, c.x, c.y);
+            continue;
+        }
         if (g.told || !host) GridLog(g, "you put in", c);
         if (host) {
             c.serial = g.nextSerial++;
@@ -361,7 +368,14 @@ static void NoteCell(SharedGrid& g, GCell& c) {
         }
 }
 
+static bool HomeThing(const std::string& json);  // home.inc
+static void HomeSay(const std::string& name);
 static void HostPut(SharedGrid& g, uint32_t op, GCell c) {  // the friend put something in
+    if (!g.pod && HomeThing(c.json)) {
+        LOG("177: %s is a guest's from home: it goes home with them, your storage doesn't take it", c.name.c_str());
+        if (op) SendGridId(g, GO_NO, op);
+        return;
+    }
     // 22: from the beginning, and two of them had the same in it
     if (g.pod && NowSec() - g.startedAt < 5)
         for (auto& k : g.cells)
@@ -535,6 +549,7 @@ static void HandleGrid(SharedGrid& g, const std::string& body) {
                 return;
             }
             GridLog(g, "your friend took", *c);
+            if (!g.pod) SeedsTaken(c->json);
             g_gridOps.drop(g, c->page, c->x, c->y);
             EraseCell(g, c);
             SendGridId(g, GO_OK, id);
@@ -633,6 +648,7 @@ static void HandleGrid(SharedGrid& g, const std::string& body) {
         if (c->pend) c->away = true;  // the answer is still on its way: a no
         else {
             GridLog(g, "your friend took", *c);
+            if (!g.pod) SeedsTaken(c->json);
             EraseCell(g, c);
         }
     } else if (op == GO_OK || op == GO_NO) {
@@ -1391,7 +1407,8 @@ static int FriendsSeeds(const std::vector<int32_t>& seeds) {
         for (auto& n : g_net) {
             if (n.seed != s || n.lookalike) continue;
             if (n.mine) return 0;
-            is |= UAlive(n.key) && InSomeGrid(n.key);
+            // : held against the machine, the copy of the gun went back in here, and in the third one's game
+            is |= UAlive(n.key) && (InSomeGrid(n.key) || (KeptByPeer(n) && PieceOn("SEEDHELD_OFF")));
         }
         theirs += is;
     }
@@ -1406,6 +1423,10 @@ static std::vector<int32_t> SeedsIn(const std::string& json) {
         for (auto& o : ob->a)
             if (J* s = o.get("InstanceSeed")) l.push_back((int32_t)strtoll(s->v.c_str(), nullptr, 10));
     return l;
+}
+static void SeedsTaken(const std::string& json) {
+    if (SeedsOff() || g_seedsIn.empty()) return;
+    for (int32_t s : SeedsIn(json)) for (size_t i = g_seedsIn.size(); i-- > 0;) if (g_seedsIn[i].seed == s) g_seedsIn.erase(g_seedsIn.begin() + (long)i);
 }
 static bool RealFriends(const std::string& json) { return FriendsSeeds(SeedsIn(json)) > 0; }
 static int32_t SeedOfKey(Il2CppObject* key) {
@@ -1663,6 +1684,7 @@ static void hk_StoreLoose(Il2CppObject* self, const MethodInfo* mi) {
     orig_StoreLoose(self, mi);
     ListAt(queue, 0, &after);
     ShowCopies(off);
+    for (int i = after - 1, n; i >= before; i--) if (HomeThing(ToText(ListAt(queue, i, &n), NA.compoundStateType))) ListRemoveAt(queue, i), after--;
     std::string what;  // 105: which
     for (int i = before, n; i < after && i < before + 24; i++) {
         what += std::string(what.empty() ? "" : ", ") + GridItemName(ToText(ListAt(queue, i, &n), NA.compoundStateType));
