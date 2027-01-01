@@ -9,6 +9,7 @@ struct LooseThing {
     double toldAt = -1e9;
     double putAt = -1e9;     // when it was put where the friend's lies
     bool slid = false;       // ...and it didn't stay there
+    uint8_t heard = 0;       // a bit per player who has it lying there too (their whole list)
 };
 struct LooseWord { uint32_t def; Vec3 home; Pose at; double since; bool all; int who = 1; };  // what the friend said
 static std::vector<LooseThing> g_loose;
@@ -18,6 +19,7 @@ static size_t g_looseNext = 0, g_looseAllNext = 0;
 static bool g_looseBuilt = false;
 static int g_looseHeard = 0, g_looseFound = 0, g_loosePut = 0;
 static double g_looseSaid = 0;
+static struct { int who = 0, n = 0; uint32_t since = 0; double at = 0; } g_looseEnd;  // their whole list has been told: so many pieces, so long they've been here
 static const float kLooseFar = 0.15f;      // less than this apart is the same place
 static const double kLooseSettle = 6.0;    // loot appears over the first seconds, and falls into place
 
@@ -35,7 +37,7 @@ static void LooseForget() {
     g_looseTold = 0;
     g_looseNext = g_looseAllNext = 0;
     g_looseHeard = g_looseFound = g_loosePut = 0;
-    g_looseSaid = 0;
+    g_looseSaid = 0, g_looseEnd = {};
     LooseForgetBoxed();
 }
 static Il2CppObject* LooseObj(const LooseThing& t) {
@@ -57,6 +59,11 @@ static void OnBoxed(Rd& r);
 static void OnLooseLoot(Rd& r, uint32_t flags) {
     if (!LooseOn()) return;
     if (flags & 2) return OnBoxed(r);
+    if (flags & 4) {
+        const uint32_t n = r.u32(), since = r.u32();
+        if (!r.bad) g_looseEnd.who = g_who, g_looseEnd.n = (int)n, g_looseEnd.since = since, g_looseEnd.at = NowSec();
+        return;
+    }
     for (int n = r.u8(); n > 0 && !r.bad && g_looseWords.size() < 4000; n--) {
         LooseWord q;
         q.def = r.u32();
@@ -87,6 +94,7 @@ static LooseThing* LooseByHome(uint32_t def, const Vec3& home) {
 static bool ApplyLoose(const LooseWord& q, double now) {
     LooseThing* t = LooseByHome(q.def, q.home);
     if (q.all) g_looseHeard++, g_looseFound += t != nullptr;
+    if (q.all && t) t->heard |= (uint8_t)(1 << q.who);
     if (!t && now - q.since < 60.0)  // ours is still in its closed container: somebody came later, W1
         for (auto& b : g_boxed)
             if (b.def == q.def && Dist2(b.home, q.home) < kSameHome * kSameHome) return false;
@@ -240,6 +248,37 @@ static void LootBumpsFrame(double now) {
     }
 }
 
+// Whoever comes later builds the level as it was at the start: what the others had taken and used up by then lay there again
+static void LateLoot(double now) {
+    static const bool off = TEST_SWITCH("LATELOOT_OFF");
+    if (!g_looseEnd.at || now - g_looseEnd.at < 3.0) return;
+    for (auto& q : g_looseWords) if (q.all && now - g_looseEnd.at < 20.0) return;  // some of it is still being looked at
+    const auto end = g_looseEnd;
+    g_looseEnd = {};
+    const double mine = now - g_levelSince;
+    if (off || end.n <= 0 || end.since < mine + 12.0 + 3.0) return;  // we came together: it's all as it should be
+    std::vector<size_t> gone;
+    int heard = 0;
+    for (size_t i = 0; i < g_loose.size(); i++) {
+        LooseThing& t = g_loose[i];
+        if (t.heard >> end.who & 1) { heard++; continue; }
+        Il2CppObject* st = LooseObj(t);
+        if (!st || GrabbedNow(st) || KitThing(st) || t.movedAt > 0) continue;
+        bool boxed = false;
+        for (auto& b : g_boxedTheirs) boxed |= b.def == t.def && Dist2(b.home, t.home) < kSameHome * kSameHome;
+        if (!boxed) gone.push_back(i);
+    }
+    if (heard < end.n * 8 / 10) {  // their list and ours don't fit: hands off
+        LOG("loot: only %d of the %d pieces they have lie here: what they lack stays", heard, end.n);
+        return;
+    }
+    for (size_t k = gone.size(); k-- > 0;) {
+        LooseThing& t = g_loose[gone[k]];
+        DestroyObj(CallObj0(H.mCompGameObject, il2cpp_gchandle_get_target(t.h)));
+    }
+    if (!gone.empty()) LOG("loot: %d piece(s) here had been taken before you came: gone here too", (int)gone.size());
+}
+
 static void LooseLootFrame(uint32_t scene, double now) {
     if (!LooseOn()) return;
     if (g_looseLevel != g_netLevel) g_looseLevel = g_netLevel, LooseForget();
@@ -283,6 +322,7 @@ static void LooseLootFrame(uint32_t scene, double now) {
         g_looseHeard = g_looseFound = g_loosePut = 0;
         g_looseSaid = 0;
     }
+    LateLoot(now);
     static double lastAll = 0;
     if (Leads() && g_looseTold != with && now - lastAll > 0.1) {  // everything, once, 16 at a time
         lastAll = now;
@@ -300,7 +340,16 @@ static void LooseLootFrame(uint32_t scene, double now) {
             w.s += list.s;
             MsgSend(w.s);
         }
-        if (g_looseAllNext >= g_loose.size()) g_looseTold = with, g_looseAllNext = 0;
+        if (g_looseAllNext >= g_loose.size()) {
+            g_looseTold = with, g_looseAllNext = 0;
+            uint32_t lie = 0;
+            for (auto& t : g_loose) lie += LooseObj(t) != nullptr;
+            Wr w;
+            w.u8(NM_LOOSE);
+            w.u32(0), w.u32(4), w.u32(g_netLevel);
+            w.u32(lie), w.u32((uint32_t)(now - g_levelSince));
+            MsgSend(w.s);
+        }
     }
     // What came to rest somewhere else: a few looked at each frame (each about four times a second)
     size_t many = std::min<size_t>(g_loose.size(), g_loose.size() / 22 + 1);
