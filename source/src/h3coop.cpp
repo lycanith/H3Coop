@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <unordered_map>
+#include <atomic>
 #include <array>
 #include <vector>
 #include "../third_party/And64InlineHook.hpp"
@@ -39,7 +40,7 @@ static bool g_settingsLocked = false;
 #endif
 #define H3COOP_KIND "testing version: h3coop.cfg counts"
 #endif
-#define H3COOP_VERSION "1.0.2"
+#define H3COOP_VERSION "1.0.3"
 #define TAG "H3Coop"
 
 // ==== logging ====
@@ -397,6 +398,7 @@ static int64_t (*p_gc_heap)() = nullptr;
 static void* p_method_get_class_api = nullptr;
 static void* (*p_resolve_icall)(const char*) = nullptr;  // 73: an engine method whose managed side is stripped
 
+#include "handles.inc"  // 181: each handle of the game's memory let go of only once
 static bool ResolveIl2CppApi(void* lib) {
     bool ok = true;
 #define RESOLVE_FN(ret, name, args)                                \
@@ -408,6 +410,7 @@ static bool ResolveIl2CppApi(void* lib) {
     p_gc_heap = (int64_t(*)())dlsym(lib, "il2cpp_gc_get_heap_size");
     p_method_get_class_api = dlsym(lib, "il2cpp_method_get_class");
     p_resolve_icall = (void* (*)(const char*))dlsym(lib, "il2cpp_resolve_icall");
+    if (ok) HandlesGuard();
     return ok;
 }
 
@@ -2007,7 +2010,7 @@ struct StatePacket {
     uint32_t at;         // when this was so, by the sender's clock (0.1 ms; 0: not said)
 };
 #pragma pack(pop)
-static const uint8_t kProtocol = 92;  // StatePacket.version: both sides need the same
+static const uint8_t kProtocol = 93;  // StatePacket.version: both sides need the same
 // The most one packet may carry: 1200 bytes on the wire, less the encryption's 32 (net.inc)
 static const size_t kNetMaxPlain = 1168;
 static_assert(sizeof(StatePacket) <= kNetMaxPlain, "too big to send");
