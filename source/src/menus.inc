@@ -901,6 +901,7 @@ static void MenusOwnClass(std::vector<RunField>& fields) {
     else if (cost > 0) LOG("menus: your class was paid when you pulled your own lever");
 }
 // run.inc: the friend's run was made here with the fields above
+static size_t LoadoutOff() { return MN.offCfgLoadout; }
 static void MenusFollowStarted() {
     if (g_mn.pendingCharge > 0) EcoChargeClass(g_mn.pendingCharge, g_mn.pendingName.c_str());
     g_mn.pendingCharge = 0;

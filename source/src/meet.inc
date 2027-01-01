@@ -378,6 +378,17 @@ static void MeetSave() {
     if (ok) rename(tmp.c_str(), path.c_str());
     else remove(tmp.c_str());
 }
+static bool ClassFile(int32_t seed, std::string* cls, bool write) {  // run.inc: which class you had in that run, for after a crash
+    if (!write) {
+        const std::string t = MeetFile("h3coop-class.txt");
+        *cls = MeetLine(t, "class");
+        return !cls->empty() && atoll(MeetLine(t, "run").c_str()) == seed;
+    }
+    FILE* f = g_dataDir[0] && cls->size() < 1000 && cls->find_first_of("\r\n") == std::string::npos ? fopen(MeetPath("h3coop-class.txt").c_str(), "wb") : nullptr;
+    if (!f) return false;
+    fprintf(f, "# H3Coop's own: the class you had, for coming back after a crash.\nrun=%d\nclass=%s\n", seed, cls->c_str());
+    return !fclose(f);
+}
 static void MeetRemember(double now) {
     g_meetOld.role = M_.role;
     g_meetOld.code = MeetRoom();

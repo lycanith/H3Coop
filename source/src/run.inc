@@ -635,6 +635,7 @@ static const void* g_diedIn = nullptr;  // the level (Facility) our death is set
 
 static void GhostBurst(const Vec3* head = nullptr);  // burst.inc
 static bool BurstSeen();
+static void RememberClass(const Place& p);  // below
 static bool PlayerDead(Il2CppObject* player) { return player && R.offDead && At<uint8_t>(player, R.offDead); }
 
 // Say once per level that we died in it
@@ -764,7 +765,7 @@ static void WatchRun(Place& p, uint32_t scene) {
         }
     }
 
-    if (p.Live()) g_levelOver.on = false;
+    if (p.Live()) g_levelOver.on = false, RememberClass(p);
     // Left a level: it's finished, and its results say where to
     if (p.fac && p.fac == g_here.fac && g_here.state < 2 && p.state >= 2) {
         g_levelOver.on = true, g_levelOver.seed = p.seed, g_levelOver.stage = p.stage;
@@ -839,6 +840,7 @@ struct Follow {
     StagePos from = {-1, -1}, to = {-1, -1};
     bool toHub = false, forced = false, waitLogged = false, thenHub = false;
     uint8_t how = 0;  // EV_RUN_START: kFresh, kThere...
+    bool returned = false;  // your game was closed in the middle of this level: straight back in
     int who = 0;      // whom
     std::vector<RunField> fields;
 } g_follow;
@@ -930,7 +932,7 @@ static void OnRunEvent(const Ev& e) {
     }
     if (e.type == EV_RUN_START) f.fields.swap(g_runFields), f.how = e.pad[0];
     g_runFields.clear();
-    if (f.how == kBack && CameBack()) f.how = 0;
+    if (f.how == kBack && CameBack()) f.how = 0, f.returned = true;
     if (f.how >= kThere && ChoiceOn() && OutOf(f.seed)) {  // you're waiting for that run already
         if (g_dead.join) g_dead.fields.swap(f.fields);
         return;
@@ -1206,11 +1208,35 @@ static void ReadGrinderKeeps(const std::string& scene, int32_t* state, bool* hea
 
 static void MenusOwnClass(std::vector<RunField>& fields);  // menus.inc (94: your own class, not the friend's)
 static void MenusFollowStarted();                         // menus.inc (...a paid one charged to the host's money)
+// Now it comes down the tube, of the class he had: it's kept beside the log, h3coop-class.txt (the run's number, the class's id)
+static bool ClassFile(int32_t seed, std::string* cls, bool write);  // meet.inc
+static bool BackGearOn() { static const bool off = TEST_SWITCH("BACKGEAR_OFF"); return !off; }
+static size_t LoadoutOff();  // menus.inc
+static Il2CppObject* AssetById(const std::string& id);
+static void RememberClass(const Place& p) {
+    static int32_t seed = 0;
+    static const void* cfg = nullptr;
+    const size_t off = LoadoutOff();
+    Il2CppObject* c = p.run && off && R.offConfig && !g_sideRun && BackGearOn() ? At<Il2CppObject*>(p.run, R.offConfig) : nullptr;
+    if (!c || (seed == p.seed && cfg == c)) return;
+    seed = p.seed, cfg = c;
+    std::string cls = RefText((char*)c + off);
+    if (!cls.empty()) ClassFile(p.seed, &cls, true);
+}
+static void ClassAsBefore(std::vector<RunField>& fields, int32_t seed) {
+    std::string cls;
+    if (!BackGearOn() || !ClassFile(seed, &cls, false) || !Alive(AssetById(cls))) return;
+    for (auto& rf : fields) if (rf.nameHash == Fnv("loadout") && rf.kind == RF_REF) {
+        if (rf.ref != cls) LOG("you're back in this run with the class you had (L1)");
+        rf.ref = cls;
+    }
+}
 static void FollowRunStart() {
     std::string scene;
     for (auto& rf : g_follow.fields)
         if (rf.nameHash == kSceneField) scene = rf.ref;
-    MenusOwnClass(g_follow.fields);
+    if (g_follow.returned) ClassAsBefore(g_follow.fields, g_follow.seed);
+    else MenusOwnClass(g_follow.fields);
     Il2CppObject* config = BuildRunConfig(g_follow.fields);
     if (!config || scene.empty()) {
         LOG("your friend's run can't be copied here; start it yourself");
@@ -1241,6 +1267,7 @@ static void FollowRunStart() {
         MenusFollowStarted();
         DeadForget();
         RunAnew(g_follow.seed);
+        if (g_follow.returned && BackGearOn()) g_dead.gear = true;
         g_announceRun = g_sideRun = false, g_startingRun = true;
         g_followed = g_follow;
         g_followedAt = NowSec();
