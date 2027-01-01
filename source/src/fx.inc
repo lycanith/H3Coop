@@ -42,6 +42,14 @@ struct FxOut { uint32_t seq; std::string data; int sent; double next; };
 static std::deque<FxOut> g_fxOut;
 static uint32_t g_fxSeq = 0;
 static bool g_fxReplay = false;  // playing the friend's: not news
+// Whose sound is about to be played, if walls dull it (shotwall.inc): 1 a friend's, 2 a Sosig's shot, 3 a Sosig's voice
+enum { DL_FRIEND = 1, DL_SOSIGSHOT = 2, DL_SOSIGVOICE = 3 };
+static int g_dullBy = 0;
+struct DullBy {
+    int was = g_dullBy;
+    explicit DullBy(int by) { g_dullBy = by; }
+    ~DullBy() { g_dullBy = was; }
+};
 static double g_fxHeardAt = -1e9;  // the last thing the friend did that could be heard or felt
 static int g_fxLogs = 0, g_fxShotLogs = 0;
 // shots have their own 40 lines: or other sounds use up all 80 before the first shot, 28
@@ -762,8 +770,10 @@ static void SoundWatchFrame(double now) {
     }
 }
 
+static void DullSound(Il2CppObject* playing, Il2CppObject* params);  // shotwall.inc
 static Il2CppObject* hk_PlaySound(Il2CppObject* self, uint64_t g0, uint64_t g1, Il2CppObject* params, const MethodInfo* mi) {
     Il2CppObject* r = orig_PlaySound(self, g0, g1, params, mi);
+    if (g_dullBy && r && params && FX.soundOk) DullSound(r, params);
     if (r && params && FX.soundOk) NoteSoundPlayed(g0, params, r);
     if (!g_fxReplay && g_grindGuid[0] && g0 == g_grindGuid[0] && g1 == g_grindGuid[1] && !LoopEndOff()) {  // LOOPS: not the friend's business: they see you go
         KeepSound(r, SND_OWN_GRINDER, 1.5, g0, 0, "the grinder's own");
@@ -791,6 +801,7 @@ static float FriendShotVolume(float d, float fmodMin, float fmodMax) {
 struct ShotFade { GcHandle h; float d; double until; uint32_t kind; float wall; };
 static void ShotWallAsk(Il2CppObject* playing, float much, double now);  // shotwall.inc
 static void ShotWallFrame(double now);
+static void DullFrame(double now);
 static std::vector<ShotFade> g_shotFades;
 static void FadesFrame(double now) {  // the sound starts after the delay sound takes to travel: then it's turned down
     for (size_t i = 0; i < g_shotFades.size();) {
@@ -820,6 +831,7 @@ static void FadesFrame(double now) {  // the sound starts after the delay sound 
         i++;
     }
     ShotWallFrame(now);
+    DullFrame(now);
 }
 
 struct SoundIn {
@@ -885,6 +897,7 @@ static bool PlaySoundIn(const SoundIn& in, Il2CppObject* tr, Il2CppObject** play
         if (arr) StoreRef(p, (char*)p + FX.spExtra, (Il2CppObject*)arr);
     }
     void* args[2] = {(void*)in.guid, p};
+    DullBy walls(gun ? 0 : DL_FRIEND);  // a shot: ShotBehindWalls
     g_fxReplay = true;
     *playing = SafeInvoke(FX.mPlay, a, args, "playing your friend's sound");
     g_fxReplay = false;

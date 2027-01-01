@@ -104,6 +104,7 @@ static bool SosigTalksHere(const EnemyInfo& e, int32_t channel, double now) {
     return mine || (!theirs && !lower);
 }
 static bool hk_SosigSpeak(Il2CppObject* self, uint64_t g0, uint64_t g1, Il2CppObject* key, int32_t channel, bool high, const MethodInfo* mi) {
+    DullBy walls(DL_SOSIGVOICE);
     if (g_speakReplay || !SX.talk || SosigTalkOff() || !SosigsTogether()) return orig_SosigSpeak(self, g0, g1, key, channel, high, mi);
     EnemyInfo* e = nullptr;
     for (auto& x : g_enemies)

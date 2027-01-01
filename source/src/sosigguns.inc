@@ -126,6 +126,7 @@ static EnemyInfo* GunsSosig(Il2CppObject* gun, int* hand) {
     return e;
 }
 static void hk_SosigFire(Il2CppObject* self, const MethodInfo* mi) {
+    DullBy walls(DL_SOSIGSHOT);
     if (g_sosigReplay || !SQ.shots || !SosigShotsOn() || !SosigsTogether()) return orig_SosigFire(self, mi);
     int hand = 0;
     EnemyInfo* e = GunsSosig(self, &hand);

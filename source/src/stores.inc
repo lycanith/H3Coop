@@ -352,6 +352,7 @@ static void TearSound(ShopBox& b, bool on) {
     uint8_t guid[16];
     memcpy(guid, (char*)box + SH.offTearSnd, 16);
     void* args[2] = {guid, p};
+    DullBy walls(DL_FRIEND);
     g_fxReplay = true;
     Il2CppObject* playing = SafeInvoke(FX.mPlay, a, args, "playing a tag's sound");
     g_fxReplay = false;
@@ -581,6 +582,7 @@ static void BurstBox(ShopBox& b, const Pose& at) {
     if (!UAlive(prefab)) return;
     PlaceBox(go, at);
     void* a[1] = {prefab};
+    DullBy walls(DL_FRIEND);
     g_fxReplay = true;
     Il2CppObject* vfx = SafeInvoke(SH.mVfx, box, a, "bursting a box");
     g_fxReplay = false;
