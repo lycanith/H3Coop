@@ -18,10 +18,13 @@ static float VDot(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 static Vec3 VNorm(Vec3 a);
 // ==== what's between you and a sound ====
 // The straight way, through one wall after the other
-struct SoundWalls { int walls = 0; bool corner = false; int casts = 0; };
+struct SoundWalls { int walls = 0; bool corner = false; int casts = 0; int round = 0; };  // round: 0 right beside it, 1 or 2 further off
 // How dull that is, 0 to 1
 static float WallDull(const SoundWalls& w) {
-    if (w.walls <= 0) return 0;
+    // What sound gets round within 80 cm is nothing, 1.6 m next to nothing
+    static const bool open = !TEST_SWITCH("OPENROOM_OFF");
+    if (w.walls <= 0 || (open && w.corner && !w.round)) return 0;
+    if (open && w.corner && w.round == 1) return 0.1f;
     const float k = w.walls == 1 ? 0.5f : w.walls == 2 ? 0.7f : w.walls == 3 ? 0.85f : 1.f;
     return w.corner ? fminf(0.25f + 0.05f * (w.walls - 1), 0.5f * k) : k;
 }
@@ -59,7 +62,7 @@ static SoundWalls WallsBetween(Vec3 me, Vec3 at) {
     for (int i = 0; i < 3 && !r.corner; i++)
         for (int k = 0; k < 3 && !r.corner; k++) {
             const Vec3 p = k == 2 ? Vec3{mid.x, mid.y + beside[i], mid.z} : VAdd(mid, side, k ? -beside[i] : beside[i]);
-            r.corner = open(me, p) && open(at, p);
+            r.corner = open(me, p) && open(at, p), r.round = i;
         }
     return r;
 }

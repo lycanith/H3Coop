@@ -112,6 +112,7 @@ struct VoiceMouth {
     void *dsp = nullptr, *ch = nullptr;
     bool flat = false;       // the radio: from nowhere
     double heardAt = -1e9, lookAt = 0, tryAt = 0, wallAt = 0;
+    float wallWas = 0;  // the look before
     int logs = 0, casts = 0;
     uint32_t session = 0;    // whose game: a new one counts its packets from the start
 };
@@ -219,7 +220,10 @@ static void VoiceMouthFrame(double now) {
     VS.place(g_mouth.ch, &at, &still);
     if (now - g_mouth.wallAt < 0.2 || now - g_mouth.heardAt > 1) return;
     g_mouth.wallAt = now;
-    const float was = g_mouth.in.wall, is = VoiceWallNow(g_myHeadPos, at);
+    const float was = g_mouth.in.wall, look = VoiceWallNow(g_myHeadPos, at);
+    // somebody who walks past between you, or a pillar you walk past, isn't a wall: duller only when the look before said so too
+    const float is = look > was && g_mouth.wallWas <= was && TEST_SWITCH("OPENROOM_OFF") == false ? was : look;
+    g_mouth.wallWas = look;
     g_mouth.in.wall = is;
     static int logs = 0;
     if ((was > 0) != (is > 0) && LogMore(logs, 20)) LOG("voice chat: player %d is %s (%.2f) (157)", TheirNumber() + 1, is > 0 ? "behind a wall: duller" : "in the open again", is);
