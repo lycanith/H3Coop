@@ -80,6 +80,16 @@ static bool MirrorPane(double now, Vec3* at, Vec3* n) {
     for (GcHandle h : MIR.all) {
         Il2CppObject *o = il2cpp_gchandle_get_target(h), *r = UAlive(o) && *(bool*)((char*)o + MIR.offOn) ? RefAt(o, MIR.offPane) : nullptr, *t = UAlive(r) ? CallObj0(H.mCompTransform, r) : nullptr;
         if (!UAlive(t)) continue;
+        // PlayerMirrorBody turns over the z of a place as its own transform sees it: the game mirrors at that transform, not at the glass
+        if (Il2CppObject *own = MIR.offBody ? RefAt(o, MIR.offBody) : nullptr, *ot = UAlive(own) && PieceOn("MIRRORPLANE_OFF") ? CallObj0(H.mCompTransform, own) : nullptr; UAlive(ot)) {
+            const Vec3 z = QRot(GetRot(ot), {0, 0, 1});
+            *at = GetPos(ot);
+            const float side = VDot(Minus(g_myHeadPos, *at), z);
+            *n = side >= 0 ? z : Vec3{-z.x, -z.y, -z.z};
+            static bool said = false;
+            if (!said) said = true, LOG("the mirror turns things over %.1f cm in front of its glass, %.1f degrees off it (178)", 100 * VDot(Minus(*at, GetPos(t)), *n), 57.29578f * acosf(fminf(1, fmaxf(fabsf(VDot(QRot(GetRot(t), {0, 0, 1}), *n)), fmaxf(fabsf(VDot(QRot(GetRot(t), {0, 1, 0}), *n)), fabsf(VDot(QRot(GetRot(t), {1, 0, 0}), *n)))))));
+            return true;
+        }
         *at = GetPos(t);
         const Quat q = GetRot(t);
         const Vec3 to = Minus(g_myHeadPos, *at);
