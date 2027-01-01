@@ -243,7 +243,7 @@ namespace H3Coop
                 Match m = Regex.Match(dev.Run("dumpsys package " + Apk.Pkg + " | grep -m1 versionCode=").Out, @"versionCode=(\d+)");
                 if (m.Success) int.TryParse(m.Groups[1].Value, out s.Build);
                 s.Size = Math.Max(0, SizeOf(s.Apks[0]));
-                s.Ours = dev.Run("grep -q libmain_orig.so " + Q(s.Apks[0])).Code == 0;
+                s.Ours = dev.Run(HasLoader(s.Apks[0])).Code == 0;
                 s.Shut = s.Ours && Exists(OldMark);
             }
             string[] df = Regex.Split(dev.Run("df -k /data | tail -1").Out.Trim(), @"\s+");
@@ -252,6 +252,13 @@ namespace H3Coop
             s.Leftover = Exists(BackObb) || Exists(BackData);
             s.HasTmp = Exists(TmpApk);
             return s;
+        }
+
+        // Is H3-Linked in this copy of the game? Older headsets' own grep finds nothing in a file like this, though it's there. So also the list of files at its end, as plain words
+        static string HasLoader(string apk)
+        {
+            string f = Q(apk), end = "tail -c 1000000 " + f;
+            return "grep -q libmain_orig.so " + f + " || " + end + " | tr -c 'a-zA-Z0-9_./-' '\\n' | grep -q libmain_orig || " + end + " | strings | grep -q libmain_orig";
         }
 
         // The game isn't there for "pm path". That only looks into the headset's main account, so: what is there instead, for a game that was put on by hand
@@ -377,9 +384,10 @@ namespace H3Coop
         // To Android a reinstalled game is a new one, and a folder that belonged to the old one is shut to it: a black screen with
         // three dots. So nothing is renamed back then, only copied, and the save goes beside the game data, where the game takes it
         // at its next start (source/src/headset_start.h). The game's save folder is never made here.
-        void PutBack()
+        // known: our copy was put in a moment ago
+        void PutBack(bool known = false)
         {
-            bool ours = Look().Ours;
+            bool ours = known || Look().Ours;
             string uid = Uid();
             Answer was = dev.Run("cat " + Q(TmpUid));
             if (uid.Length > 0 && was.Code == 0 && was.Out.Trim() == uid)   // still the same installed game: its folders are its own
@@ -522,7 +530,7 @@ namespace H3Coop
                 if (!Install(false, out msg))
                     throw new Stop("The headset refused the game with H3-Linked. Your save and game data are safe on the headset, moved aside. Press Put back to try again. If that fails too, install H3VR2 from the store, then press Put back. (" + msg + ")");
                 dev.Run("rm -f " + Q(TmpApk));
-                PutBack();
+                PutBack(true);
                 Finish();
             }
             finally { try { Directory.Delete(dir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
@@ -531,6 +539,7 @@ namespace H3Coop
         public void Recover()
         {
             State s = Look();
+            bool known = false;
             if (!s.Leftover) { ui.Say("There's nothing to put back.", Kind.Ok); return; }
             if (!s.Installed)
             {
@@ -538,10 +547,11 @@ namespace H3Coop
                 ui.Say("Installing the game with H3-Linked that's still on the headset...", Kind.Step);
                 string msg;
                 if (!Install(false, out msg)) throw new Stop("The headset refused it again. Install H3VR2 from the store, then press Put back. Your save is safe. (" + msg + ")");
+                known = true;
             }
             dev.Run("rm -f " + Q(TmpApk));
-            PutBack();
-            if (!Look().Ours) ui.Say("H3-Linked isn't in the game yet. To put it in, press Install or update H3-Linked now.", Kind.Ok);
+            PutBack(known);
+            if (!known && !Look().Ours) ui.Say("H3-Linked isn't in the game yet. To put it in, press Install or update H3-Linked now.", Kind.Ok);
         }
 
         public void Remove()
