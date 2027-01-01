@@ -21,6 +21,8 @@ static struct {
     size_t offCompBehav, offCompThresh, offModWeenie, offExTriggered, offExExploded, offOccludable;
     const MethodInfo *mStart, *mDamage, *mDestruct, *mFlightGone, *mVisionGone, *mUnregister, *mRegister, *mSpawn;
     const MethodInfo *mExUpdate, *mExTrigger, *mExDetonate, *mSecUpdate;
+    const MethodInfo *mSteady = nullptr, *mFxStop = nullptr;  // StabilityUpdate
+    size_t offDisrupted = 0, offUnsteady = 0, offUnsteadyBy = 0, offEmp = 0, offEmpFx = 0;
     // a Sec Weenie's lock: WeenieModuleSec._lockedRoom, _lockedDoors, LockRoom, UnlockRoom, UpdateDoorBeams
     bool secOk;
     Il2CppObject* roomType;  // Footlong.PCG.RoomInstance
@@ -140,6 +142,10 @@ static void ResolveWeenies() {
     WN.offCompBehav = FieldOff(Comp, "_destructBehavior");
     WN.offCompThresh = FieldOff(Comp, "_destructionThreshold");
     WN.offModWeenie = FieldOff(Mod, "_weenie");
+    WN.offDisrupted = FieldOff(WN.W, "_isDisrupted"), WN.offUnsteady = FieldOff(WN.W, "_isDestabilized"), WN.offUnsteadyBy = FieldOff(WN.W, "_destabilizingDamage");
+    WN.offEmp = FieldOff(WN.W, "_EMPedTime"), WN.offEmpFx = FieldOff(WN.W, "_EMPVFX");
+    if (WN.offDisrupted && WN.offUnsteady && WN.offUnsteadyBy && WN.offEmp) WN.mSteady = FindMethod(WN.W, "StabilityUpdate", 0);
+    if (Il2CppClass* PS = FindClass("UnityEngine", "ParticleSystem")) WN.mFxStop = FindMethod(PS, "Stop", 0);
     WN.mStart = FindMethod(WN.W, "Start", 0);
     WN.mDamage = FindMethod(WN.W, "ProcessDamage", 1);
     WN.mDestruct = FindMethod(WN.W, "Destruct", 0);
@@ -181,6 +187,7 @@ static void ResolveWeenies() {
     WN.secOk = orig_SecUpdate && WN.offSecRoom && WN.offSecDoors && WN.mSecLock && WN.mSecUnlock && WN.roomType && !TEST_SWITCH("SECLOCK_OFF");
     LOG("Weenies: shared (the host's game flies them; fuses %s, Sec locks %s, made here when only the host has one: %s)",
         fuse ? "shared" : "each game's own", WN.secOk ? "shared" : "each game's own", WN.mSpawn && R.mRefCreate && R.mRefGet ? "yes" : "no");
+    LOG("Weenies: one that follows finds its balance again, its blade too: %s", WN.mSteady ? "available" : "missing");
 }
 
 // Is this (an item's Storable, or anything on a Weenie) part of a Weenie?
@@ -427,7 +434,7 @@ static void MatchWeenies() {
         lastLog = now;
         int mine = 0, paired = 0, theirs = 0;
         for (auto& wi : g_weenies) mine += !wi.gone, paired += !wi.gone && wi.netId;
-        for (auto& hw : g_hostWeenies) theirs += hw.levelKey == g_enemyLevelKey && !hw.matched && !hw.dead;
+        for (auto& hw : g_hostWeenies) theirs += hw.levelKey == g_enemyLevelKey && !hw.matched && !hw.dead && (FriendsIn() < 2 || hw.from == lead);
         if (mine || theirs) WLOG("Weenies: %d here, %d paired with the host's, %d of the host's not here yet", mine, paired, theirs);
     }
 }
@@ -826,6 +833,7 @@ static void OnWeeniePacket(const char* buf, size_t n) {
     }
 }
 
+static void SteadyWeenie(WeenieInfo& wi, float dt);  // below
 static void DriveWeenies() {
     static double last = NowSec();
     double now = NowSec();
@@ -838,6 +846,7 @@ static void DriveWeenies() {
         if (!sec || !UAlive(WF<Il2CppObject*>(sec, WN.offSecRoom))) wi.secLocked = false;
         else SafeCall(WN.mSecBeams, sec, nullptr, "a Sec Weenie's beams");
     }
+    for (auto& wi : g_weenies) if (wi.follower && !wi.gone) SteadyWeenie(wi, dt);
     for (auto& wi : g_weenies) {
         if (!wi.follower || wi.gone || !wi.hostAt || !UAlive(wi.w)) continue;
         float age = (float)fmin(now - wi.hostAt, 0.2);
@@ -870,18 +879,27 @@ static void TellWeenies() {
     }
     if (n) LOG("Weenies: told your friend about %d", n);
 }
+static void TellWeeniesAnew() { g_refsTold.clear(), TellWeenies(); }  // to somebody who asked
 static void WeeniesOnStreamRestart() {
     for (auto& wi : g_weenies) wi.mineBody = 0, memset(wi.mineParts, 0, sizeof(wi.mineParts));  // some of it may never have arrived: 31
     g_refsTold.clear();
     TellWeenies();
 }
-static void ReleaseWeenies(const char* why) {
+static void ForgetHostWeenies(uint32_t key, int from) {
+    static const bool off = TEST_SWITCH("WEENIEKEEP_OFF");
+    for (size_t i = g_hostWeenies.size(); !off && i-- > 0;)
+        if (g_hostWeenies[i].levelKey == key && (!from || g_hostWeenies[i].from == from)) g_hostWeenies.erase(g_hostWeenies.begin() + (long)i);
+}
+// `again`: they're about to be paired anew
+static void ReleaseWeenies(const char* why, bool again) {
+    static const bool off = TEST_SWITCH("WEENIEKEEP_OFF");
     int n = 0;
     for (auto& wi : g_weenies) {
         if (wi.follower && !wi.gone) SetFollowing(wi, false), n++;
         wi.netId = 0;
     }
-    g_hostWeenies.clear();
+    if (again && !off) for (auto& hw : g_hostWeenies) hw.matched = false;
+    else g_hostWeenies.clear();
     if (n) LOG("Weenies: %d fly by themselves again (%s)", n, why);
 }
 
@@ -894,6 +912,39 @@ static void TakeWeenies(bool anew) {
     }
     g_hostWeenies.clear();
     TellWeenies();
+}
+
+// Weenies here, and nothing heard of the leader's: asked for (up to three times a level)
+static void AskWeenies() {
+    static const bool off = TEST_SWITCH("WEENIEKEEP_OFF");
+    static uint32_t key = 0;
+    static int asked = 0;
+    static double at = 0;
+    const double now = NowSec();
+    if (key != g_enemyLevelKey) key = g_enemyLevelKey, asked = 0, at = now;
+    if (off || !key || asked >= 3 || now - at < 6.0 || !g_levelSettled || now - g_levelSettled < 6.0 || !PeerLive()) return;
+    const int lead = LeadSlot();
+    int lost = 0;
+    for (auto& wi : g_weenies) lost += !wi.gone && !wi.netId && !wi.late;
+    for (auto& hw : g_hostWeenies) if (hw.levelKey == key && !hw.matched && (FriendsIn() < 2 || hw.from == lead)) return;
+    if (!lost || !lead) return;
+    at = now, asked++;
+    LOG("Weenies: %d here aren't the leader's: asked for theirs (18)", lost);
+    To to(lead);
+    QueueEnemyEvent(EV_LEVEL, LV_ASK, 1);
+}
+// A follower is off the game's update list
+static void SteadyWeenie(WeenieInfo& wi, float dt) {
+    static const bool off = TEST_SWITCH("WEENIEBLADE_OFF");
+    if (off || !WN.mSteady || !UAlive(wi.w) || WF<bool>(wi.w, WN.offDead)) return;
+    if (WF<bool>(wi.w, WN.offDisrupted) || WF<bool>(wi.w, WN.offUnsteady) || WF<float>(wi.w, WN.offUnsteadyBy) > 0) SafeCall(WN.mSteady, wi.w, nullptr, "a Weenie finds its balance again");
+    float& emp = WF<float>(wi.w, WN.offEmp);
+    if (!(emp > 0)) return;
+    emp -= dt;
+    if (emp > 0) return;
+    emp = 0;
+    Il2CppObject* fx = WN.offEmpFx && WN.mFxStop ? RefAt(wi.w, WN.offEmpFx) : nullptr;
+    if (UAlive(fx)) SafeCall(WN.mFxStop, fx, nullptr, "a Weenie's sparks end");
 }
 
 static void WeeniesFrame() {
@@ -911,6 +962,7 @@ static void WeeniesFrame() {
         if (any && lostAt && (out || NowSec() - lostAt > 5.0)) ReleaseWeenies(out ? "the host died; 37" : "the host is gone");
         if (!out) {
             MatchWeenies();
+            AskWeenies();
             MakeMissingWeenies();
         }
     }

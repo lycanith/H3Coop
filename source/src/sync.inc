@@ -208,8 +208,10 @@ static bool g_evDies = false;         // the event being applied is followed by 
 static void OnWeenieEvent(const Ev& e);
 static void WeeniesFrame();
 static void TellWeenies();
+static void TellWeeniesAnew();
 static void WeeniesOnStreamRestart();
-static void ReleaseWeenies(const char* why);
+static void ReleaseWeenies(const char* why, bool again = false);
+static void ForgetHostWeenies(uint32_t key, int from);  // weenies.inc
 
 // 155: a new event, and a new hit, go out in the frame they happen (QUICKHIT_OFF: only ten times a second, as before)
 static bool QuickOn() {
@@ -377,7 +379,7 @@ struct SyncApi {
     const MethodInfo* mSetDest = nullptr;
     void (*resetPath)(void*) = nullptr;
     bool mindOk = false;
-    const MethodInfo *mVelocity = nullptr, *mWarp = nullptr, *mOnMesh = nullptr, *mEnabled = nullptr, *mFace = nullptr,
+    const MethodInfo *mVelocity = nullptr, *mWarp = nullptr, *mOnMesh = nullptr, *mEnabled = nullptr, *mFace = nullptr, *mNoGlance = nullptr,
                      *mSetPose = nullptr, *mBallistic = nullptr, *mHeard = nullptr, *mHitVfx = nullptr, *mDestroySosig = nullptr;
     bool moveOk = false;
     // what they carry (the belongings part of shareditems.inc)
@@ -548,6 +550,7 @@ static void ResolveSync() {
         S.mOnMesh = FindMethod(Nav, "get_isOnNavMesh", 0);
         S.mEnabled = FindMethod(Beh, "get_enabled", 0);
         S.mFace = FindMethod(Loco, "FaceDirection", 3);
+        S.mNoGlance = FindMethod(Loco, "ClearFaceAngleOffset", 0);
         S.mBallistic = FindMethod(S.SosigBody, "GoBallistic", 1);
         S.mHitVfx = FindMethod(S.SosigLink, "StabVFX", 3);
         S.mDestroySosig = FindMethod(S.AIManager, "DestroySosig", 1);
@@ -1102,6 +1105,7 @@ static void TellEnemies(bool details) {
 static void ForgetSpawns(uint32_t key, int from = 0) {  // 0: everybody's
     for (size_t i = g_hostSpawns.size(); i-- > 0;)
         if (g_hostSpawns[i].levelKey == key && (!from || g_hostSpawns[i].from == from)) g_hostSpawns.erase(g_hostSpawns.begin() + i);
+    ForgetHostWeenies(key, from);
 }
 static int g_ledBy = -1;  // who led here at the last look (0: you)
 static void EnterLevel() {
@@ -1129,7 +1133,7 @@ static void PairAgain(bool news) {
         n++;
     }
     if (n) LOG("%s came into this level; pairing %d enemies again", FromHost() ? "the host" : "whoever leads here now", n);
-    ReleaseWeenies("the host came into this level; pairing them again");
+    ReleaseWeenies("the host came into this level; pairing them again", true);
 }
 // More than two: whoever leads can leave, or somebody with a lower number come
 static void LeadFrame() {
@@ -1182,6 +1186,11 @@ static void LeadFrame() {
 static void OnLevelEvent(const Ev& e) {
     uint32_t key;
     memcpy(&key, &e.f[3], 4);
+    if (e.a == LV_ASK && e.b == 1) {  // 18: only the Weenies: they've heard of none
+        To to(g_who);
+        if (key == g_enemyLevelKey && Leads()) TellWeeniesAnew();
+        return;
+    }
     const bool two = FriendsIn() < 2;
     if (two ? IsHost() : e.a == LV_ASK) {
         if (e.a != LV_ASK) return;
@@ -3497,8 +3506,11 @@ static void ShareStrays(uint32_t scene) {
     double now = NowSec();
     // 88: the friend's come without a noticeable delay
     static const bool fast = StrayWait(true, false) < 0.5;
-    if (now - last < (fast ? 0.05 : 0.3)) return;
-    last = now;
+    // Three made in one frame: 41 ms here, some 100 on a headset
+    static const bool ease = !TEST_SWITCH("SPAWNEASE_OFF");
+    static double cost = 0;
+    if (now - last < (fast ? ease ? fmin(0.4, fmax(0.05, 4 * cost)) : 0.05 : 0.3)) return;
+    last = now, cost = 0;
     int made = 0;
     bool playing = g_levelSettled > 0 && !g_levelLeaving;
     if (!playing || key != g_enemyLevelKey) {
@@ -3524,9 +3536,11 @@ static void ShareStrays(uint32_t scene) {
         if (hs.late && !SetupFor(hs.netId) && now - hs.since < 1.0 && !TEST_SWITCH("SOSIGSETUP_OFF")) continue;  // how it was made is on its way
         if (hs.late && now - hs.since < 5.0 && DispenserBusy(hs.pos)) continue;  // 155: one after the other, as there
         hs.tried = true;
+        const double from = NowSec();
         hs.matched = MakeEnemy(hs);
+        cost = NowSec() - from;
         if (!hs.matched) LOG("an enemy of your friend's (%08x) can't be made here", hs.profHash);
-        if (!fast || ++made >= 3) return;  // each costs a few ms: the rest in the next 0.05 s
+        if (!fast || ease || ++made >= 3) return;  // each costs a few ms: the rest in the next 0.05 s
     }
     if (leads) return;
     for (auto& e : g_enemies) {
@@ -3750,7 +3764,24 @@ static void LocoAfter(Il2CppObject* loco) {
             sqrtf(was.x * was.x + was.z * was.z));
     }
 }
+// Which way it looks, right before the game turns it
+static void FaceBefore(Il2CppObject* loco) {
+    static const bool off = TEST_SWITCH("FACESAME_OFF");
+    if (off || !loco || !S.mFace || !S.moveOk || Leads() || !PeerLive()) return;
+    static size_t next = 0;
+    EnemyInfo* e = NextEnemy(next, [&](const EnemyInfo& x) { return x.loco == (uintptr_t)loco; });
+    const double now = NowSec();
+    if (!e || !e->netId || !Alive(e->sosig) || (S.offLocoSosig && RefAt(loco, S.offLocoSosig) != e->sosig) || now - e->hostAt > 0.5 || now - e->gripMineAt < 0.5 || now < e->outUntil) return;
+    Il2CppObject* t = EnemyFeet(e->sosig, nullptr);
+    if (!t) return;
+    const float r = e->hostYaw / 57.29578f;
+    Vec3 to = {sinf(r), 0, cosf(r)};
+    OwnFacing(*e, GetPos(t), now, &to);
+    ((void (*)(Il2CppObject*, Vec3, bool, float, const MethodInfo*))MethodPtr(S.mFace))(loco, to, true, 0.3f, S.mFace);
+    if (S.mNoGlance) ((void (*)(Il2CppObject*, const MethodInfo*))MethodPtr(S.mNoGlance))(loco, S.mNoGlance);
+}
 static void hk_LocoUpdate(Il2CppObject* self, const MethodInfo* m) {
+    FaceBefore(self);
     if (orig_LocoUpdate) orig_LocoUpdate(self, m);
     LocoAfter(self);
 }
