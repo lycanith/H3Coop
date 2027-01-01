@@ -27,7 +27,7 @@ The H3-Linked app does the same on the headset itself. Your save's copy goes int
 1. Do steps 1 and 2 above.
 2. Open [h3linked.pages.dev/headset](https://h3linked.pages.dev/headset) in the headset's browser and download the app.
 3. Open the file in **Files** and install it.
-4. Start **H3-Linked** from your library, under **Unknown sources**, and follow it. It has you turn on **Wireless debugging** and type in a code.
+4. Start **H3-Linked** from your library, under **Unknown sources**, and follow it. It shows you how to turn on developer mode and **Wireless debugging**, and where to find the code it asks for.
 
 ## Updating
 
